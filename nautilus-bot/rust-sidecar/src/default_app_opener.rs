@@ -148,18 +148,26 @@ fn shell_path(path: &Path) -> std::path::PathBuf {
     let Prefix::VerbatimDisk(drive) = prefix.kind() else {
         return path.to_path_buf();
     };
+    // `\\?\C:` with nothing after it is the volume itself, which is not the
+    // directory `C:\`. Only a rooted path with at least one name converts.
+    if components.next() != Some(Component::RootDir) {
+        return path.to_path_buf();
+    }
     let mut plain = PathBuf::from(format!("{}:\\", char::from(drive)));
+    let mut names = 0;
     for component in components {
         match component {
-            Component::RootDir => {}
             Component::Normal(name) => match name.to_str() {
-                Some(name) if plain_name_means_the_same(name) => plain.push(name),
+                Some(name) if plain_name_means_the_same(name) => {
+                    plain.push(name);
+                    names += 1;
+                }
                 _ => return path.to_path_buf(),
             },
             _ => return path.to_path_buf(),
         }
     }
-    if plain.as_os_str().encode_wide().count() >= 260 {
+    if names == 0 || plain.as_os_str().encode_wide().count() >= 260 {
         return path.to_path_buf();
     }
     plain
@@ -250,6 +258,8 @@ mod tests {
             r"\\?\C:\Plainsong\trailing.\notes.txt",
             r"\\?\C:\Plainsong\trailing \notes.txt",
             r"\\?\UNC\server\share\notes.txt",
+            r"\\?\C:",
+            r"\\?\C:\",
             long.as_str(),
         ] {
             assert_eq!(

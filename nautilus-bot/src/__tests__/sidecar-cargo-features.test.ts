@@ -138,7 +138,7 @@ describe("sidecar cargo feature set", () => {
     // alone calls cargo directly, from its own directory.
     const openerStart = ci.indexOf("\n  verify-windows-opener:\n");
     expect(openerStart).toBeGreaterThan(0);
-    const nextJob = ci.slice(openerStart + 1).search(/\n {2}[a-z][a-z0-9-]*:\n/);
+    const nextJob = ci.slice(openerStart + 1).search(/\n {2}[A-Za-z_][A-Za-z0-9_-]*:\n/);
     const openerEnd = nextJob < 0 ? ci.length : openerStart + 1 + nextJob;
     const openerJob = ci.slice(openerStart, openerEnd);
     expect(openerJob).toContain(

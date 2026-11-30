@@ -327,23 +327,32 @@ fn validate_relative_cloud_folder(raw: &str) -> Result<String> {
             "Cloud folder must be a non-empty relative path"
         ));
     }
+    // Win32 reads a segment of only dots and spaces (".. ", ". .") as "." or
+    // "..", and `backup::validate_cloud_folder` refuses those at sync time, so
+    // they are refused here before the folder is stored. `all` is true for an
+    // empty segment too.
+    let only_dots_and_spaces =
+        |segment: &str| segment.chars().all(|c| c == '.' || c.is_whitespace());
     for component in path.components() {
-        if !matches!(component, Component::Normal(_)) {
+        // The platform's own view: on Windows this splits on `\` as well.
+        let Component::Normal(name) = component else {
+            return Err(anyhow::anyhow!(
+                "Cloud folder cannot contain traversal segments"
+            ));
+        };
+        if only_dots_and_spaces(&name.to_string_lossy()) {
             return Err(anyhow::anyhow!(
                 "Cloud folder cannot contain traversal segments"
             ));
         }
     }
-    // `components` quietly drops "a/./b" and "a//b", and calls ".. " a normal
-    // name. `backup::validate_cloud_folder` refuses all three at sync time
-    // (Win32 reads a segment of only dots and spaces as "." or ".."), so
-    // refuse them here, before the folder is stored. `all` is true for an
-    // empty segment too.
+    // `components` quietly drops "a/./b" and "a//b", so look at the raw
+    // string too.
     if raw
         .trim()
         .trim_end_matches('/')
         .split('/')
-        .any(|segment| segment.chars().all(|c| c == '.' || c.is_whitespace()))
+        .any(only_dots_and_spaces)
     {
         return Err(anyhow::anyhow!(
             "Cloud folder cannot contain traversal segments"
