@@ -10,27 +10,25 @@ The app is free and MIT-licensed, with no trial, paid tiers, or required account
 
 ## Download
 
-The source is at `0.9.0-beta.7`. The measurements in its release notes, with
-datasets and limits, are listed in
+The current release is `0.9.0-beta.7`, published November 1, 2026. The
+measurements in its release notes, with datasets and limits, are listed in
 [beta.7 evidence](nautilus-bot/docs/evals/beta7-evidence.md).
 
-The download below is the September 2026 beta.5 release.
+`0.9.0-beta.7` requires macOS 13+ on Apple Silicon. Windows and Linux are planned, not supported release targets.
 
-`0.9.0-beta.5` requires macOS 13+ on Apple Silicon. Windows and Linux are planned, not supported release targets.
-
-Download [Plainsong-0.9.0-beta.5-arm64.dmg](https://github.com/JonathanRReed/Plainsong/releases/download/v0.9.0-beta.5/Plainsong-0.9.0-beta.5-arm64.dmg), then verify it:
+Download [Plainsong-0.9.0-beta.7-arm64.dmg](https://github.com/JonathanRReed/Plainsong/releases/download/v0.9.0-beta.7/Plainsong-0.9.0-beta.7-arm64.dmg), then verify it:
 
 ```bash
-shasum -a 256 Plainsong-0.9.0-beta.5-arm64.dmg
+shasum -a 256 Plainsong-0.9.0-beta.7-arm64.dmg
 ```
 
 Expected SHA-256:
 
 ```text
-07631038787b5fc013b226b5d759f0648825b013741c13dc55e0e2b181039fd0
+58294e3bcd5f53956fc55f8c1e5c3915b8e7febafb02e53ab63e18f6ace82f88
 ```
 
-The file is 136,566,773 bytes, Developer ID signed, notarized, and stapled. Drag `Plainsong.app` into `/Applications` and open it there. No macOS security bypass is required.
+The file is 147,558,420 bytes, Developer ID signed, notarized, and stapled. Drag `Plainsong.app` into `/Applications` and open it there. No macOS security bypass is required.
 
 Grant Microphone access for recording and Accessibility access for text insertion. The ONNX Parakeet TDT 0.6B v3 download is about 670 MB. Whisper `base.en` is about 148 MB. New beta.7 installs on Apple Silicon use a separate Parakeet build for dictation and meetings: on macOS 14 or later its Neural Engine files, about 735 MB (567 MB when the transcription language is English); on earlier versions a 739 MB file.
 
