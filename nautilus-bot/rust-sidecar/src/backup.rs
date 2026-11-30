@@ -1243,6 +1243,7 @@ fn validate_cloud_folder(raw_folder: &str) -> Result<String> {
                 | '\\'
                 | '\n'
                 | '\r'
+                | '\0'
         )
     }) {
         return Err(anyhow::anyhow!(
@@ -2885,6 +2886,7 @@ mod tests {
     fn cloud_folder_rejects_unsafe_characters() {
         assert!(validate_cloud_folder("Plainsong:Backups").is_err());
         assert!(validate_cloud_folder("Plainsong\nBackups").is_err());
+        assert!(validate_cloud_folder("Plainsong/\0Backups").is_err());
     }
 
     #[test]

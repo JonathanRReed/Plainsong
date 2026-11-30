@@ -328,7 +328,19 @@ fn validate_relative_cloud_folder(raw: &str) -> Result<String> {
         ));
     }
     for component in path.components() {
-        if !matches!(component, Component::Normal(_)) {
+        // A normal component made only of dots and spaces (".. ", ". .") is
+        // one Win32 reads as "." or "..". `backup::validate_cloud_folder`
+        // refuses it at sync time, so refuse it here before it is stored.
+        let Component::Normal(name) = component else {
+            return Err(anyhow::anyhow!(
+                "Cloud folder cannot contain traversal segments"
+            ));
+        };
+        if name
+            .to_string_lossy()
+            .chars()
+            .all(|c| c == '.' || c.is_whitespace())
+        {
             return Err(anyhow::anyhow!(
                 "Cloud folder cannot contain traversal segments"
             ));
@@ -340,6 +352,28 @@ fn validate_relative_cloud_folder(raw: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relative_cloud_folder_rejects_padded_and_dot_only_segments() {
+        for folder in [
+            "Plainsong/.. /Backups",
+            "Plainsong/ ../Backups",
+            "Plainsong/. ./Backups",
+            "Plainsong/.../Backups",
+            "Plainsong/ /Backups",
+            "../Backups",
+        ] {
+            assert!(
+                validate_relative_cloud_folder(folder).is_err(),
+                "{folder:?}"
+            );
+        }
+        assert_eq!(
+            validate_relative_cloud_folder("Plainsong/v0.9 backups/.hidden")
+                .expect("dots inside a real name are fine"),
+            "Plainsong/v0.9 backups/.hidden"
+        );
+    }
 
     fn fixture(name: &str) -> (PathBuf, ApprovedLocationRegistry) {
         let root = std::env::temp_dir().join(format!(

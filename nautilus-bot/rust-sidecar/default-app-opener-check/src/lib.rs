@@ -8,12 +8,12 @@ mod default_app_opener;
 mod tests {
     use super::default_app_opener::open_path_in_default_app;
     use std::path::{Path, PathBuf};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     /// A file name that is legal on Windows and is three commands to
     /// `cmd.exe`: `&` separates them and `,` counts as a space, so the middle
-    /// one is `md <marker>`. It has no space in it, which is what keeps Rust
-    /// from quoting it on a command line.
+    /// one is `md <marker>`. Returns the canonical (verbatim) directory and
+    /// file, which is the form the sidecar passes in.
     fn hostile_file(marker: &str) -> (PathBuf, PathBuf) {
         let dir = std::env::temp_dir().join(format!(
             "plainsong-opener-{}-{}",
@@ -24,6 +24,15 @@ mod tests {
         let dir = dir.canonicalize().expect("canonicalize temp dir");
         let file = dir.join(format!("notes&md,{marker}&x.txt"));
         std::fs::write(&file, "Plainsong opener check\n").expect("write file");
+        // Rust quotes an argument that holds a space, and inside quotes `&`
+        // means nothing to cmd. The name only bites when the whole path is
+        // free of spaces, so a temp directory with one would make these tests
+        // pass for the wrong reason.
+        assert!(
+            !file.to_string_lossy().contains(char::is_whitespace),
+            "the temp path must not contain whitespace: {}",
+            file.display()
+        );
         (dir, file)
     }
 
@@ -40,16 +49,29 @@ mod tests {
     fn baseline_cmd_start_runs_a_command_hidden_in_the_file_name() {
         let marker = "pwned_by_cmd";
         let (dir, file) = hostile_file(marker);
-        let _ = std::process::Command::new("cmd")
+        // cmd cannot use a verbatim path as its working directory.
+        let plain_dir = dunce::simplified(&dir).to_path_buf();
+        let plain_file = dunce::simplified(&file).to_path_buf();
+        // The first fragment is `start "" <dir>\notes`. Make it a real
+        // directory so `start` opens a folder instead of raising a dialog.
+        std::fs::create_dir_all(plain_dir.join("notes")).expect("create decoy dir");
+
+        let mut child = std::process::Command::new("cmd")
             .args(["/C", "start", ""])
-            .arg(&file)
-            .current_dir(&dir)
-            .status()
+            .arg(&plain_file)
+            .current_dir(&plain_dir)
+            .spawn()
             .expect("run cmd");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline && !marker_exists(&dir, marker) {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
         assert!(
             marker_exists(&dir, marker),
             "expected `cmd /C start` to run the `md` hidden in {}",
-            file.display()
+            plain_file.display()
         );
     }
 
@@ -57,7 +79,6 @@ mod tests {
     fn opens_a_hostile_file_name_without_running_it() {
         let marker = "pwned_by_opener";
         let (dir, file) = hostile_file(marker);
-        // The canonical, verbatim path is what the sidecar passes in.
         assert!(file.to_string_lossy().starts_with(r"\\?\"));
         open_path_in_default_app(&file).expect("the shell opens a .txt file");
         std::thread::sleep(Duration::from_secs(3));

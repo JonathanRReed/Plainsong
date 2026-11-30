@@ -10,7 +10,11 @@ const RCLONE_REMOTE_PATTERN = /^[A-Za-z0-9_-]{1,64}:?$/;
 // drops trailing dots and spaces from a path segment, so ".. " and ". ." name
 // the parent directory there. No backup folder worth keeping is made of only
 // dots and spaces, so the whole shape is refused on every platform.
-const RELATIVE_SEGMENT_PATTERN = /^[\s.]+$/;
+//
+// `*` also refuses an empty segment ("a//b"), and U+0085 is spelled out
+// because `\s` leaves it out. Both match the sidecar's `validate_cloud_folder`,
+// which would otherwise refuse at sync time a folder this accepted.
+const RELATIVE_SEGMENT_PATTERN = /^[\s\u0085.]*$/;
 
 export function parseCloudLocationRequest(args: unknown): CloudLocationRequest {
   const payload = (args ?? {}) as Record<string, unknown>;
@@ -32,7 +36,11 @@ export function parseCloudLocationRequest(args: unknown): CloudLocationRequest {
     folder.startsWith("/") ||
     folder.startsWith("\\") ||
     /^[A-Za-z]:/.test(folder) ||
-    folder.split(/[\\/]/).some((part) => RELATIVE_SEGMENT_PATTERN.test(part))
+    folder
+      // The sidecar trims trailing slashes, so "Backups/" stays valid.
+      .replace(/[\\/]+$/, "")
+      .split(/[\\/]/)
+      .some((part) => RELATIVE_SEGMENT_PATTERN.test(part))
   ) {
     throw new Error("Cloud folder must be a safe relative path");
   }

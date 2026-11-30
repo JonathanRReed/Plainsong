@@ -72,8 +72,17 @@ fn open_with_shell_execute(path: &Path) -> Result<(), String> {
 
     // `canonicalize` returns the verbatim form (`\\?\C:\...`), which the
     // shell's path parser does not accept. `dunce` drops the prefix only when
-    // the plain form names the same file.
-    let display = dunce::simplified(path).to_path_buf();
+    // the plain form names the same file. It keeps it for a long path, a UNC
+    // path or a reserved device name, and the shell then refuses those, which
+    // is an error and not a wrong file. `dunce` does not know that Win32 also
+    // reserves `COM¹`, `LPT²` and their siblings, so a path holding a
+    // superscript digit keeps its prefix as well.
+    let has_superscript_digit = path.to_string_lossy().contains(['¹', '²', '³']);
+    let display = if has_superscript_digit {
+        path.to_path_buf()
+    } else {
+        dunce::simplified(path).to_path_buf()
+    };
     let file: Vec<u16> = display
         .as_os_str()
         .encode_wide()
@@ -85,23 +94,27 @@ fn open_with_shell_execute(path: &Path) -> Result<(), String> {
             display.display()
         ));
     }
-    let verb: Vec<u16> = "open\0".encode_utf16().collect();
 
     let outcome = std::thread::spawn(move || {
-        // SAFETY: plain FFI. `file` and `verb` are NUL-terminated UTF-16
-        // buffers owned by this closure, so they outlive the call. `info` is a
-        // C struct for which all-zero is a valid value, and every field the
-        // API reads is either set below or documented as optional when zero.
-        // COM is initialized and released on this thread only.
+        // SAFETY: plain FFI. `file` is a NUL-terminated UTF-16 buffer owned by
+        // this closure, so it outlives the call. `info` is a C struct for
+        // which all-zero is a valid value, and every field the API reads is
+        // either set below or documented as optional when zero. COM is
+        // initialized and released on this thread only.
         unsafe {
             let com = CoInitializeEx(
                 std::ptr::null(),
                 (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
             );
+            if com < 0 {
+                return Err(std::io::Error::from_raw_os_error(com));
+            }
             let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
             info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
             info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
-            info.lpVerb = verb.as_ptr();
+            // `lpVerb` stays null, which asks for the file type's default
+            // action: what a double-click does, and what `start` did. Naming
+            // "open" fails for a type that registers only "play" or "edit".
             info.lpFile = file.as_ptr();
             info.nShow = SW_SHOWNORMAL;
             let result = if ShellExecuteExW(&mut info) != 0 {
@@ -109,9 +122,7 @@ fn open_with_shell_execute(path: &Path) -> Result<(), String> {
             } else {
                 Err(std::io::Error::last_os_error())
             };
-            if com >= 0 {
-                CoUninitialize();
-            }
+            CoUninitialize();
             result
         }
     })

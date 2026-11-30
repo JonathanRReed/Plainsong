@@ -133,6 +133,14 @@ describe("sidecar cargo feature set", () => {
       "bun scripts/cargo-sidecar.ts clippy --locked --all-targets -- -D warnings",
     );
     expect(ci).toContain("bun scripts/cargo-sidecar.ts test --locked --lib --bins");
-    expect(ci).not.toMatch(/run: cargo (clippy|test) /);
+    // Every sidecar job goes through the wrapper so it gets the feature list.
+    // The Windows opener check is the last job and a separate package with no
+    // features, so it calls cargo directly from its own directory.
+    const openerJob = ci.indexOf("  verify-windows-opener:");
+    expect(openerJob).toBeGreaterThan(0);
+    expect(ci.slice(0, openerJob)).not.toMatch(/run: cargo (clippy|test) /);
+    expect(ci.slice(openerJob)).toContain(
+      "working-directory: nautilus-bot/rust-sidecar/default-app-opener-check",
+    );
   });
 });

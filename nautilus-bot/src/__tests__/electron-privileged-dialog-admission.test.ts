@@ -279,12 +279,19 @@ describe("privileged native dialog admission", () => {
       "backups\\.. \\secret",
       "backups/.../secret",
       "backups/ /secret",
+      "backups//secret",
+      "backups/\u0085/secret",
     ]) {
       expect(
         () => parseCloudLocationRequest({ provider: "one_drive", remoteName: "onedrive", folder }),
         folder,
       ).toThrow("safe relative path");
     }
+
+    // The sidecar trims a trailing slash, so it stays valid here.
+    expect(
+      parseCloudLocationRequest({ provider: "i_cloud", folder: "Plainsong/Backups/" }).folder,
+    ).toBe("Plainsong/Backups/");
 
     // Dots inside a real name are still fine.
     expect(
