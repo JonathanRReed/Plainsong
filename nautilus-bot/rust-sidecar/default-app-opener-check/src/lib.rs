@@ -8,7 +8,7 @@ mod default_app_opener;
 mod tests {
     use super::default_app_opener::open_path_in_default_app;
     use std::path::{Path, PathBuf};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     /// A file name that is legal on Windows and is three commands to
     /// `cmd.exe`: `&` separates them and `,` counts as a space, so the middle
@@ -44,37 +44,8 @@ mod tests {
                 .unwrap_or(false)
     }
 
-    /// The bug, reproduced with the command line this module used to build.
-    #[test]
-    fn baseline_cmd_start_runs_a_command_hidden_in_the_file_name() {
-        let marker = "pwned_by_cmd";
-        let (dir, file) = hostile_file(marker);
-        // cmd cannot use a verbatim path as its working directory.
-        let plain_dir = dunce::simplified(&dir).to_path_buf();
-        let plain_file = dunce::simplified(&file).to_path_buf();
-        // The first fragment is `start "" <dir>\notes`. Make it a real
-        // directory so `start` opens a folder instead of raising a dialog.
-        std::fs::create_dir_all(plain_dir.join("notes")).expect("create decoy dir");
-
-        let mut child = std::process::Command::new("cmd")
-            .args(["/C", "start", ""])
-            .arg(&plain_file)
-            .current_dir(&plain_dir)
-            .spawn()
-            .expect("run cmd");
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while Instant::now() < deadline && !marker_exists(&dir, marker) {
-            std::thread::sleep(Duration::from_millis(250));
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-        assert!(
-            marker_exists(&dir, marker),
-            "expected `cmd /C start` to run the `md` hidden in {}",
-            plain_file.display()
-        );
-    }
-
+    /// With `cmd /C start "" <file>` in place of the opener, this same file
+    /// name created the marker directory on `windows-latest` (PR #234).
     #[test]
     fn opens_a_hostile_file_name_without_running_it() {
         let marker = "pwned_by_opener";
