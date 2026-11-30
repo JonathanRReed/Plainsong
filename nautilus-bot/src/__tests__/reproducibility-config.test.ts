@@ -306,4 +306,34 @@ fi
     expect(release).toContain("bun run gate:packaged:macos:native");
     expect(ci).not.toContain("lipo -archs");
   });
+
+  it("signs the CI bundle before the strict native gate reads signatures", () => {
+    const packageJson = JSON.parse(readRepoFile("package.json")) as {
+      scripts: Record<string, string>;
+    };
+    const builder = readRepoFile("electron-builder.yml");
+    const ci = readWorkspaceFile(".github/workflows/ci.yml");
+    const verifyPackage = ci.slice(ci.indexOf("  verify-package:"));
+
+    // The gate is strict by default: an unsigned helper is a failure. CI has
+    // no certificate, and electron-builder skips signing silently when a
+    // custom sign hook is set and no identity is found, so the CI build has to
+    // ask for an ad-hoc identity or the gate can never pass.
+    expect(packageJson.scripts["gate:packaged:macos:native"]).not.toContain(
+      "--allow-unsigned",
+    );
+    expect(verifyPackage).not.toContain("--allow-unsigned");
+    expect(builder).toContain("sign: scripts/sign-macos.mjs");
+    // electron-builder appends its arguments last in this script, so the
+    // override reaches it and not one of the build steps before it.
+    expect(
+      packageJson.scripts["electron:build:mac"].endsWith(
+        "electron-builder --mac zip --publish never",
+      ),
+    ).toBe(true);
+    expectInOrder(verifyPackage, [
+      "bun run electron:build:mac -c.mac.identity=-",
+      "bun run gate:packaged:macos:native",
+    ]);
+  });
 });
