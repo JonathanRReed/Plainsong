@@ -138,39 +138,44 @@ fn open_with_shell_execute(path: &Path) -> Result<(), String> {
 /// turns down.
 #[cfg(target_os = "windows")]
 fn shell_path(path: &Path) -> std::path::PathBuf {
-    use std::os::windows::ffi::OsStrExt;
     use std::path::{Component, PathBuf, Prefix};
+
+    let unchanged = || path.to_path_buf();
+    // The plain form is the input's own text after `\\?\`, never something
+    // rebuilt from its parts, so nothing `components` smooths over (a doubled
+    // or trailing separator) can slip into it.
+    let Some(plain) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) else {
+        return unchanged();
+    };
+    if plain.ends_with('\\') || plain.contains(r"\\") || plain.encode_utf16().count() >= 260 {
+        return unchanged();
+    }
 
     let mut components = path.components();
     let Some(Component::Prefix(prefix)) = components.next() else {
-        return path.to_path_buf();
+        return unchanged();
     };
-    let Prefix::VerbatimDisk(drive) = prefix.kind() else {
-        return path.to_path_buf();
-    };
+    if !matches!(prefix.kind(), Prefix::VerbatimDisk(_)) {
+        return unchanged();
+    }
     // `\\?\C:` with nothing after it is the volume itself, which is not the
     // directory `C:\`. Only a rooted path with at least one name converts.
     if components.next() != Some(Component::RootDir) {
-        return path.to_path_buf();
+        return unchanged();
     }
-    let mut plain = PathBuf::from(format!("{}:\\", char::from(drive)));
     let mut names = 0;
     for component in components {
         match component {
-            Component::Normal(name) => match name.to_str() {
-                Some(name) if plain_name_means_the_same(name) => {
-                    plain.push(name);
-                    names += 1;
-                }
-                _ => return path.to_path_buf(),
-            },
-            _ => return path.to_path_buf(),
+            Component::Normal(name) if name.to_str().is_some_and(plain_name_means_the_same) => {
+                names += 1;
+            }
+            _ => return unchanged(),
         }
     }
-    if names == 0 || plain.as_os_str().encode_wide().count() >= 260 {
-        return path.to_path_buf();
+    if names == 0 {
+        return unchanged();
     }
-    plain
+    PathBuf::from(plain)
 }
 
 /// Whether Win32 reads `name` as written once the verbatim prefix is gone.
@@ -260,6 +265,8 @@ mod tests {
             r"\\?\UNC\server\share\notes.txt",
             r"\\?\C:",
             r"\\?\C:\",
+            r"\\?\C:\Plainsong\\notes.txt",
+            r"\\?\C:\Plainsong\notes\",
             long.as_str(),
         ] {
             assert_eq!(
