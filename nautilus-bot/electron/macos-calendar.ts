@@ -161,7 +161,10 @@ export function detectVideoService(urls: readonly unknown[]): CalendarVideoServi
     try {
       const url = new URL(candidate);
       if (url.protocol !== "http:" && url.protocol !== "https:") continue;
-      hostname = url.hostname.toLowerCase();
+      // One trailing dot is the DNS root spelled out (`zoom.us.`), the same
+      // host. The URL policies drop exactly one as well.
+      const rawHostname = url.hostname.toLowerCase();
+      hostname = rawHostname.endsWith(".") ? rawHostname.slice(0, -1) : rawHostname;
     } catch {
       continue;
     }

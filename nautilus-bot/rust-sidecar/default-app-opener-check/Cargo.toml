@@ -1,0 +1,19 @@
+# Compiles and runs the sidecar's default-app opener on Windows.
+#
+# Plainsong ships for macOS only, so nothing else in CI builds the sidecar's
+# Windows code. The opener is the one piece of it that hands a file name to the
+# operating system, and it used to do that through `cmd.exe`. This package
+# includes that one source file (see src/lib.rs) and tests it on a Windows
+# runner, which costs seconds. Building the whole sidecar there would not.
+[package]
+name = "plainsong-default-app-opener-check"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+# Keep these in step with the same table in ../Cargo.toml.
+[target.'cfg(target_os = "windows")'.dependencies]
+dunce = "1.0.5"
+windows-sys = { version = "0.61", features = ["Win32_System_Com", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

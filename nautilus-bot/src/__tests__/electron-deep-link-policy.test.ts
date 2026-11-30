@@ -58,6 +58,10 @@ describe("parseDeepLink", () => {
       ok: false,
       reason: "renderer_origin",
     });
+    // Two trailing dots is not the renderer's host and not a command either,
+    // so the link is still refused.
+    expect(parseDeepLink("plainsong://bundle../index.html").ok).toBe(false);
+    expect(parseDeepLink("plainsong://record../").ok).toBe(false);
     expect(parseDeepLink("https://plainsong.example/record")).toEqual({
       ok: false,
       reason: "wrong_scheme",

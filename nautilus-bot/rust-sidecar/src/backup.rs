@@ -1214,9 +1214,12 @@ fn validate_cloud_folder(raw_folder: &str) -> Result<String> {
         return Err(anyhow::anyhow!("Cloud folder cannot be empty"));
     }
 
+    // Empty, ".", "..", and anything a file system may read as one of them:
+    // Win32 drops trailing dots and spaces from a segment, so ".. " names the
+    // parent directory there. `all` is true for an empty segment too.
     if folder
         .split('/')
-        .any(|segment| segment.is_empty() || matches!(segment, "." | ".."))
+        .any(|segment| segment.chars().all(|c| c == '.' || c.is_whitespace()))
     {
         return Err(anyhow::anyhow!(
             "Cloud folder cannot contain relative path segments"
@@ -2859,6 +2862,23 @@ mod tests {
     fn cloud_folder_rejects_relative_segments() {
         assert!(validate_cloud_folder("../backups").is_err());
         assert!(validate_cloud_folder("Plainsong/../Backups").is_err());
+    }
+
+    #[test]
+    fn cloud_folder_rejects_padded_and_dot_only_segments() {
+        for folder in [
+            "Plainsong/.. /Backups",
+            "Plainsong/ ../Backups",
+            " . /Backups",
+            "Plainsong/. ./Backups",
+            "Plainsong/.../Backups",
+            "Plainsong/ /Backups",
+        ] {
+            assert!(validate_cloud_folder(folder).is_err(), "{folder:?}");
+        }
+        let value = validate_cloud_folder("Plainsong/v0.9 backups/.hidden")
+            .expect("dots inside a real name are fine");
+        assert_eq!(value, "Plainsong/v0.9 backups/.hidden");
     }
 
     #[test]

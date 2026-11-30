@@ -156,6 +156,9 @@ describe("external URL policy", () => {
   it("normalizes case, punycode, and trailing dots before comparing", () => {
     expect(isAllowedExternalUrl("https://GitHub.COM/JonathanRReed/Plainsong")).toBe(true);
     expect(isAllowedExternalUrl("https://github.com./JonathanRReed/Plainsong")).toBe(true);
+    // One dot is the DNS root. Two is a host nothing resolves, and an allowlist
+    // has no reason to widen for it, so it stays refused.
+    expect(isAllowedExternalUrl("https://github.com../JonathanRReed/Plainsong")).toBe(false);
     // A homograph host is a different host once the parser has resolved it.
     expect(isAllowedExternalUrl("https://xn--githb-8va.com/")).toBe(false);
   });

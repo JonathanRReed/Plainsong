@@ -222,3 +222,38 @@ jobs:
 
       - name: Verify update metadata
         run: bun run qa:packaged:macos:update-metadata
+
+  # Plainsong ships for macOS only, so no other job compiles the sidecar's
+  # Windows code. The default-app opener is the one piece of it that hands a
+  # file name to the operating system, and it used to go through `cmd.exe`.
+  # This compiles that one source file on Windows and opens files whose names
+  # are cmd commands, which takes seconds. Building the whole sidecar there
+  # would not.
+  verify-windows-opener:
+    name: Windows default-app opener
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: nautilus-bot/rust-sidecar/default-app-opener-check
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@d0befba8b9ddf874327619e84c39b094edd58b66 # 1.93.0
+        with:
+          components: clippy
+
+      - name: Lint the opener for Windows
+        run: cargo clippy --locked --tests -- -D warnings
+
+      - name: Open files whose names are cmd commands
+        run: cargo test --locked -- --nocapture
+
+      # The test really opens a .txt file. Close whatever picked it up.
+      - name: Close the editor the test opened
+        if: always()
+        run: taskkill //F //IM notepad.exe || true

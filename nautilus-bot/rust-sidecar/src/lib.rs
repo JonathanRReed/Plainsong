@@ -60,6 +60,7 @@ pub mod audio_output_mute;
 mod backup;
 mod crypto;
 mod db;
+mod default_app_opener;
 mod diarization;
 #[cfg(test)]
 mod dictation_adversarial_tests;
@@ -239,6 +240,7 @@ pub(crate) use dictation_live_preview::*;
 pub(crate) use dictation_reprocess::*;
 pub(crate) use dictation_session::*;
 pub(crate) use dictation_text::*;
+pub(crate) use default_app_opener::open_path_in_default_app;
 pub(crate) use export_paths::*;
 pub(crate) use meeting_pipeline::*;
 pub(crate) use meeting_transcribe::*;

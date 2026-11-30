@@ -6,6 +6,12 @@ export type CloudLocationRequest = {
 
 const RCLONE_REMOTE_PATTERN = /^[A-Za-z0-9_-]{1,64}:?$/;
 
+// "." and "..", and anything a file system may read as one of them. Win32
+// drops trailing dots and spaces from a path segment, so ".. " and ". ." name
+// the parent directory there. No backup folder worth keeping is made of only
+// dots and spaces, so the whole shape is refused on every platform.
+const RELATIVE_SEGMENT_PATTERN = /^[\s.]+$/;
+
 export function parseCloudLocationRequest(args: unknown): CloudLocationRequest {
   const payload = (args ?? {}) as Record<string, unknown>;
   const provider = payload.provider;
@@ -26,7 +32,7 @@ export function parseCloudLocationRequest(args: unknown): CloudLocationRequest {
     folder.startsWith("/") ||
     folder.startsWith("\\") ||
     /^[A-Za-z]:/.test(folder) ||
-    folder.split(/[\\/]/).some((part) => part === ".." || part === ".")
+    folder.split(/[\\/]/).some((part) => RELATIVE_SEGMENT_PATTERN.test(part))
   ) {
     throw new Error("Cloud folder must be a safe relative path");
   }
