@@ -1,5 +1,11 @@
 version: 2
 updates:
+  # One weekly PR for the minor and patch bumps that can be merged on a green
+  # check. A group PR is all or nothing, and the old catch-all group kept
+  # arriving with one breaking bump inside it (Electron 44 to 45, voice-glow
+  # 0.2 to 0.5) and so could never merge. Major versions now get a PR each.
+  # Electron and voice-glow always do: Electron needs a packaged-app pass, and
+  # voice-glow is pre-1.0, where a "minor" bump changes the component's props.
   - package-ecosystem: "bun"
     directory: "/nautilus-bot"
     schedule:
@@ -8,15 +14,32 @@ updates:
       app-dependencies:
         patterns:
           - "*"
+        exclude-patterns:
+          - "electron"
+          - "voice-glow"
+        update-types:
+          - "minor"
+          - "patch"
 
   - package-ecosystem: "cargo"
     directory: "/nautilus-bot/rust-sidecar"
     schedule:
       interval: "weekly"
+    # Same split as above. The speech runtime crates stay out of the group:
+    # ort and parakeet-rs have to move together (parakeet-rs pins its own ort),
+    # and transcribe-cpp is pre-1.0. Each needs a transcription check, not
+    # only a green build.
     groups:
       rust-dependencies:
         patterns:
           - "*"
+        exclude-patterns:
+          - "ort"
+          - "parakeet-rs"
+          - "transcribe-cpp"
+        update-types:
+          - "minor"
+          - "patch"
     ignore:
       # candle 0.11 calls the NEON f16 intrinsics behind the unstable
       # `stdarch_neon_f16` feature gate, so it cannot build on any released

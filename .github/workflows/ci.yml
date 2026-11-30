@@ -16,6 +16,9 @@ on:
   schedule:
     # Weekly packaging-drift check (runs the verify-package job).
     - cron: "0 6 * * 1"
+  # Runs the packaging job against a branch on request, so a change to the
+  # packaging or signing path can be proven before it reaches main.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -138,7 +141,7 @@ jobs:
           src/__tests__/packaged-update-metadata-script.test.ts
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # post-v2.9.2 cleanup fix (#377)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: nautilus-bot/rust-sidecar
 
@@ -171,8 +174,9 @@ jobs:
     needs: [verify-build, verify-rust]
     # Build the ZIP target so electron-builder emits the same app-update.yml,
     # beta-mac.yml, ZIP, and blockmap used by the updater. Runs on main
-    # pushes and a weekly cron (not on PRs) to keep macOS runner cost in check.
-    if: github.event_name == 'push' || github.event_name == 'schedule'
+    # pushes, a weekly cron, and manual runs (not on PRs) to keep macOS runner
+    # cost in check.
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 60
     defaults:
@@ -193,15 +197,26 @@ jobs:
         uses: dtolnay/rust-toolchain@d0befba8b9ddf874327619e84c39b094edd58b66 # 1.93.0
 
       - name: Rust cache
-        uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # post-v2.9.2 cleanup fix (#377)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: nautilus-bot/rust-sidecar
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build macOS ZIP without publishing
-        run: bun run electron:build:mac
+      # This runner has no Developer ID certificate. electron-builder.yml sets
+      # a custom `mac.sign` hook, and with one of those electron-builder skips
+      # signing without a word when it finds no identity. The Rust binaries
+      # then keep cargo's linker signature and the strict gate below fails on
+      # "plainsong CLI is not signed", which it did on every run.
+      #
+      # The ad-hoc identity `-` sends the bundle through the same hook a
+      # release uses (scripts/sign-macos.mjs), so the per-binary entitlement
+      # policy is applied here and the gate reads real signatures. What ad-hoc
+      # cannot prove (Developer ID, notarization, Gatekeeper) stays with
+      # release.yml and `gate:release:macos:trust`.
+      - name: Build ad-hoc signed macOS ZIP without publishing
+        run: bun run electron:build:mac -c.mac.identity=-
 
       - name: Verify release dependency boundary
         run: bun run gate:release:dependencies

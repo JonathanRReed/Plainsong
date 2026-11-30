@@ -3339,11 +3339,15 @@ mod tests {
     fn audio_payloads_flow_through_a_backpressured_pipe_without_losing_bytes() {
         let mut helper = fake_helper("import json, sys; r=json.loads(sys.stdin.buffer.readline()); b=sys.stdin.buffer.read(r['sampleCount']*4); print(json.dumps({'op':'transcribe', 'ok':True, 'receivedBytes':len(b)}), flush=True)");
         let payload = vec![0u8; 160_000 * 4];
+        // This checks that no byte is lost, not how fast the pipe drains; the
+        // deadline tests are the three above. The clock starts before the
+        // fake helper's Python has finished starting, and on a busy CI runner
+        // that alone has taken more than the 2 seconds this used to allow.
         let value = request(
             &mut helper,
             &serde_json::json!({"op":"transcribe", "sampleCount":160_000}),
             &payload,
-            Duration::from_secs(2),
+            Duration::from_secs(30),
         )
         .unwrap();
         assert_eq!(value["receivedBytes"], payload.len());
