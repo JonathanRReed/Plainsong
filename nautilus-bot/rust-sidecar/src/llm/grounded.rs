@@ -9850,7 +9850,10 @@ mod tests {
             super::super::native_text::LIGHT_MODEL_ID,
             context(1000),
             Duration::from_secs(1),
-            Duration::from_secs(10),
+            // A thousand rows of planning in a debug build. On a slow CI
+            // runner that alone has passed 10 seconds, and the job deadline
+            // then fails a test that is about splitting, not speed.
+            Duration::from_secs(60),
             OrchestrationOptions {
                 context_window_tokens: Some(6144),
                 reserved_output_tokens: Some(1536),
@@ -9908,7 +9911,10 @@ mod tests {
             super::super::native_text::LIGHT_MODEL_ID,
             context(1000),
             Duration::from_secs(1),
-            Duration::from_secs(10),
+            // A thousand rows of planning in a debug build. On a slow CI
+            // runner that alone has passed 10 seconds, and the job deadline
+            // then fails a test that is about splitting, not speed.
+            Duration::from_secs(60),
             OrchestrationOptions {
                 context_window_tokens: Some(6144),
                 reserved_output_tokens: Some(1536),
