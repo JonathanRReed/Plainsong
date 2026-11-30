@@ -1,7 +1,7 @@
 //! Opening a finished file in the user's default app.
 //!
 //! This file stands alone on purpose. It uses `std` and, on Windows,
-//! `windows-sys` and `dunce`, and nothing else from the crate, so
+//! `windows-sys`, and nothing else from the crate, so
 //! `default-app-opener-check/` can compile and run it on a Windows runner
 //! without building the whole sidecar. Keep it that way.
 //!
@@ -70,19 +70,9 @@ fn open_with_shell_execute(path: &Path) -> Result<(), String> {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-    // `canonicalize` returns the verbatim form (`\\?\C:\...`), which the
-    // shell's path parser does not accept. `dunce` drops the prefix only when
-    // the plain form names the same file. It keeps it for a long path, a UNC
-    // path or a reserved device name, and the shell then refuses those, which
-    // is an error and not a wrong file. `dunce` does not know that Win32 also
-    // reserves `COM¹`, `LPT²` and their siblings, so a path holding a
-    // superscript digit keeps its prefix as well.
-    let has_superscript_digit = path.to_string_lossy().contains(['¹', '²', '³']);
-    let display = if has_superscript_digit {
-        path.to_path_buf()
-    } else {
-        dunce::simplified(path).to_path_buf()
-    };
+    // `canonicalize` returns the verbatim form (`\\?\C:\...`), and the shell's
+    // path parser cannot be relied on to take it.
+    let display = shell_path(path);
     let file: Vec<u16> = display
         .as_os_str()
         .encode_wide()
@@ -136,4 +126,137 @@ fn open_with_shell_execute(path: &Path) -> Result<(), String> {
             e
         )
     })
+}
+
+/// `path` without its verbatim prefix, when the plain form names the same
+/// file. Otherwise `path` unchanged: the shell may refuse it, which is an
+/// error, but it can never open a different file.
+///
+/// The prefix switches off Win32 path normalization, so dropping it is only
+/// safe when normalization would change nothing. That rules out a UNC share, a
+/// path of 260 characters or more, and any name `plain_name_means_the_same`
+/// turns down.
+#[cfg(target_os = "windows")]
+fn shell_path(path: &Path) -> std::path::PathBuf {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, PathBuf, Prefix};
+
+    let mut components = path.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        return path.to_path_buf();
+    };
+    let Prefix::VerbatimDisk(drive) = prefix.kind() else {
+        return path.to_path_buf();
+    };
+    let mut plain = PathBuf::from(format!("{}:\\", char::from(drive)));
+    for component in components {
+        match component {
+            Component::RootDir => {}
+            Component::Normal(name) => match name.to_str() {
+                Some(name) if plain_name_means_the_same(name) => plain.push(name),
+                _ => return path.to_path_buf(),
+            },
+            _ => return path.to_path_buf(),
+        }
+    }
+    if plain.as_os_str().encode_wide().count() >= 260 {
+        return path.to_path_buf();
+    }
+    plain
+}
+
+/// Whether Win32 reads `name` as written once the verbatim prefix is gone.
+///
+/// It does not when the name ends in a dot or a space (both are dropped), or
+/// when the part before the first dot is a device: `NUL.notes.txt` is `NUL`,
+/// and `COM¹` counts as a COM port just as `COM1` does.
+#[cfg(target_os = "windows")]
+fn plain_name_means_the_same(name: &str) -> bool {
+    if name.is_empty() || name.ends_with([' ', '.']) {
+        return false;
+    }
+    if name.chars().any(|c| {
+        c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+    }) {
+        return false;
+    }
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end_matches(' ')
+        .to_uppercase();
+    if matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
+        return false;
+    }
+    let mut rest = stem.chars();
+    let port: String = rest.by_ref().take(3).collect();
+    if port == "COM" || port == "LPT" {
+        if let (Some(number), None) = (rest.next(), rest.next()) {
+            if number.is_ascii_digit() || matches!(number, '¹' | '²' | '³') {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::shell_path;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn drops_the_verbatim_prefix_when_the_plain_path_is_the_same_file() {
+        for (verbatim, plain) in [
+            (
+                r"\\?\C:\Users\me\Documents\Plainsong\notes&md,pwned&x.txt",
+                r"C:\Users\me\Documents\Plainsong\notes&md,pwned&x.txt",
+            ),
+            (
+                r"\\?\D:\Plainsong\Room 10m².txt",
+                r"D:\Plainsong\Room 10m².txt",
+            ),
+            (r"\\?\C:\Plainsong\console.txt", r"C:\Plainsong\console.txt"),
+            (r"\\?\C:\Plainsong\COM1x.txt", r"C:\Plainsong\COM1x.txt"),
+            (
+                r"\\?\C:\Plainsong\.hidden\a.b.md",
+                r"C:\Plainsong\.hidden\a.b.md",
+            ),
+        ] {
+            assert_eq!(shell_path(Path::new(verbatim)), PathBuf::from(plain));
+        }
+        // A path that is already plain is left alone.
+        let plain = Path::new(r"C:\Plainsong\notes.txt");
+        assert_eq!(shell_path(plain), plain);
+    }
+
+    #[test]
+    fn keeps_the_verbatim_prefix_when_the_plain_path_would_be_another_file() {
+        let long = format!(r"\\?\C:\Plainsong\{}.txt", "a".repeat(250));
+        for verbatim in [
+            r"\\?\C:\Plainsong\NUL",
+            r"\\?\C:\Plainsong\nul.txt",
+            r"\\?\C:\Plainsong\NUL.notes.txt",
+            r"\\?\C:\Plainsong\aux .txt",
+            r"\\?\C:\Plainsong\COM1.txt",
+            r"\\?\C:\Plainsong\COM0",
+            r"\\?\C:\Plainsong\COM¹.txt",
+            r"\\?\C:\Plainsong\lpt³\notes.md",
+            r"\\?\C:\Plainsong\CONOUT$",
+            r"\\?\C:\Plainsong\trailing.\notes.txt",
+            r"\\?\C:\Plainsong\trailing \notes.txt",
+            r"\\?\UNC\server\share\notes.txt",
+            long.as_str(),
+        ] {
+            assert_eq!(
+                shell_path(Path::new(verbatim)),
+                PathBuf::from(verbatim),
+                "{verbatim}"
+            );
+        }
+    }
 }

@@ -328,23 +328,26 @@ fn validate_relative_cloud_folder(raw: &str) -> Result<String> {
         ));
     }
     for component in path.components() {
-        // A normal component made only of dots and spaces (".. ", ". .") is
-        // one Win32 reads as "." or "..". `backup::validate_cloud_folder`
-        // refuses it at sync time, so refuse it here before it is stored.
-        let Component::Normal(name) = component else {
-            return Err(anyhow::anyhow!(
-                "Cloud folder cannot contain traversal segments"
-            ));
-        };
-        if name
-            .to_string_lossy()
-            .chars()
-            .all(|c| c == '.' || c.is_whitespace())
-        {
+        if !matches!(component, Component::Normal(_)) {
             return Err(anyhow::anyhow!(
                 "Cloud folder cannot contain traversal segments"
             ));
         }
+    }
+    // `components` quietly drops "a/./b" and "a//b", and calls ".. " a normal
+    // name. `backup::validate_cloud_folder` refuses all three at sync time
+    // (Win32 reads a segment of only dots and spaces as "." or ".."), so
+    // refuse them here, before the folder is stored. `all` is true for an
+    // empty segment too.
+    if raw
+        .trim()
+        .trim_end_matches('/')
+        .split('/')
+        .any(|segment| segment.chars().all(|c| c == '.' || c.is_whitespace()))
+    {
+        return Err(anyhow::anyhow!(
+            "Cloud folder cannot contain traversal segments"
+        ));
     }
     Ok(path.to_string_lossy().to_string())
 }
@@ -361,6 +364,8 @@ mod tests {
             "Plainsong/. ./Backups",
             "Plainsong/.../Backups",
             "Plainsong/ /Backups",
+            "Plainsong/./Backups",
+            "Plainsong//Backups",
             "../Backups",
         ] {
             assert!(

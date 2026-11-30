@@ -3035,7 +3035,6 @@ dependencies = [
  "cpal",
  "crossbeam",
  "dirs",
- "dunce",
  "futures-util",
  "hex",
  "hostname",

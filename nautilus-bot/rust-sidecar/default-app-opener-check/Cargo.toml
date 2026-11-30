@@ -13,7 +13,6 @@ rust-version = "1.89"
 license = "MIT"
 publish = false
 
-# Keep these in step with the same table in ../Cargo.toml.
+# Keep this in step with the same table in ../Cargo.toml.
 [target.'cfg(target_os = "windows")'.dependencies]
-dunce = "1.0.5"
 windows-sys = { version = "0.61", features = ["Win32_System_Com", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
