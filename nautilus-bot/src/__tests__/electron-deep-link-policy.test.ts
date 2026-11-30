@@ -58,6 +58,19 @@ describe("parseDeepLink", () => {
       ok: false,
       reason: "renderer_origin",
     });
+    // Two trailing dots is not the renderer's host and not a command either,
+    // so the link is still refused.
+    // `unknown_command`, not `renderer_origin`: a normalizer that stripped
+    // every dot would turn the first into the renderer's host and the second
+    // into a working command.
+    expect(parseDeepLink("plainsong://bundle../index.html")).toEqual({
+      ok: false,
+      reason: "unknown_command",
+    });
+    expect(parseDeepLink("plainsong://record../")).toEqual({
+      ok: false,
+      reason: "unknown_command",
+    });
     expect(parseDeepLink("https://plainsong.example/record")).toEqual({
       ok: false,
       reason: "wrong_scheme",

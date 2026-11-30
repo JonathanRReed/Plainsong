@@ -148,6 +148,14 @@ parakeet-rs = { version = "0.3.8", optional = true, default-features = false, fe
 indicatif = { version = "0.18", optional = true }
 
 # Platform-specific dependencies
+#
+# Windows is not a release target yet. This exists so the default-app opener
+# (src/default_app_opener.rs) can call the shell directly instead of going
+# through `cmd.exe`. Keep it in step with default-app-opener-check/Cargo.toml,
+# which runs that file on Windows in CI.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Com", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
 core-foundation-sys = "0.8"

@@ -266,4 +266,39 @@ describe("privileged native dialog admission", () => {
       }),
     ).toThrow("safe relative path");
   });
+
+  it("parseCloudLocationRequest rejects padded and dot-only relative segments", () => {
+    // Win32 drops trailing dots and spaces from a path segment, so ".. " and
+    // ". ." name the parent directory there. The exact "." and ".." check let
+    // every one of these through.
+    for (const folder of [
+      "backups/.. /secret",
+      "backups/ ../secret",
+      " . /secret",
+      "backups/. ./secret",
+      "backups\\.. \\secret",
+      "backups/.../secret",
+      "backups/ /secret",
+      "backups//secret",
+      "backups/\u0085/secret",
+    ]) {
+      expect(
+        () => parseCloudLocationRequest({ provider: "one_drive", remoteName: "onedrive", folder }),
+        folder,
+      ).toThrow("safe relative path");
+    }
+
+    // The sidecar trims a trailing slash, so it stays valid here.
+    expect(
+      parseCloudLocationRequest({ provider: "i_cloud", folder: "Plainsong/Backups/" }).folder,
+    ).toBe("Plainsong/Backups/");
+
+    // Dots inside a real name are still fine.
+    expect(
+      parseCloudLocationRequest({
+        provider: "i_cloud",
+        folder: "Plainsong/v0.9 backups/.hidden/notes.d",
+      }).folder,
+    ).toBe("Plainsong/v0.9 backups/.hidden/notes.d");
+  });
 });

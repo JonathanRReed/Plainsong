@@ -60,6 +60,7 @@ pub mod audio_output_mute;
 mod backup;
 mod crypto;
 mod db;
+mod default_app_opener;
 mod diarization;
 #[cfg(test)]
 mod dictation_adversarial_tests;
@@ -234,6 +235,7 @@ pub use semantic_index::spawn_semantic_index_worker;
 pub(crate) use analysis::*;
 pub(crate) use asr_routing::*;
 pub(crate) use audio_import_runtime::*;
+pub(crate) use default_app_opener::open_path_in_default_app;
 pub(crate) use dictation_commands::*;
 pub(crate) use dictation_live_preview::*;
 pub(crate) use dictation_reprocess::*;

@@ -320,6 +320,14 @@ describe("detectVideoService", () => {
     expect(detectVideoService(["https://zoom.us.example.com/j/1"])).toBeNull();
   });
 
+  it("reads a fully qualified host the way the URL policies do", () => {
+    // `zoom.us.` is the same host as `zoom.us` with the DNS root spelled out.
+    expect(detectVideoService(["https://acme.zoom.us./j/123"])).toBe("zoom");
+    expect(detectVideoService(["https://meet.google.com./abc-defg-hij"])).toBe("google_meet");
+    // Two dots is not a host anything resolves, so it earns no badge.
+    expect(detectVideoService(["https://zoom.us../j/123"])).toBeNull();
+  });
+
   it("claims nothing for a link it does not recognize", () => {
     // A doc link is not a video call, and guessing would be a claim this code
     // cannot support.

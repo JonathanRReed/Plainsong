@@ -327,12 +327,36 @@ fn validate_relative_cloud_folder(raw: &str) -> Result<String> {
             "Cloud folder must be a non-empty relative path"
         ));
     }
+    // Win32 reads a segment of only dots and spaces (".. ", ". .") as "." or
+    // "..", and `backup::validate_cloud_folder` refuses those at sync time, so
+    // they are refused here before the folder is stored. `all` is true for an
+    // empty segment too.
+    let only_dots_and_spaces =
+        |segment: &str| segment.chars().all(|c| c == '.' || c.is_whitespace());
     for component in path.components() {
-        if !matches!(component, Component::Normal(_)) {
+        // The platform's own view: on Windows this splits on `\` as well.
+        let Component::Normal(name) = component else {
+            return Err(anyhow::anyhow!(
+                "Cloud folder cannot contain traversal segments"
+            ));
+        };
+        if only_dots_and_spaces(&name.to_string_lossy()) {
             return Err(anyhow::anyhow!(
                 "Cloud folder cannot contain traversal segments"
             ));
         }
+    }
+    // `components` quietly drops "a/./b" and "a//b", so look at the raw
+    // string too.
+    if raw
+        .trim()
+        .trim_end_matches('/')
+        .split('/')
+        .any(only_dots_and_spaces)
+    {
+        return Err(anyhow::anyhow!(
+            "Cloud folder cannot contain traversal segments"
+        ));
     }
     Ok(path.to_string_lossy().to_string())
 }
@@ -340,6 +364,30 @@ fn validate_relative_cloud_folder(raw: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relative_cloud_folder_rejects_padded_and_dot_only_segments() {
+        for folder in [
+            "Plainsong/.. /Backups",
+            "Plainsong/ ../Backups",
+            "Plainsong/. ./Backups",
+            "Plainsong/.../Backups",
+            "Plainsong/ /Backups",
+            "Plainsong/./Backups",
+            "Plainsong//Backups",
+            "../Backups",
+        ] {
+            assert!(
+                validate_relative_cloud_folder(folder).is_err(),
+                "{folder:?}"
+            );
+        }
+        assert_eq!(
+            validate_relative_cloud_folder("Plainsong/v0.9 backups/.hidden")
+                .expect("dots inside a real name are fine"),
+            "Plainsong/v0.9 backups/.hidden"
+        );
+    }
 
     fn fixture(name: &str) -> (PathBuf, ApprovedLocationRegistry) {
         let root = std::env::temp_dir().join(format!(

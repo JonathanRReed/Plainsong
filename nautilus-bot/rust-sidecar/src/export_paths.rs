@@ -3,8 +3,8 @@
 //! The template export path -- the persisted analysis a template renders, the
 //! export context for a recording, the format extension and the write itself --
 //! and the path guard the whole sidecar shares: the approved roots, the
-//! canonicalisation that refuses anything outside them, and opening a finished
-//! file in the user's default app.
+//! canonicalisation that refuses anything outside them. Opening a finished
+//! file in the user's default app lives in `default_app_opener`.
 //!
 //! Everything here is `pub(crate)` and re-exported from `lib.rs`; the move did
 //! not rename or re-sign anything.
@@ -297,46 +297,4 @@ pub(crate) fn ensure_path_in_approved_roots(path: &Path, label: &str) -> Result<
         label,
         path.display()
     ))
-}
-
-pub(crate) fn open_path_in_default_app(path: &Path) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    let status = std::process::Command::new("/usr/bin/open")
-        .arg(path)
-        .status()
-        .map_err(|e| format!("Failed to launch 'open' for '{}': {}", path.display(), e))?;
-
-    #[cfg(target_os = "windows")]
-    let status = std::process::Command::new("cmd")
-        .args(["/C", "start", ""])
-        .arg(path)
-        .status()
-        .map_err(|e| {
-            format!(
-                "Failed to launch Windows opener for '{}': {}",
-                path.display(),
-                e
-            )
-        })?;
-
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let status = std::process::Command::new("xdg-open")
-        .arg(path)
-        .status()
-        .map_err(|e| {
-            format!(
-                "Failed to launch 'xdg-open' for '{}': {}",
-                path.display(),
-                e
-            )
-        })?;
-
-    if !status.success() {
-        return Err(format!(
-            "Default app open command failed for '{}'",
-            path.display()
-        ));
-    }
-
-    Ok(())
 }
