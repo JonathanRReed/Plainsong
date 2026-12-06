@@ -954,17 +954,14 @@ mod tests {
 
     /// The checkpoint calls `stop_dictation_for_sidecar` makes, in order.
     fn run_stop_path_until(dir: &Path, point: &str) -> Option<DictationCheckpoint> {
-        // At stop, before recognition.
         let mut checkpoint = DictationCheckpoint::write(dir, AUDIO).expect("write");
         if point == "stop" {
             return Some(checkpoint);
         }
-        // Recognition finished.
         checkpoint.advance(DictationCheckpointStage::Recognized);
         if point == "recognized" {
             return Some(checkpoint);
         }
-        // Delivery claimed and attempted.
         checkpoint.advance(DictationCheckpointStage::Delivering);
         if point == "delivery_attempted" {
             return Some(checkpoint);

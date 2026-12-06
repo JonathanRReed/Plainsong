@@ -220,7 +220,6 @@ export interface NeuralEngineAttributionInput {
   loadedWiredDeltaBytes: number | null;
   /** The idle release stopped the helper while the gate was still sampling. */
   releaseObserved: boolean;
-  /** Wired delta after the release. */
   releasedWiredDeltaBytes: number | null;
   /** Neural Engine service footprint above the baseline; null if unreadable. */
   serviceDeltaBytes: number | null;

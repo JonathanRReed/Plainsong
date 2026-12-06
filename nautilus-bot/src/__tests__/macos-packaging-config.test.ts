@@ -27,7 +27,6 @@ function packageVersion(): string {
   return packageManifest().version;
 }
 
-/** The `electronLanguages:` list, in order. */
 function electronLanguages(): string[] {
   const config = builderConfig();
   const block = /^electronLanguages:\n((?:\s+- \S+\n)+)/m.exec(config);

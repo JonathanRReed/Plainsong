@@ -648,7 +648,6 @@ const TranscriptTurn = memo(function TranscriptTurn({
   // before the feature existed, defaulted to on, and the save
   // failed at the RPC — so an ordinary rename became impossible.
   const canRememberVoiceForGroup = Boolean(rememberVoicesEnabled && speakerId && voiceState);
-  // The very first group opens the leaf with a gilded versal.
   const isLeafOpening = groupIndex === 0;
 
 
@@ -681,7 +680,6 @@ const TranscriptTurn = memo(function TranscriptTurn({
           aria-hidden="true"
         />
       )}
-      {/* Timestamp & Speaker */}
       <div className="transcript-turn-meta flex flex-col gap-1 min-w-[100px]">
         <span className="rubric-muted time-spec">
           {timestampLabel}
@@ -700,7 +698,6 @@ const TranscriptTurn = memo(function TranscriptTurn({
         />
       </div>
 
-      {/* Text */}
       <div className="min-w-0 flex-1">
         {/* The voice offer sits once per speaker, on their first
             turn, so a long meeting is not a wall of chips. */}
@@ -1445,7 +1442,6 @@ export const TranscriptViewer = memo(function TranscriptViewer({
             )}
           </p>}
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            {/* Trust badge — provenance, honestly named */}
             <span
               className={cn(
                 "rubric-muted inline-flex items-center gap-1.5 rounded-md border px-2 py-1",

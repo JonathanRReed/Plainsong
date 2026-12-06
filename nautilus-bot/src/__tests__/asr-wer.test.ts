@@ -95,7 +95,6 @@ describe("ASR word error rate: written vs spoken numbers", () => {
     for (const written of ["the twenty first item", "the 21st item", "the 20 first item"]) {
       expect(scoreUtterance("the twenty first item", written).errors).toBe(0);
     }
-    // A different number is still wrong.
     expect(scoreUtterance(spoken, "324th graders").errors).toBe(1);
     expect(scoreUtterance("the five hundred and sixty third night", "the 564th night").errors).toBe(1);
   });

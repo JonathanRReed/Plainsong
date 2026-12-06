@@ -5,8 +5,6 @@
  * talk to the Electron preload bridge without wider call-site churn.
  */
 
-// ── Types ─────────────────────────────────────────────────────────────────────
-
 type UnlistenFn = () => void;
 
 interface Event<T> {
@@ -16,8 +14,6 @@ interface Event<T> {
 }
 
 type EventCallback<T> = (event: Event<T>) => void;
-
-// ── invoke ────────────────────────────────────────────────────────────────────
 
 /**
  * Invoke a Rust backend command via JSON-RPC over the Electron IPC bridge.
@@ -43,14 +39,8 @@ export async function requestMicrophoneAccess(): Promise<boolean> {
   return granted;
 }
 
-// ── listen ───────────────────────────────────────────────────────────────────
-
 let _listenerId = 0;
 
-/**
- * Listen to a backend event.
- * Returns a Promise that resolves to an unlisten function.
- */
 export async function listen<T = unknown>(
   event: string,
   handler: EventCallback<T>
@@ -70,8 +60,6 @@ export async function listen<T = unknown>(
     window.electronAPI!.off(event, subscriptionId);
   };
 }
-
-// ── getCurrentWindow / window label ──────────────────────────────────────────
 
 interface WebviewWindowHandle {
   label: string;
@@ -99,7 +87,6 @@ async function initializeWindowLabel(): Promise<void> {
   }
 }
 
-// Initialize the label on module load
 void initializeWindowLabel();
 
 /**
@@ -131,8 +118,6 @@ export function getCurrentWindow(): WebviewWindowHandle {
   };
 }
 
-// ── LogicalSize ───────────────────────────────────────────────────────────────
-
 /**
  * Logical window dimensions.
  */
@@ -145,8 +130,6 @@ export class LogicalSize {
     this.height = height;
   }
 }
-
-// ── Global type augmentation ──────────────────────────────────────────────────
 
 declare global {
   interface Window {

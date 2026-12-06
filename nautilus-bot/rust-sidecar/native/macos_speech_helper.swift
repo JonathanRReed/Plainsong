@@ -1559,7 +1559,6 @@ private func runAnalyzerFileRecognition(
   }
 }
 
-/// Runs the SpeechAnalyzer asset install and exits.
 @available(macOS 26, *)
 private func runAnalyzerAssetInstall(locale: Locale) -> Never {
   switch runBlocking({ await analyzerInstallAssets(locale: locale) }) {

@@ -228,10 +228,8 @@ fn export_markdown(
 ) -> Result<String> {
     let mut output = String::new();
 
-    // Title
     output.push_str(&format!("# {}\n\n", recording.title));
 
-    // Metadata
     if include_metadata {
         output.push_str("## Metadata\n\n");
         output.push_str(&format!(
@@ -309,7 +307,6 @@ fn export_markdown(
         }
     }
 
-    // Transcript
     if let Some(t) = transcript {
         output.push_str("## Transcript\n\n");
 
@@ -323,13 +320,11 @@ fn export_markdown(
             ));
         }
 
-        // Full text
         output.push_str("---\n\n");
         output.push_str("## Full Text\n\n");
         output.push_str(&t.full_text);
         output.push_str("\n\n");
 
-        // Transcription info
         output.push_str("## Transcription Info\n\n");
         output.push_str(&format!("- **Language:** {}\n", t.language));
         output.push_str(&format!("- **Model:** {}\n", t.model));

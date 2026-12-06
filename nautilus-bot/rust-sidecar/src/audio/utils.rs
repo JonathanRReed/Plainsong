@@ -562,7 +562,6 @@ pub(crate) fn parakeet_host_bytes(samples: usize) -> Result<u64> {
 pub fn load_audio_file(path: &Path) -> Result<Vec<f32>> {
     tracing::info!("Loading audio file: {:?}", path);
 
-    // Check file extension
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -583,7 +582,6 @@ fn load_wav_file(path: &Path) -> Result<Vec<f32>> {
     let spec = reader.spec();
     tracing::info!("WAV spec: {:?}", spec);
 
-    // Read samples based on format
     let samples: Vec<f32> = match spec.sample_format {
         hound::SampleFormat::Int => match spec.bits_per_sample {
             16 => read_i16_samples(reader),
@@ -597,14 +595,12 @@ fn load_wav_file(path: &Path) -> Result<Vec<f32>> {
         hound::SampleFormat::Float => read_f32_samples(reader),
     }?;
 
-    // Convert to mono if stereo
     let samples = if spec.channels == 2 {
         stereo_to_mono(&samples)
     } else {
         samples
     };
 
-    // Resample to 16kHz if needed
     let samples = if spec.sample_rate != 16000 {
         resample(samples, spec.sample_rate, 16000).context("Failed to resample audio")?
     } else {
@@ -620,7 +616,6 @@ fn load_wav_file(path: &Path) -> Result<Vec<f32>> {
 fn load_raw_pcm(path: &Path) -> Result<Vec<f32>> {
     let data = std::fs::read(path).context("Failed to read PCM file")?;
 
-    // Convert bytes to i16 samples
     let samples: Vec<f32> = data
         .chunks_exact(2)
         .map(|chunk| {

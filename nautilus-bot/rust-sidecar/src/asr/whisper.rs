@@ -137,7 +137,6 @@ impl WhisperProvider {
     }
 
     fn load_model(&self) -> Result<Arc<whisper_rs::WhisperContext>> {
-        // Check cache first
         if let Ok(cache) = whisper_context_cache().lock() {
             if let Some(cached) = cache.get(&self.model_id).cloned() {
                 return Ok(cached);
@@ -677,7 +676,6 @@ fn transcribe_blocking(
 
     tracing::info!("Loading audio file for Whisper: {:?}", audio_path);
 
-    // Load and preprocess audio
     let raw_audio_data =
         crate::audio::utils::load_audio_file(audio_path).context("Failed to load audio file")?;
 
@@ -1183,7 +1181,6 @@ fn configure_whisper_params<'a>(
     translate_to_english: bool,
     language: Option<&'a str>,
 ) -> whisper_rs::FullParams<'a, 'static> {
-    // Speed optimizations
     let num_threads = std::thread::available_parallelism()
         .map(|n| n.get() as i32)
         .unwrap_or(4);
@@ -1209,7 +1206,7 @@ fn configure_whisper_params<'a>(
     params.set_logprob_thold(-1.0); // Stricter logprob threshold
 
     // Beam search patience for better accuracy on technical terms
-    params.set_token_timestamps(true); // Enable token-level timestamps for better alignment
+    params.set_token_timestamps(true);
     params
 }
 

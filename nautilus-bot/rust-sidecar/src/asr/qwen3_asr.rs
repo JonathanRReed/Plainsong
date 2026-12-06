@@ -72,9 +72,6 @@ use std::sync::{Mutex, OnceLock};
 #[cfg(feature = "asr-parakeet")]
 use std::time::{Duration, Instant};
 
-// ---------------------------------------------------------------------------
-// Model constants
-// ---------------------------------------------------------------------------
 const QWEN3_ASR_MODEL_ID: &str = "qwen3-asr-0.6b";
 const QWEN3_ASR_HF_REPO: &str = "andrewleech/qwen3-asr-0.6b-onnx";
 const QWEN3_ASR_HF_REVISION: &str = "main";
@@ -1094,12 +1091,10 @@ fn decode_chunk(
     let mut reached_eos = false;
 
     {
-        // 1. Compute mel spectrogram
         let mel =
             compute_log_mel_spectrogram(samples, runtime.config.mel.fmin, runtime.config.mel.fmax)
                 .context("Failed to compute Qwen3-ASR mel spectrogram")?;
 
-        // 2. Run encoder
         let mel_arr = mel.into_dyn();
         let mel_tensor =
             Tensor::from_array(mel_arr).context("Failed to create Qwen3-ASR mel tensor")?;
@@ -1117,7 +1112,6 @@ fn decode_chunk(
             .context("Failed to extract Qwen3-ASR audio features")?
             .into_owned();
 
-        // 3. Build prompt
         let audio_token_count = audio_features.shape()[1];
         let prompt_ids = build_prompt_ids(
             &runtime.config.special_tokens,
@@ -1191,7 +1185,6 @@ fn decode_chunk(
 
         let mut output_tokens = vec![current_token];
 
-        // Check for EOS
         if runtime
             .config
             .special_tokens
@@ -1270,7 +1263,6 @@ fn decode_chunk(
                 ])
                 .map_err(|e| anyhow::anyhow!("Qwen3-ASR decoder_step failed: {}", e))?;
 
-            // Extract logits and updated KV cache
             let step_logits = extract_array_output_by_name(&step_outputs, "logits")
                 .ok_or_else(|| anyhow::anyhow!("Qwen3-ASR decoder_step did not output 'logits'"))?
                 .context("Failed to extract Qwen3-ASR step logits")?;
@@ -1454,9 +1446,6 @@ fn strip_language_prefix(text: &str) -> String {
     text.to_string()
 }
 
-// ---------------------------------------------------------------------------
-// Provider trait implementation
-// ---------------------------------------------------------------------------
 pub struct Qwen3AsrProvider {
     model_dir: PathBuf,
     model_id: String,

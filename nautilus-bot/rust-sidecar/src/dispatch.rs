@@ -313,7 +313,6 @@ pub async fn dispatch_command(
         )
     };
     match method {
-        // ── Dictation ──────────────────────────────────────────────────────────
         "start_dictation" => {
             let options: models::DictationStartOptions = serde_json::from_value(
                 params
@@ -512,7 +511,6 @@ pub async fn dispatch_command(
             serde_json::to_value(result).map_err(|error| error.to_string())
         }
 
-        // ── Recording ──────────────────────────────────────────────────────────
         "start_recording" => {
             let options: models::RecordingOptions = serde_json::from_value(
                 params
@@ -2578,7 +2576,6 @@ pub async fn dispatch_command(
             )
         }
 
-        // ── ASR ────────────────────────────────────────────────────────────
         "get_asr_providers" => {
             let result = state.asr_manager.get_all_providers_info().await?;
             serde_json::to_value(result).map_err(|e| e.to_string())
@@ -2927,7 +2924,6 @@ pub async fn dispatch_command(
             Ok(serde_json::json!(path.to_string_lossy()))
         }
 
-        // ── Diarization ────────────────────────────────────────────────────
         "get_speakers" => {
             let recording_id: String =
                 serde_json::from_value(params["recordingId"].clone()).map_err(|e| e.to_string())?;
@@ -2996,7 +2992,6 @@ pub async fn dispatch_command(
             }
             Ok(serde_json::Value::Null)
         }
-        // ── Voiceprints (opt-in, local only) ─────────────────────────────
         "suggest_speaker_voices" => {
             let recording_id: String =
                 serde_json::from_value(params["recordingId"].clone()).map_err(|e| e.to_string())?;
@@ -3649,7 +3644,6 @@ pub async fn dispatch_command(
             delete_live_preview_engine_model().await?;
             Ok(streaming_live_preview_status())
         }
-        // ── Bundled cleanup model (S1-mini by Superwhisper) ────────────────
         "get_native_text_model_status" => {
             let root = crate::paths::data_dir()
                 .ok_or("Could not find data directory")?
@@ -3757,7 +3751,6 @@ pub async fn dispatch_command(
             Ok(serde_json::json!(path.to_string_lossy()))
         }
 
-        // ── Projects ───────────────────────────────────────────────────────
         "get_projects" => {
             let db = state.db.lock().await;
             let result = db.get_projects().map_err(|e| e.to_string())?;
@@ -3778,7 +3771,6 @@ pub async fn dispatch_command(
             Ok(serde_json::Value::Null)
         }
 
-        // ── Dictation dictionary ───────────────────────────────────────────
         "list_dictation_dictionary_entries" => {
             let db = state.db.lock().await;
             let result = db
@@ -4076,7 +4068,6 @@ pub async fn dispatch_command(
             .map_err(|e| e.to_string())
         }
 
-        // ── Settings ──────────────────────────────────────────────────────────
         "get_note_publish_config" => {
             let db = state.db.lock().await;
             let config = db.publish_config().map_err(|e| e.to_string())?;
@@ -4466,7 +4457,6 @@ pub async fn dispatch_command(
         }
         "reset_app_state" => reset_app_state_for_sidecar(state.as_ref(), handle).await,
 
-        // ── System / permissions ───────────────────────────────────────────
         "get_audit_log" => {
             let db = state.db.lock().await;
             let result = db.get_audit_log().map_err(|e| e.to_string())?;
@@ -5201,7 +5191,6 @@ pub async fn dispatch_command(
         // rather than accepting arbitrary text from the renderer.
         "repaste_dictation_result" => reuse_recent_dictation_result(state.as_ref(), &params, true),
         "recopy_dictation_result" => reuse_recent_dictation_result(state.as_ref(), &params, false),
-        // ── Window management (handled by Electron) ──────────────────────────
         "open_main_window" => {
             handle.window_command("open-main", &serde_json::Value::Null);
             Ok(serde_json::Value::Null)
@@ -5304,7 +5293,6 @@ pub async fn dispatch_command(
             Ok(serde_json::Value::Null)
         }
 
-        // ── Security / Vault ───────────────────────────────────────────────
         "has_provider_secret" => {
             let provider: String =
                 serde_json::from_value(params["provider"].clone()).map_err(|e| e.to_string())?;
@@ -5394,7 +5382,6 @@ pub async fn dispatch_command(
             Ok(serde_json::Value::Null)
         }
 
-        // ── Export ─────────────────────────────────────────────────────────
         "list_export_templates" => {
             let templates: Vec<_> = state
                 .template_manager
@@ -5636,7 +5623,6 @@ pub async fn dispatch_command(
             .map_err(|e| e.to_string())
         }
 
-        // ── Backup ──────────────────────────────────────────────────
         "get_backup_config" => {
             let bm = state.backup_manager.lock().await;
             serde_json::to_value(bm.config_for_renderer()).map_err(|e| e.to_string())

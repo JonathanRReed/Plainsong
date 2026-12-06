@@ -737,7 +737,6 @@ function invokeFromTray(command: string, args: Record<string, unknown> = {}): vo
   });
 }
 
-/** Menu bar "Type Live Notes": show the meeting overlay and focus its notes box. */
 function focusLiveNotesFromMenu(): void {
   const overlay = getOrCreateOverlayWindow("recording");
   if (!overlay.isVisible()) showOverlayWindow(overlay);
@@ -4147,7 +4146,6 @@ const meetingTranscriptionQuitGuard = createMeetingTranscriptionQuitGuard({
   log: qaLog,
 });
 
-/** The active meeting's phase for the quit guard, `null` with no meeting. */
 function activeMeetingPhaseForQuit(): string | null {
   return activeMeetingRecordingId ? activeMeetingPhase : null;
 }
@@ -4297,8 +4295,6 @@ ipcMain.on("launch:renderer-milestone", (event: IpcMainEvent, value: unknown) =>
   }
 });
 
-
-// ── plainsong:// deep links ─────────────────────────────────────────────────
 
 const deepLinkLimiter = new DeepLinkRateLimiter();
 // Links that arrived before the sidecar was up (a URL that launched the app).

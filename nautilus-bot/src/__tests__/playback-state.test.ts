@@ -63,7 +63,6 @@ describe("playback reducer", () => {
     ]);
     expect(failed.status).toBe("error");
     expect(failed.token).toBe("t");
-    // Nothing plays through an error.
     expect(playbackReducer(failed, { type: "play" }).status).toBe("error");
     expect(playbackReducer(failed, { type: "released" })).toEqual({
       ...initialPlaybackState,

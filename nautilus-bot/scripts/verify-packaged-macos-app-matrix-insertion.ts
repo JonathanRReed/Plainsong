@@ -177,8 +177,6 @@ if (!artifact.sampleText?.trim()) {
   violations.push("sampleText must be present.");
 }
 
-/* ---- the machine read-back is the verdict ---- */
-
 if (!VERIFY_MODES.includes(artifact.verifyMode)) {
   violations.push(
     `verifyMode must be one of: ${VERIFY_MODES.join(", ")}. Found ${artifact.verifyMode}.`
@@ -276,8 +274,6 @@ if (["native-accessibility", "clipboard-sentinel"].includes(artifact.verifyMode)
   }
 }
 
-/* ---- the attestation must stay dead ---- */
-
 for (const key of forbiddenGatingChecks) {
   if (artifact.checks && key in artifact.checks) {
     violations.push(
@@ -303,8 +299,6 @@ if (!artifact.selfReported || typeof artifact.selfReported !== "object") {
     violations.push("selfReported.note must state that these fields cannot carry a pass.");
   }
 }
-
-/* ---- scope honesty ---- */
 
 if (!artifact.rowClosure || typeof artifact.rowClosure !== "object") {
   violations.push("rowClosure must state whether this run closes the matrix row.");

@@ -36,7 +36,6 @@ pub(crate) fn infer_speaker_aliases_from_segments(
         if !aliases.contains_key(speaker_id) {
             let lowered = segment.text.to_lowercase();
 
-            // Check for "This is X" or "I am X" patterns
             if let Some(captured) = intro_pattern.captures(&lowered) {
                 if let Some(name_match) = captured.get(1) {
                     if let Some(name) = normalize_person_name(name_match.as_str()) {
@@ -46,7 +45,6 @@ pub(crate) fn infer_speaker_aliases_from_segments(
                 }
             }
 
-            // Check for "X speaking" or "X here" patterns
             if let Some(captured) = speaker_pattern.captures(&lowered) {
                 if let Some(name_match) = captured.get(1) {
                     if let Some(name) = normalize_person_name(name_match.as_str()) {

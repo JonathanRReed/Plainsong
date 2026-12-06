@@ -1,7 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
 interface DecorativeBoundaryProps {
-  /** The surface with its effect. */
   children: ReactNode;
   /** The same surface without the effect, shown if the effect throws. */
   fallback: ReactNode;

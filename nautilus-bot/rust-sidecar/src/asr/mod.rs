@@ -541,10 +541,6 @@ pub trait AsrProvider: Send + Sync {
     async fn download_models(&self, progress_cb: Box<dyn Fn(f32) + Send + Sync>) -> Result<()>;
 }
 
-// ---------------------------------------------------------------------------
-// Streaming recognition (live preview only)
-// ---------------------------------------------------------------------------
-
 /// Sample rate every streaming session accepts. The batch `AsrProvider`s each
 /// resample internally from whatever the caller hands them; a streaming
 /// session cannot, because it is fed a chunk at a time and a per-chunk
@@ -2151,7 +2147,6 @@ impl AsrProviderFactory {
     }
 }
 
-// Re-export manager types
 pub use manager::{
     AsrManager, BenchmarkResult, ProviderInfo, ProviderInventory, RuntimeDiagnostics,
 };

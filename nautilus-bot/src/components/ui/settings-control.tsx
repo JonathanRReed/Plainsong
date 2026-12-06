@@ -162,7 +162,6 @@ interface SettingsRowProps {
   label: ReactNode;
   /** One plain sentence: what this row does for you. */
   description?: ReactNode;
-  /** The control, on the right. */
   control?: ReactNode;
   /** Anything that belongs under the row (a status, a note, a list). */
   children?: ReactNode;

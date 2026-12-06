@@ -2515,8 +2515,6 @@ fn consolidate(mut raw: Vec<SourceFrame>) -> Vec<SourceFrame> {
     out
 }
 
-// ---------------------------------------------------------------- claims
-
 struct ClaimClause<'a> {
     scope: Vec<&'a Tok>,
     condition: Vec<&'a Tok>,

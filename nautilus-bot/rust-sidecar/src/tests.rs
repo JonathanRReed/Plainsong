@@ -1420,7 +1420,6 @@ fn hands_free_monitor_should_run_only_when_enabled_and_session_idle() {
         false
     ));
 
-    // Setting on and genuinely idle: the monitor should run.
     assert!(hands_free_monitor_should_run(
         true,
         DictationSessionState::Idle,
@@ -5935,8 +5934,6 @@ fn default_command_prompts_cover_every_selected_text_action_command() {
     }
 }
 
-// ── Selected-text transform: local case-transform commands ──────────────
-
 #[test]
 fn local_dictation_command_transform_applies_case_transforms() {
     assert_eq!(
@@ -5987,8 +5984,6 @@ fn local_dictation_command_transform_rejects_unsupported_commands() {
         .expect_err("unsupported command should error");
     assert!(error.contains("Unsupported dictation command transform"));
 }
-
-// ── Selected-text transform: scope selection (selection vs. focused field) ──
 
 #[test]
 fn selected_text_transform_target_prefers_explicit_selection() {
@@ -6110,8 +6105,6 @@ fn selected_text_transform_target_never_tries_focused_field_for_ineligible_comma
 
     assert!(error.contains("Select text to transform"));
 }
-
-// ── Selected-text transform: focused-field accessibility capture ────────
 
 #[cfg(target_os = "macos")]
 #[test]
@@ -6485,7 +6478,6 @@ fn reprocess_audio_decision_names_the_setting_that_would_have_kept_it() {
         "{off}"
     );
 
-    // Never kept, toggle on now: say it predates the toggle.
     let predates = dictation_reprocess_audio_decision("", false, true, "never").unwrap_err();
     assert!(predates.contains("before"), "{predates}");
 
@@ -6698,7 +6690,6 @@ fn every_prompt_that_runs_after_itn_says_to_keep_the_numbers() {
         );
     }
 
-    // The default formatting prompt, in both of its shapes.
     for prompt in [
         generate_default_dictation_prompt(None, text::format::DictationAppCategory::Other),
         generate_default_dictation_prompt(
@@ -7789,7 +7780,6 @@ fn apple_speech_reaches_meetings_only_when_speech_analyzer_can_serve_them() {
         );
     }
 
-    // Windows dictation stays dictation-only regardless.
     assert!(!meeting_provider_is_supported_with(
         asr::AsrProviderType::WindowsSdkDictation,
         true
@@ -9765,10 +9755,6 @@ async fn named_meeting_question_probe() {
     state.db.lock().await.delete_recording(&id).unwrap();
 }
 
-// ---------------------------------------------------------------------------
-// GGUF Parakeet as the Apple Silicon dictation default
-// ---------------------------------------------------------------------------
-
 /// The transcription settings an Apple Silicon install starts with, built the
 /// same way `Settings::fresh_install` builds them, so these tests run on any
 /// host that compiles the feature.
@@ -10031,10 +10017,6 @@ async fn the_gguf_dictation_default_is_a_warmable_local_route() {
         Ok(DictationModelWarmState::Deferred)
     ));
 }
-
-// ---------------------------------------------------------------------------
-// GGUF Parakeet as the Apple Silicon meeting default for new installs
-// ---------------------------------------------------------------------------
 
 /// The transcription settings a new Apple Silicon install starts with, built
 /// the same way `Settings::fresh_install` builds them, so these tests run on

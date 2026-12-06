@@ -45,9 +45,7 @@ export interface DictationQuitGuardDeps {
   /** The words recognized so far for the unresolved dictation, if any. */
   readText: () => Promise<string | null>;
   copyText: (text: string) => void;
-  /** Ask the person quitting what to do. */
   ask: (prompt: DictationQuitPrompt) => Promise<DictationQuitChoice>;
-  /** Re-issue the quit. */
   quit: () => void;
   log?: (message: string, details?: Record<string, unknown>) => void;
 }

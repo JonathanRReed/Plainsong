@@ -7,11 +7,8 @@ type WaveformSize = "sm" | "md" | "lg";
 interface AudioWaveformProps {
   /** Audio level 0–1, or array of bar levels */
   levels?: number | number[];
-  /** Whether the waveform is actively capturing audio */
   active?: boolean;
-  /** Visual variant */
   variant?: WaveformVariant;
-  /** Size preset */
   size?: WaveformSize;
   /** Number of bars (ignored if levels is an array) */
   barCount?: number;
@@ -23,7 +20,6 @@ interface AudioWaveformProps {
   envelope?: boolean;
   /** Bar color, defaults to currentColor */
   barColor?: string;
-  /** Accent color for the active glow */
   glowColor?: string;
   /** Enable the ambient glow behind active bars */
   glow?: boolean;
@@ -159,7 +155,6 @@ export function AudioWaveform({
           target = 0.12 + drift * 0.06;
         }
 
-        // Smooth interpolation
         const current = smoothedRef.current[i] ?? 0.15;
         const smoothing = active ? 0.18 : 0.06;
         const next = current + (target - current) * smoothing;
@@ -186,7 +181,6 @@ export function AudioWaveform({
           ctx.globalAlpha = 1;
         }
 
-        // Main bar
         const alpha = active ? 0.35 + intensity * 0.65 : 0.2 + intensity * 0.15;
         ctx.fillStyle = forcedColors ? "CanvasText" : barFill;
         ctx.globalAlpha = alpha;

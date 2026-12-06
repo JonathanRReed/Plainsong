@@ -72,7 +72,6 @@ impl VoiceActivityDetector {
         let frame_size = self.config.frame_size;
         let sample_rate = self.config.sample_rate as f32;
 
-        // Calculate frame energies
         let mut frames: Vec<(usize, f32)> = Vec::new();
         for (i, chunk) in samples.chunks(frame_size).enumerate() {
             let energy = calculate_energy_db(chunk);
@@ -85,7 +84,6 @@ impl VoiceActivityDetector {
             }
         }
 
-        // Update adaptive threshold based on energy history
         if self.config.threshold_db.is_none() && !self.energy_history.is_empty() {
             let noise_floor = percentile(&self.energy_history, 0.1);
             self.adaptive_threshold = noise_floor + 15.0; // 15dB above noise floor
@@ -93,7 +91,6 @@ impl VoiceActivityDetector {
             self.adaptive_threshold = threshold;
         }
 
-        // Find speech segments
         let threshold = self.adaptive_threshold;
         let min_speech_frames =
             (self.config.min_speech_duration * sample_rate / frame_size as f32).ceil() as usize;
@@ -111,7 +108,6 @@ impl VoiceActivityDetector {
         for (i, energy) in frames.iter() {
             if *energy > threshold {
                 if !in_speech {
-                    // Start of speech
                     in_speech = true;
                     speech_start = i.saturating_sub(padding_frames);
                     segment_energies.clear();
@@ -121,7 +117,6 @@ impl VoiceActivityDetector {
             } else if in_speech {
                 silence_count += 1;
                 if silence_count >= min_silence_frames {
-                    // End of speech
                     let speech_end = (i - silence_count + 1 + padding_frames).min(frames.len() - 1);
                     let speech_duration = speech_end.saturating_sub(speech_start);
 
@@ -146,7 +141,6 @@ impl VoiceActivityDetector {
             }
         }
 
-        // Handle trailing speech
         if in_speech {
             let speech_end = frames.len() - 1;
             let speech_duration = speech_end.saturating_sub(speech_start);

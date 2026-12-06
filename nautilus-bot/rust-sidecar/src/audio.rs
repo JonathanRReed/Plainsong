@@ -2815,7 +2815,6 @@ impl AudioCapture {
             ));
         }
 
-        // Log audio statistics for debugging
         let peak = samples.iter().fold(0.0_f32, |p, s| p.max(s.abs()));
         let rms = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
         tracing::info!(
@@ -4171,12 +4170,10 @@ fn encode_wav(samples: &[f32], sample_rate: u32, channels: u16) -> Result<Vec<u8
     let byte_rate = sample_rate * channels as u32 * 2;
     let data_size = num_samples * 2;
 
-    // RIFF header
     buffer.extend_from_slice(b"RIFF");
     buffer.extend_from_slice(&(36 + data_size as u32).to_le_bytes());
     buffer.extend_from_slice(b"WAVE");
 
-    // fmt chunk
     buffer.extend_from_slice(b"fmt ");
     buffer.extend_from_slice(&16u32.to_le_bytes()); // Subchunk1Size
     buffer.extend_from_slice(&1u16.to_le_bytes()); // AudioFormat (PCM)
@@ -4186,11 +4183,9 @@ fn encode_wav(samples: &[f32], sample_rate: u32, channels: u16) -> Result<Vec<u8
     buffer.extend_from_slice(&(channels * 2).to_le_bytes()); // BlockAlign
     buffer.extend_from_slice(&16u16.to_le_bytes()); // BitsPerSample
 
-    // data chunk
     buffer.extend_from_slice(b"data");
     buffer.extend_from_slice(&(data_size as u32).to_le_bytes());
 
-    // Convert f32 samples to i16
     for sample in samples {
         let int_sample = (sample.clamp(-1.0, 1.0) * 32767.0) as i16;
         buffer.extend_from_slice(&int_sample.to_le_bytes());
@@ -5186,7 +5181,6 @@ mod recording_capture_health_tests {
     fn a_mic_only_meeting_whose_stream_failed_and_stopped_is_reported() {
         let mut health = quiet_health(Some(0.0), None, 30.0);
         health.recorded_seconds = 12.0;
-        // Healthy: no failure.
         assert!(!microphone_lost(&health, Some(12.0)));
         health.capture_failure = Some("The requested device is no longer available.".to_string());
         // The first look has nothing to compare against.

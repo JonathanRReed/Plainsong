@@ -322,7 +322,6 @@ const helperAliveTimeoutMs = Number(valueFor("--helper-alive-timeout-ms", "6000"
 // after this long before trusting "the helper is alive".
 const helperSettleMs = Number(valueFor("--helper-settle-ms", "1500"));
 
-// hands-free knobs.
 const handsFreeSettleMs = Number(valueFor("--hands-free-settle-ms", "4000"));
 const handsFreeSilenceSeconds = Number(valueFor("--hands-free-silence-seconds", "2"));
 const handsFreeStartTimeoutMs = Number(valueFor("--hands-free-start-timeout-ms", "25000"));
@@ -874,7 +873,6 @@ async function quitRunningPlainsong(): Promise<PreexistingPlainsong> {
   return outcome;
 }
 
-// --- system clipboard (external evidence) ---------------------------------
 function readClipboard() {
   const result = runCommandAllowFailure("pbpaste", []);
   return {
@@ -1590,7 +1588,6 @@ async function run() {
   process.exit(artifact.pass ? 0 : 1);
 }
 
-// --- hold-to-talk ----------------------------------------------------------
 async function runHoldActivation(artifact: HotkeyArtifact, appRun: AppRun): Promise<void> {
   const helperBinaryPresent = fs.existsSync(nativeShortcutHelperPath);
   const nativeHelper: NativeHelperEvidence = {
@@ -1807,7 +1804,6 @@ async function runHandsFreeActivation(artifact: HotkeyArtifact, appRun: AppRun):
   artifact.shortcutSignalLogs = parseShortcutSignalLogs(handsFreeLogs.combined);
 }
 
-// --- checks ----------------------------------------------------------------
 function buildToggleChecks(artifact: HotkeyArtifact): void {
   // Presence checks are unchanged from the pre-parameterization harness,
   // truncated tails included: a line that scrolled past the 12000-char tail can

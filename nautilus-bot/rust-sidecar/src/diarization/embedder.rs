@@ -173,7 +173,6 @@ impl SpeakerEmbeddingExtractor {
 
                 match run_embedding_inference(&mut session, segment_samples, &model_id) {
                     Ok(embedding) => {
-                        // Log embedding stats for debugging
                         let norm: f32 = embedding.iter().map(|x| x * x).sum::<f32>().sqrt();
                         let mean: f32 = embedding.iter().sum::<f32>() / embedding.len() as f32;
                         let min_val = embedding.iter().cloned().fold(f32::INFINITY, f32::min);
@@ -258,7 +257,6 @@ pub(super) fn load_embedding_session(model_path: &Path, artifact_id: &str) -> Re
             .map_err(|error| anyhow!("Failed to set ONNX graph optimization level: {}", error))
     })?;
 
-    // Log model input/output info
     tracing::debug!(
         "Model loaded. Inputs: {} outputs: {}",
         session.inputs().len(),
@@ -305,7 +303,6 @@ pub(super) fn run_embedding_inference(
     let expects_fbank = dims.last().copied().unwrap_or(-1) == 80;
 
     if expects_fbank {
-        // Compute FBank features
         let fbank_features = compute_fbank_features(samples, 16000, 80)?;
 
         let num_frames = fbank_features.len() / 80;
@@ -440,12 +437,10 @@ pub(super) fn compute_fbank_features(
     sample_rate: u32,
     num_mel_bins: usize,
 ) -> Result<Vec<f32>> {
-    // Parameters for FBank extraction
     let frame_size = FBANK_FRAME_SIZE;
     let frame_shift = FBANK_FRAME_SHIFT;
     let fft_size = 512;
 
-    // Apply pre-emphasis
     let pre_emphasis = 0.97;
     let mut emphasized: Vec<f32> = Vec::with_capacity(samples.len());
     emphasized.push(samples[0]);
@@ -453,14 +448,12 @@ pub(super) fn compute_fbank_features(
         emphasized.push(samples[i] - pre_emphasis * samples[i - 1]);
     }
 
-    // Compute number of frames
     let num_frames = if emphasized.len() < frame_size {
         1
     } else {
         (emphasized.len() - frame_size) / frame_shift + 1
     };
 
-    // Create Mel filterbank
     let mel_bank = create_mel_filterbank(fft_size, sample_rate as f32, num_mel_bins);
 
     let mut all_features = Vec::with_capacity(num_frames * num_mel_bins);
@@ -469,14 +462,12 @@ pub(super) fn compute_fbank_features(
         let start = frame_idx * frame_shift;
         let end = (start + frame_size).min(emphasized.len());
 
-        // Extract frame and apply Hamming window
         let mut frame = vec![0.0f64; fft_size];
         for i in 0..(end - start) {
             let window = 0.54 - 0.46 * (2.0 * PI * i as f32 / (frame_size - 1) as f32).cos();
             frame[i] = emphasized[start + i] as f64 * window as f64;
         }
 
-        // Compute FFT
         let mut planner = FftPlanner::new();
         let fft = planner.plan_fft_forward(fft_size);
         let mut buffer: Vec<rustfft::num_complex::Complex<f64>> = frame
@@ -485,13 +476,11 @@ pub(super) fn compute_fbank_features(
             .collect();
         fft.process(&mut buffer);
 
-        // Compute power spectrum (magnitude squared)
         let power_spectrum: Vec<f64> = buffer[..fft_size / 2 + 1]
             .iter()
             .map(|c| (c.norm_sqr() / fft_size as f64).max(1e-10))
             .collect();
 
-        // Apply Mel filterbank
         for mel_idx in 0..num_mel_bins {
             let mut mel_energy = 0.0f64;
             for (bin_idx, &weight) in mel_bank[mel_idx].iter().enumerate() {
@@ -499,7 +488,6 @@ pub(super) fn compute_fbank_features(
                     mel_energy += power_spectrum[bin_idx] * weight;
                 }
             }
-            // Log filterbank
             let log_mel = (mel_energy + 1e-10).ln();
             all_features.push(log_mel as f32);
         }
@@ -810,7 +798,6 @@ impl EmbeddingClusterer {
             avg_d
         );
 
-        // Each embedding starts as its own cluster.
         let mut cluster_members: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
         let mut cluster_centroids: Vec<Array1<f32>> =
             embeddings.iter().map(|(_, _, e)| e.clone()).collect();
@@ -839,7 +826,6 @@ impl EmbeddingClusterer {
             }
             let (merge_i, merge_j) = (closest.i, closest.j);
 
-            // Merge cluster j into cluster i.
             let moved = std::mem::take(&mut cluster_members[merge_j]);
             cluster_members[merge_i].extend(moved);
             active[merge_j] = false;
@@ -1123,7 +1109,6 @@ fn cosine_distance(a: &Array1<f32>, b: &Array1<f32>) -> f32 {
         return 1.0;
     }
 
-    // Convert similarity to distance
     let similarity = dot_product / (norm_a * norm_b);
     (1.0 - similarity).max(0.0)
 }

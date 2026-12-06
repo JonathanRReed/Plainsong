@@ -100,9 +100,6 @@ mod qa_insertion_target_tests {
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// ─────────────────────────────────────────────────────────────────────────────
-
 pub(crate) async fn request_dictation_permissions_impl(
     state: &AppState,
 ) -> Result<PermissionDiagnostics, String> {
@@ -680,8 +677,6 @@ pub(crate) fn open_installed_nautilus_app_impl() -> Result<(), String> {
         Err("Opening the installed Plainsong app is supported on macOS only.".to_string())
     }
 }
-
-// Diarization commands
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]

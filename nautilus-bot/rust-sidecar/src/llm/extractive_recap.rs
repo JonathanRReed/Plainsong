@@ -1717,8 +1717,6 @@ pub(super) fn debug_source(source: &Source) -> Vec<String> {
     out
 }
 
-// ---------------------------------------------------------------- proof
-
 /// Words a display may drop from inside a quoted span. Never negation,
 /// numbers or condition words: those may only go as a stutter's duplicate.
 #[cfg(test)]

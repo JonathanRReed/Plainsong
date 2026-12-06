@@ -75,9 +75,6 @@ export const DICTATION_NUMBERS_SECTION_DESCRIPTION =
   'as March 3 at 3:30 pm. Voice keeps "one of them" and small prose numbers as words. ' +
   'Ambiguous phrases such as "two thirty" stay words. Turn off to write numbers as words.';
 
-/**
- * Per-mode description of the default number style.
- */
 export function numbersAsDigitsModeHint(mode: DictationBaseModePreset): string {
   switch (mode) {
     case "voice":

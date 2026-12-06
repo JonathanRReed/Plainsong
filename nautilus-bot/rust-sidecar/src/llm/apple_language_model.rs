@@ -1100,7 +1100,6 @@ mod tests {
         // Exactly at the limit is still fine.
         let mut buffer = Vec::new();
         assert!(push_bounded(&mut buffer, &[0u8; 32], 32).is_ok());
-        // One byte past it is not, and the refusal names the bound.
         let error = push_bounded(&mut buffer, b"!", 32)
             .expect_err("a stream past the limit must be refused, not truncated silently");
         assert!(error.contains("32 bytes"), "{error}");

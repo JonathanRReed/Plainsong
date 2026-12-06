@@ -71,7 +71,6 @@ const INLINE_PATTERN = /(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\
 const WHITESPACE = /\s/;
 const PUNCTUATION = /[!-/:-@[-`{-~]/;
 
-/** Line start, line end, whitespace, or punctuation — the edge of a word. */
 function isWordBoundary(char: string | undefined): boolean {
   return char === undefined || WHITESPACE.test(char) || PUNCTUATION.test(char);
 }

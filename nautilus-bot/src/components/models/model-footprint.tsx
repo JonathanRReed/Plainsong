@@ -6,7 +6,6 @@ import {
   type DownloadedModelIndex,
 } from "@/components/models/downloaded-models";
 
-/** One downloaded speech model, as the Disk section lists it. */
 export interface DownloadedSpeechModel {
   routeId: string;
   label: string;

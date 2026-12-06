@@ -64,8 +64,6 @@ export function useToast(): ToastContextValue {
     return ctx;
 }
 
-// ── Internal container ────────────────────────────────────────────────────────
-
 function ToastContainer({
     toasts,
     onDismiss,

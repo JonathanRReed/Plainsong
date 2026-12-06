@@ -74,7 +74,6 @@ export const READINESS_PATIENCE_MS = 20_000;
  */
 export function useOnboardingGate(): {
   decision: OnboardingGateDecision;
-  /** Record a finished wizard run. */
   recordCompleted(meetingsCompleted: boolean): Promise<void>;
   /** Record a wizard the reader closed with setup unfinished. */
   recordDeferred(): Promise<void>;

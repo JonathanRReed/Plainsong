@@ -37,7 +37,6 @@ export interface AppleSpeechReadiness {
    * exists and the transcriber reports itself usable.
    */
   speechAnalyzerAvailable: boolean;
-  /** Whether SpeechAnalyzer supports the probed locale at all. */
   speechAnalyzerLocaleSupported: boolean;
   /** Whether that locale's assets are already on disk. */
   speechAnalyzerAssetsInstalled: boolean;
@@ -47,11 +46,9 @@ export interface AppleSpeechReadiness {
    * process, and that allocation does not survive the helper exiting.
    */
   speechAnalyzerAssetStatus: string;
-  /** Every locale SpeechAnalyzer supports on this Mac. */
   speechAnalyzerLocales: string[];
   /** The subset of those whose assets macOS already has. */
   speechAnalyzerInstalledLocales: string[];
-  /** The engine this route will run for the probed locale. */
   engine: AppleSpeechEngine;
   /** The OS version string reported by the helper (e.g. "26.0.0"). */
   operatingSystemVersion?: string | null;
@@ -71,7 +68,6 @@ export interface AppleSpeechLanguageInstallResult {
   notes: string[];
 }
 
-/** Progress from an in-flight language install, as the sidecar emits it. */
 export interface AppleSpeechLanguageInstallProgress {
   stage: string;
   locale: string;
@@ -210,7 +206,6 @@ export type AsrProviderType =
   // instead of dropping an unknown provider out of the picker.
   | "transcribe_cpp";
 
-// LLM Types
 export interface LlmAnalysisResult {
   query: string;
   response: string;

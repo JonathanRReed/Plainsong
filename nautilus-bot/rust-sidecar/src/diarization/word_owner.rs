@@ -116,7 +116,6 @@ mod tests {
         assert_eq!(owner_at(&turns, 3.0), None);
         assert_eq!(owner_at(&turns, 2.9), Some("S1"));
         assert_eq!(owner_at(&turns, 3.1), Some("S2"));
-        // Identical turns of two speakers.
         let turns = [turn(0.0, 1.0, "S2"), turn(0.0, 1.0, "S3")];
         assert_eq!(owner_at(&turns, 0.4), None);
         // A deeper third speaker settles a tie between the other two.
@@ -146,13 +145,11 @@ mod tests {
     #[test]
     fn an_uncovered_word_takes_the_one_speaker_whose_turns_touch_it() {
         let turns = [turn(0.0, 1.0, "S1"), turn(1.5, 3.0, "S2")];
-        // Touches only S1's turn.
         assert_eq!(uncovered_word_speaker(&turns, None, 0.9, 1.4), Some("S1"));
         // Touches both speakers: stays anonymous.
         assert_eq!(uncovered_word_speaker(&turns, None, 0.9, 1.6), None);
         // Touches nothing and there is no activity evidence.
         assert_eq!(uncovered_word_speaker(&turns, None, 1.1, 1.4), None);
-        // Two turns of the same speaker around the word.
         let same = [turn(0.0, 1.0, "S1"), turn(1.5, 3.0, "S1")];
         assert_eq!(uncovered_word_speaker(&same, None, 0.9, 1.6), Some("S1"));
     }

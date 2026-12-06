@@ -51,7 +51,6 @@ export interface DictationStateChangedEvent {
    */
   partialStableText?: string | null;
   partialVolatileText?: string | null;
-  /** Which engine drew this preview: "streaming" or "redecode". */
   partialEngine?: "streaming" | "redecode" | null;
   /**
    * Sub-stage of the `transcribing` phase: speech-to-text, then the optional
