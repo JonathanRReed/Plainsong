@@ -2992,6 +2992,7 @@ pub async fn dispatch_command(
             }
             Ok(serde_json::Value::Null)
         }
+        // ── Voiceprints (opt-in, local only) ─────────────────────────────
         "suggest_speaker_voices" => {
             let recording_id: String =
                 serde_json::from_value(params["recordingId"].clone()).map_err(|e| e.to_string())?;

@@ -1442,6 +1442,7 @@ export const TranscriptViewer = memo(function TranscriptViewer({
             )}
           </p>}
           <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {/* Trust badge — provenance, honestly named */}
             <span
               className={cn(
                 "rubric-muted inline-flex items-center gap-1.5 rounded-md border px-2 py-1",

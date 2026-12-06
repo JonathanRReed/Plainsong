@@ -347,6 +347,7 @@ export function DashboardView() {
         setMemoryQuery("");
       }
     } catch (error) {
+      // Only update error if this is still the current request
       if (currentRequestIdRef.current === requestId) {
         setMemoryError(
           stripTransportPrefix(error instanceof Error ? error.message : String(error)) ||
@@ -354,6 +355,7 @@ export function DashboardView() {
         );
       }
     } finally {
+      // Only update loading state if this is still the current request
       if (currentRequestIdRef.current === requestId) {
         setMemoryLoading(false);
         setPendingMemoryQuery(null);

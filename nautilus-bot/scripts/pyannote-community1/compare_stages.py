@@ -23,6 +23,7 @@ def line(stage, **values):
     print(f"{stage:>14}: " + ", ".join(f"{k}={v}" for k, v in values.items()))
 
 
+# 1. segmentation network output
 r_lp, p_lp = rs("raw_log_probs"), ref["raw_log_probs"]
 line("log_probs", shape_equal=r_lp.shape == p_lp.shape, max_abs=float(np.abs(r_lp - p_lp).max()),
      mean_abs=float(np.abs(r_lp - p_lp).mean()), argmax_agree=float((r_lp.argmax(-1) == p_lp.argmax(-1)).mean()))
@@ -79,6 +80,7 @@ r_h = rs("hard_clusters")
 mask = (p_h >= 0) | (r_h >= 0)
 agree, nr, np_ = agreement(r_h[mask], p_h[mask])
 line("hard_clusters", agree=agree, assigned=f"{int((r_h >= 0).sum())}/{int((p_h >= 0).sum())}")
+# 10. discrete diarization (regular)
 r_d, p_d = rs("discrete"), ref["discrete"]
 if r_d.shape[0] == p_d.shape[0]:
     m = r_d.T.astype(float) @ p_d.astype(float)

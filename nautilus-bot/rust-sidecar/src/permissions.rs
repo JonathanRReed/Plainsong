@@ -678,6 +678,8 @@ pub(crate) fn open_installed_nautilus_app_impl() -> Result<(), String> {
     }
 }
 
+// Diarization commands
+
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DiarizationModelOption {
