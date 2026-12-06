@@ -78,7 +78,6 @@ vi.mock("voice-glow", async () => {
   return { VoiceBeam, default: VoiceBeam };
 });
 
-// Mock Electron IPC adapter
 vi.mock("@/lib/electron", () => ({
   invoke: vi.fn(),
   listen: vi.fn(() => Promise.resolve(() => {})),

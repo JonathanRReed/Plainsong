@@ -654,7 +654,6 @@ export function AiAnalysisPanel({
         {error ? "Answer failed. Try again." : isAnalyzing ? "Answering your question." : lastResult || actionItems ? "Answer ready." : ""}
       </p>
       {savedPromptChat.manager}
-      {/* Template Buttons */}
       <div className="grid grid-cols-2 gap-2">
         {templates.map((template) => (
           <Button
@@ -675,7 +674,6 @@ export function AiAnalysisPanel({
         ))}
       </div>
 
-      {/* Custom Query */}
       <div className="space-y-2">
         <div className="flex gap-2">
           <Input
@@ -795,7 +793,6 @@ export function AiAnalysisPanel({
       )}
       {cancelStatus && <p role="status" className="text-sm text-muted-foreground">{cancelStatus}</p>}
 
-      {/* Error Display */}
       {error && (
         <div
           role="alert"
@@ -827,7 +824,6 @@ export function AiAnalysisPanel({
         </div>
       )}
 
-      {/* Results */}
       {isAnalyzing && !lastResult && !actionItems && (
         <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
           {/* One orb at a time: the progress card above carries it once a

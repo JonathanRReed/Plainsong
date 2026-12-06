@@ -129,7 +129,6 @@ async function main() {
   if(!bodyReady)throw Error("Owned renderer body and API did not become ready");
   record("interactive-ready",{body:true,api:true});
 
-  // Interactive phase.
   let n = 1;
 
   while (!exited) {

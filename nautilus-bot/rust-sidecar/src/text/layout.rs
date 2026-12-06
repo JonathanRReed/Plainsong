@@ -155,10 +155,6 @@ fn abbreviation_can_close_sentence(core_lower: &str) -> bool {
     )
 }
 
-// ---------------------------------------------------------------------------
-// Spoken line breaks
-// ---------------------------------------------------------------------------
-
 /// Words right after "new paragraph" that show it is a noun phrase in prose
 /// ("the new paragraph is clearer", "new line items") rather than a command.
 const SPOKEN_BREAK_NOUN_FOLLOWERS: &[&str] = &[
@@ -275,10 +271,6 @@ pub(crate) fn convert_spoken_breaks(
     output.push_str(&text[copied_to..]);
     output
 }
-
-// ---------------------------------------------------------------------------
-// Numbered lists
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Family {
@@ -684,10 +676,6 @@ fn detect_list(text: &str) -> Option<ListParts> {
     })
 }
 
-// ---------------------------------------------------------------------------
-// Paragraphs
-// ---------------------------------------------------------------------------
-
 /// Sentence openers that change the subject.
 const TOPIC_SHIFT_OPENERS: &[&str] = &[
     "also",
@@ -886,10 +874,6 @@ pub(crate) fn structure_block(
     }
     output
 }
-
-// ---------------------------------------------------------------------------
-// Email greeting and sign-off
-// ---------------------------------------------------------------------------
 
 pub(crate) struct EmailFrame {
     pub greeting: Option<String>,

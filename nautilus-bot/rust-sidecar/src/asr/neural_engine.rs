@@ -132,10 +132,6 @@ const RESIDENT_DECODE_ALLOWANCE: u64 = 128 * 1024 * 1024;
 /// vocabulary model is loaded: frame scores and term tables.
 const RESIDENT_VOCABULARY_ALLOWANCE: u64 = 64 * 1024 * 1024;
 
-// ---------------------------------------------------------------------------
-// Compute units
-// ---------------------------------------------------------------------------
-
 /// Which compute units the helper loads the Core ML model with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ComputeUnits {
@@ -205,10 +201,6 @@ fn compute_units_for_tier(tier: crate::hardware_tier::HardwareTier) -> ComputeUn
 pub(crate) fn speech_engine_name() -> &'static str {
     compute_units().engine_name()
 }
-
-// ---------------------------------------------------------------------------
-// Pinned models
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Family {
@@ -616,10 +608,6 @@ pub(crate) fn model_integrity_artifacts(models_root: &Path) -> Vec<(PathBuf, Str
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// Preferences: which family, mirrored from settings
-// ---------------------------------------------------------------------------
-
 static ENGLISH_ONLY: AtomicBool = AtomicBool::new(false);
 
 /// Mirror the transcription language from settings. English users get the
@@ -652,10 +640,6 @@ pub(crate) fn preferred_family() -> Family {
         Family::Multilingual
     }
 }
-
-// ---------------------------------------------------------------------------
-// Platform support
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RuntimeOverride {
@@ -784,10 +768,6 @@ fn resolve_helper() -> Result<PathBuf> {
         .clone()
         .context("The speech helper is not installed with this build")
 }
-
-// ---------------------------------------------------------------------------
-// Preparation (compiling for the Neural Engine) and readiness
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1240,10 +1220,6 @@ pub(crate) fn status(models_root: &Path) -> serde_json::Value {
     })
 }
 
-// ---------------------------------------------------------------------------
-// Failure backoff
-// ---------------------------------------------------------------------------
-
 #[derive(Debug)]
 struct Backoff {
     consecutive: u32,
@@ -1313,10 +1289,6 @@ pub(crate) fn record_failure(failure: &EngineFailure) {
 fn record_success() {
     lock_backoff(&ROUTE_BACKOFF).succeed();
 }
-
-// ---------------------------------------------------------------------------
-// The helper process
-// ---------------------------------------------------------------------------
 
 struct HelperProcess {
     child: Child,
@@ -2462,10 +2434,6 @@ fn prepare_with<Claim>(
     result
 }
 
-// ---------------------------------------------------------------------------
-// Download
-// ---------------------------------------------------------------------------
-
 /// Fetch and check `spec`'s pinned files, then start preparing
 /// it in the background. Progress runs 0-100 over the bytes.
 pub(crate) async fn download_and_prepare(
@@ -2569,10 +2537,6 @@ fn coreml_download_bytes_for(
 ) -> Option<u64> {
     speech.map(|speech| speech.total_bytes() + vocabulary.map_or(0, ModelSpec::total_bytes))
 }
-
-// ---------------------------------------------------------------------------
-// The ggml file, fetched only when this Mac needs it
-// ---------------------------------------------------------------------------
 
 /// What Parakeet needs on this Mac beside the copy it already has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2692,10 +2656,6 @@ fn start_ggml_fallback(models_root: &Path) -> NeededDownload {
     });
     NeededDownload::Running
 }
-
-// ---------------------------------------------------------------------------
-// Background download, and the notice the Models screen shows for it
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]

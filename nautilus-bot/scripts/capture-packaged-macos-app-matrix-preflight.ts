@@ -43,7 +43,6 @@ interface PackagedBenchmark {
   }[];
 }
 
-/** The fields of a linked insertion capture this preflight reads. */
 interface LinkedInsertionArtifact {
   verifyMode?: unknown;
   appPath?: string | null;

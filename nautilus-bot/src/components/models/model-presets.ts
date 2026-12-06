@@ -175,7 +175,6 @@ export function presetDiskLabel(
   return total === null ? null : formatModelSize(total);
 }
 
-/** The lanes a preset sets, as they read back out of settings. */
 export interface ModelLaneSelection {
   dictationSpeech: SpeechRouteTarget;
   meetingSpeech: SpeechRouteTarget;

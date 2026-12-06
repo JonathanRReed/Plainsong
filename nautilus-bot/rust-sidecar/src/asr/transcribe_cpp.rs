@@ -631,10 +631,6 @@ pub(crate) fn model_integrity_artifacts(models_root: &Path) -> Vec<(PathBuf, Str
     artifacts
 }
 
-// ---------------------------------------------------------------------------
-// Backend selection
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BackendChoice {
     /// What a user gets: Metal on this build, CPU everywhere it is missing.
@@ -942,10 +938,6 @@ pub(crate) fn describe_transcribe_error(model_id: &str, error: &transcribe_cpp::
     }
 }
 
-// ---------------------------------------------------------------------------
-// Native runtime, cached per (model file, backend)
-// ---------------------------------------------------------------------------
-
 struct CachedRuntime {
     key: String,
     /// Held so the native model outlives the session; also what a future
@@ -1110,10 +1102,6 @@ pub(crate) fn clear_cached_parakeet_runtime(models_root: &Path) {
 pub fn cached_model_load_ms() -> Option<u64> {
     lock_runtime_cache().as_ref().map(|runtime| runtime.load_ms)
 }
-
-// ---------------------------------------------------------------------------
-// Cancellation and deadline
-// ---------------------------------------------------------------------------
 
 /// Wall-clock decode budget per second of audio, and the floor for very short
 /// clips. Same numbers as `qwen3_asr.rs`, for the same reason: generous enough
@@ -1683,10 +1671,6 @@ fn run_bounded_unified(
         language,
     })
 }
-
-// ---------------------------------------------------------------------------
-// Provider
-// ---------------------------------------------------------------------------
 
 pub struct TranscribeCppProvider {
     model_dir: PathBuf,
@@ -2406,10 +2390,6 @@ impl TranscribeCppProvider {
         Ok(())
     }
 }
-
-// ---------------------------------------------------------------------------
-// Streaming session (live dictation preview)
-// ---------------------------------------------------------------------------
 
 /// The language codes the pinned Nemotron GGUF declares in its own model-card
 /// metadata at the revision this app downloads.

@@ -30,7 +30,6 @@ impl MelSpectrogram {
         let sample_rate = 16000u32;
         let high_freq = sample_rate as f32 / 2.0 - 400.0; // Nyquist - 400 Hz (sherpa-onnx convention)
         let mut mel = Self::new(512, 160, 400, 80, sample_rate).with_nemo_log();
-        // Override mel filters with correct low/high freq
         mel.mel_filters = compute_mel_filters(80, 512, sample_rate, 20.0, high_freq);
         mel
     }
@@ -214,19 +213,16 @@ impl MelSpectrogram {
         for mel_idx in 0..n_mels {
             let band = &mel_spec[mel_idx];
 
-            // Compute mean
             let mean: f32 = if self.parakeet_v3_frontend {
                 (band.iter().map(|v| f64::from(*v)).sum::<f64>() / n_frames as f64) as f32
             } else {
                 band.iter().sum::<f32>() / n_frames as f32
             };
 
-            // Compute stddev
             let variance: f32 =
                 band.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / n_frames as f32;
             let stddev = variance.sqrt() + 1e-5; // epsilon for numerical stability
 
-            // Normalize
             for frame_idx in 0..n_frames {
                 normalized[mel_idx][frame_idx] = (band[frame_idx] - mean) / stddev;
             }
@@ -305,18 +301,12 @@ impl MelSpectrogram {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Hann window
-// ---------------------------------------------------------------------------
 fn hann_window(size: usize) -> Vec<f32> {
     (0..size)
         .map(|i| 0.5 * (1.0 - (2.0 * PI * i as f32 / (size - 1) as f32).cos()))
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// Mel filterbank
-// ---------------------------------------------------------------------------
 fn hz_to_mel(hz: f32) -> f32 {
     2595.0 * (1.0 + hz / 700.0).log10()
 }
@@ -343,7 +333,6 @@ fn compute_mel_filters(
         .collect();
     let hz_points: Vec<f32> = mel_points.iter().map(|&m| mel_to_hz(m)).collect();
 
-    // Convert Hz → bin index
     let bin_points: Vec<usize> = hz_points
         .iter()
         .map(|&hz| ((n_fft + 1) as f32 * hz / sample_rate as f32).floor() as usize)
@@ -382,7 +371,6 @@ fn rfft(samples: &[f32]) -> Vec<(f32, f32)> {
     // Copy into complex buffer
     let mut buf: Vec<(f32, f32)> = samples.iter().map(|&x| (x, 0.0)).collect();
 
-    // Bit-reversal permutation
     let bits = n.trailing_zeros() as usize;
     for i in 0..n {
         let j = bit_reverse(i, bits);
@@ -406,7 +394,6 @@ fn rfft(samples: &[f32]) -> Vec<(f32, f32)> {
                 let v_im = buf[i + j + half].0 * w.1 + buf[i + j + half].1 * w.0;
                 buf[i + j] = (u.0 + v_re, u.1 + v_im);
                 buf[i + j + half] = (u.0 - v_re, u.1 - v_im);
-                // w *= wn
                 let new_re = w.0 * wn.0 - w.1 * wn.1;
                 let new_im = w.0 * wn.1 + w.1 * wn.0;
                 w = (new_re, new_im);
@@ -570,7 +557,6 @@ pub fn f16_bits_to_f32(bits: u16) -> f32 {
 
     if exponent == 0 {
         if mantissa == 0 {
-            // Signed zero
             f32::from_bits((sign as u32) << 31)
         } else {
             // Subnormal: normalize

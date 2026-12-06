@@ -36,7 +36,6 @@ export function dictationSoundForTransition(
   return null;
 }
 
-/** Longest start-sound hold the sidecar may ask for. */
 const MAX_START_SOUND_DELAY_MS = 2_000;
 
 /**

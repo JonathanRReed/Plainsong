@@ -11,7 +11,6 @@
 
 export type TrayStatusInput = {
   dictationPhase: string;
-  /** When the current dictation went live, or null. */
   dictationStartedAt: number | null;
   /**
    * Phase of the meeting being tracked, or null if none. A meeting is only
@@ -20,7 +19,6 @@ export type TrayStatusInput = {
    * stop.
    */
   meetingPhase: string | null;
-  /** When the current meeting started recording, or null. */
   meetingStartedAt: number | null;
   /** Whether the recording meeting is paused (capture held, frames dropped). */
   meetingPaused?: boolean;

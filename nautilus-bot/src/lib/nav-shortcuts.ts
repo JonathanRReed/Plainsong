@@ -47,10 +47,6 @@ export function formatNavShortcut(view: MainViewId, isMac = isMacPlatform()): st
   return isMac ? keys.join("") : keys.join("+");
 }
 
-/**
- * Returns the view a keydown event navigates to, or null. The primary
- * modifier is ⌘ on macOS and Ctrl elsewhere.
- */
 export function matchNavShortcut(event: KeyboardEvent, isMac = isMacPlatform()): MainViewId | null {
   const primary = isMac ? event.metaKey : event.ctrlKey;
   const strayModifier = isMac ? event.ctrlKey : event.metaKey;

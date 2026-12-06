@@ -62,10 +62,6 @@ use std::sync::{Mutex, OnceLock};
 #[cfg(feature = "asr-parakeet")]
 use std::time::{Duration, Instant};
 
-// ---------------------------------------------------------------------------
-// Model constants
-// ---------------------------------------------------------------------------
-
 /// Route model id. The `-q4` suffix is part of the identity: the export
 /// publishes fp32, fp16, int8 and int4 variants and they are different
 /// artifacts with different digests, so the setting has to say which one.
@@ -91,10 +87,6 @@ const LOCAL_PREPROCESSOR: &str = "preprocessor_config.json";
 /// Total bytes of the eight pinned files, summed from the sizes HuggingFace
 /// publishes and confirmed against the downloaded copies on 2026-09-02.
 const COHERE_LOCAL_BUNDLE_BYTES: u64 = 2_127_674_554;
-
-// ---------------------------------------------------------------------------
-// Front end (CohereAsrFeatureExtractor), and the decode budget
-// ---------------------------------------------------------------------------
 
 /// Sample rate the export's feature extractor declares.
 pub(crate) const COHERE_LOCAL_SAMPLE_RATE: u32 = 16_000;
@@ -479,10 +471,6 @@ impl Drop for CancelOnDrop {
         self.0.store(true, Ordering::Relaxed);
     }
 }
-
-// ---------------------------------------------------------------------------
-// Pinned artifacts and integrity
-// ---------------------------------------------------------------------------
 
 /// Upper bound on each artifact's download, so a redirect to something huge
 /// is refused before it fills the disk. Generous but finite.
@@ -1269,10 +1257,6 @@ fn run_cohere_local_onnx(
          (the `asr-parakeet` feature is off)."
     ))
 }
-
-// ---------------------------------------------------------------------------
-// Provider
-// ---------------------------------------------------------------------------
 
 pub struct CohereLocalProvider {
     model_dir: PathBuf,

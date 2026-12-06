@@ -121,17 +121,14 @@ impl IntelligentPunctuator {
             result = self.expand_contractions(&result);
         }
 
-        // Add sentence boundaries based on context
         if self.config.add_periods {
             result = self.add_sentence_boundaries(&result);
         }
 
-        // Detect and mark questions
         if self.config.detect_questions {
             result = self.detect_questions(&result);
         }
 
-        // Capitalize sentences
         if self.config.capitalize_sentences {
             result = self.capitalize_sentences(&result);
         }
@@ -141,12 +138,10 @@ impl IntelligentPunctuator {
             result = self.add_commas(&result);
         }
 
-        // Format numbers
         if self.config.format_numbers {
             result = self.format_numbers(&result);
         }
 
-        // Add paragraph breaks
         if self.config.paragraph_breaks {
             result = self.add_paragraph_breaks(&result);
         }
@@ -473,7 +468,6 @@ impl IntelligentPunctuator {
             result.push_str(word);
             word_count += 1;
 
-            // Add paragraph break every N words
             if word_count >= self.config.words_per_paragraph
                 && (word.ends_with('.') || word.ends_with('!') || word.ends_with('?'))
             {

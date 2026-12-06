@@ -33,7 +33,6 @@ export type MeetingAudioAction = "allow" | "check" | "open_settings";
 export interface MeetingAudioStatus {
   state: MeetingAudioState;
   tone: "ready" | "not-yet" | "problem";
-  /** A short label for a status row. */
   label: string;
   sentence: string;
   action: MeetingAudioAction | null;

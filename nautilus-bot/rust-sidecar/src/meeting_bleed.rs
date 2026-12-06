@@ -246,7 +246,6 @@ fn wav_envelope(path: &Path) -> Option<Vec<f32>> {
             )
         }
     };
-    // Mono, by averaging each frame's channels.
     let mut pending = Vec::with_capacity(channels);
     let mono = samples.filter_map(move |sample| {
         pending.push(sample);

@@ -4823,7 +4823,6 @@ function MeetingSetupStep({
   const systemAudioTestFailed =
     !systemAudioReady && systemAudioTestResult?.outcome === "failed";
 
-  // --- Speech model for meetings -------------------------------------------
   const modelChecking = loading && routeReady === null;
   const modelDownloading = meetingModelState === "downloading";
   const modelTone: "ready" | "not-yet" | "problem" = routeReady
@@ -4855,7 +4854,6 @@ function MeetingSetupStep({
                   recommendedModel.size ? ` ${recommendedModel.size}` : ""
                 } download, and after that meetings are transcribed on this Mac.`;
 
-  // --- Speaker model -------------------------------------------------------
   const speakerTone: "ready" | "not-yet" | "problem" =
     speakerModelState === "error"
       ? "problem"
@@ -4876,11 +4874,9 @@ function MeetingSetupStep({
               ? `Not downloaded yet. The ${speakerModel.name} tells voices apart, so the transcript shows who said what. Download meeting models gets it with the speech model; nothing downloads until you choose that.`
               : `Not downloaded yet. The ${speakerModel.name} tells voices apart, so the transcript shows who said what. Nothing downloads until you choose Download speaker model.`;
 
-  // --- Microphone ----------------------------------------------------------
   const microphoneTone: "ready" | "not-yet" | "problem" =
     microphoneReady === true ? "ready" : microphoneReady === false ? "problem" : "not-yet";
 
-  // --- System audio --------------------------------------------------------
   const systemAudioTone: "ready" | "not-yet" | "problem" = systemAudioReady
     ? "ready"
     : systemAudioTestFailed

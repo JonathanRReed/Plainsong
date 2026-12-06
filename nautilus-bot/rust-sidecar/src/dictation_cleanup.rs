@@ -1532,7 +1532,6 @@ mod tests {
             "No no no.",
             "the, the thing",
             "very very good",
-            // Grammatical doubles.
             "I told you you were right.",
             "Turn it on on Monday.",
             "Come in in ten minutes.",
@@ -1640,7 +1639,6 @@ mod tests {
             // Part of a longer name.
             "Invite Carlos Mendez, sorry, Carla, to the review.",
             "Carlos Mendez, sorry, Carla, will join.",
-            // Not names.
             "Ask the team, sorry, QA, to check.",
             "Ping Dana, sorry, I was away.",
             "Thanks, sorry, Dana.",

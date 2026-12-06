@@ -613,7 +613,6 @@ function pinnedArtifacts(): [pathname: string, sha256: string][] {
   ];
 }
 
-/** Hash every pinned file present that this run has not already matched. */
 async function verifyPresentPinnedArtifacts(): Promise<void> {
   for (const [pathname, expectedSha256] of pinnedArtifacts()) {
     if (!fileSizeOk(pathname) || matchesPin(pathname, expectedSha256)) continue;

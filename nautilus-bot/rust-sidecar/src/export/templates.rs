@@ -142,7 +142,6 @@ impl TemplateManager {
 
     /// Register built-in templates
     fn register_builtin_templates(&mut self) {
-        // Meeting Notes Template
         self.register_template(ExportTemplate {
             id: "meeting".to_string(),
             name: "Meeting Notes".to_string(),
@@ -155,7 +154,6 @@ impl TemplateManager {
             custom_fields: HashMap::new(),
         });
 
-        // Journal Template
         self.register_template(ExportTemplate {
             id: "journal".to_string(),
             name: "Journal Entry".to_string(),
@@ -168,7 +166,6 @@ impl TemplateManager {
             custom_fields: HashMap::new(),
         });
 
-        // Medical Template
         self.register_template(ExportTemplate {
             id: "medical".to_string(),
             name: "Medical Transcription".to_string(),
@@ -181,7 +178,6 @@ impl TemplateManager {
             custom_fields: HashMap::new(),
         });
 
-        // Interview Template
         self.register_template(ExportTemplate {
             id: "interview".to_string(),
             name: "Interview Transcript".to_string(),
@@ -194,7 +190,6 @@ impl TemplateManager {
             custom_fields: HashMap::new(),
         });
 
-        // Quick Notes Template
         self.register_template(ExportTemplate {
             id: "quick".to_string(),
             name: "Quick Notes".to_string(),
@@ -207,7 +202,6 @@ impl TemplateManager {
             custom_fields: HashMap::new(),
         });
 
-        // Podcast Template
         self.register_template(ExportTemplate {
             id: "podcast".to_string(),
             name: "Podcast Transcript".to_string(),
@@ -235,7 +229,6 @@ impl TemplateManager {
             custom_fields: HashMap::new(),
         });
 
-        // Research Template
         self.register_template(ExportTemplate {
             id: "research".to_string(),
             name: "Research Notes".to_string(),

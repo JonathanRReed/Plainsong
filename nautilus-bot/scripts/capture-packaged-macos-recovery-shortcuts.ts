@@ -439,9 +439,6 @@ function truncate(value: unknown, limit = 2000): string {
   return text.length > limit ? `${text.slice(0, limit)}…[${text.length} chars]` : text;
 }
 
-// ---------------------------------------------------------------------------
-// osascript / clipboard plumbing
-// ---------------------------------------------------------------------------
 function asString(value: unknown): string {
   const text = String(value ?? "");
   if (/[\r\n]/.test(text)) {
@@ -1081,8 +1078,6 @@ async function writeArtifact(artifact: object): Promise<void> {
   console.log(JSON.stringify(artifact, null, 2));
 }
 
-// ---------------------------------------------------------------------------
-
 const artifact: RecoveryShortcutsArtifact = {
   generatedAt,
   runId,
@@ -1167,9 +1162,6 @@ artifact.stateRestore.originalDbHashes = Object.fromEntries(
 
 const originalClipboard = readClipboard();
 
-// ---------------------------------------------------------------------------
-// Preflight
-// ---------------------------------------------------------------------------
 function preflight(): void {
   if (process.platform !== "darwin") {
     blocked("capture-packaged-macos-recovery-shortcuts can only run on macOS.");
@@ -1372,9 +1364,6 @@ async function seedRecentDictationResult(_appRun: AppRun): Promise<string> {
   return expectedText;
 }
 
-// ---------------------------------------------------------------------------
-// Step: copy-last (Cmd+Ctrl+C)
-// ---------------------------------------------------------------------------
 async function runCopyLastStep(appRun: AppRun, expectedText: string): Promise<StepRecord> {
   const step: StepRecord & { observations: EvidenceBag } = {
     label: "copy-last",
@@ -1439,9 +1428,6 @@ async function runCopyLastStep(appRun: AppRun, expectedText: string): Promise<St
   return step;
 }
 
-// ---------------------------------------------------------------------------
-// Step: paste-last (Cmd+Ctrl+V) into a disposable TextEdit document
-// ---------------------------------------------------------------------------
 async function runPasteLastStep(
   appRun: AppRun,
   expectedText: string,
@@ -1748,8 +1734,6 @@ end tell`);
   step.completed = true;
   return step;
 }
-
-// ---------------------------------------------------------------------------
 
 async function run(): Promise<void> {
   let appRun: AppRun | null = null;

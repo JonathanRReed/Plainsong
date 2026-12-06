@@ -59,8 +59,6 @@ WORD_ORDINALS = {ordinal_words(n): n for n in range(1, 32)}
 WORD_ORDINALS.update(ORDINAL_TENS)
 
 
-# ---------------------------------------------------------------- canonical text
-
 def canon_tokens(text):
     """Lowercase words with number words as digits and ordinal suffixes removed."""
     text = text.replace('’', "'").replace('“', '"').replace('”', '"')
@@ -167,8 +165,6 @@ def date_keys(tokens):
     return keys
 
 
-# ---------------------------------------------------------------- fixtures and gold
-
 def load_fixtures():
     return json.loads(FIXTURES.read_text())['meetings']
 
@@ -228,8 +224,6 @@ def base_rows(meeting):
 def speaker_names(meeting):
     return {f"voice_{s['speaker']}": s['speaker'] for s in meeting['segments'] if s.get('speaker')}
 
-
-# ---------------------------------------------------------------- variant transforms
 
 FILLERS = ['um', 'uh', 'um,', 'uh,', 'you know,', 'like,', 'so', 'okay so']
 BACKCHANNELS = ['Mm-hmm.', 'Right.', 'Mm.']
@@ -487,8 +481,6 @@ def generate(count, seed, only=None):
                              'transcriptSegments': variant['rows']})
     return variants
 
-
-# ---------------------------------------------------------------- scoring
 
 CUES = re.compile(r"\b(?:only\s+if|if|unless|until|provided|once|after|(?:as|so)\s+long\s+as|conditional|contingent|"
                   r"dependent|depends?|depending|hinges?|subject\s+to|determines?|determined|pending|relies|rely|"
@@ -1297,8 +1289,6 @@ def audit_pack(directories, fixtures_and_gold):
         entry['sentences'].sort()
     return sorted(meetings_out.values(), key=lambda entry: entry['meeting'])
 
-
-# ---------------------------------------------------------------- native runner
 
 def run(args):
     args.out.mkdir(parents=True, exist_ok=True)

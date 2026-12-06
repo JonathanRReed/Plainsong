@@ -1423,7 +1423,6 @@ mod tests {
             active[merge_j] = false;
             num_active -= 1;
 
-            // Recompute centroid
             let len = centroids[merge_i].len();
             let mut new_centroid = vec![0.0f32; len];
             for &member in &clusters[merge_i] {

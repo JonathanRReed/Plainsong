@@ -1488,7 +1488,6 @@ export function SettingsView() {
     }
   }, [settings?.privacy.meetingsAi.provider]);
 
-  // Function to refresh models for a specific provider
   const refreshModelsForProvider = useCallback(async (providerName: string) => {
     if (
       isRemoteAnalysisProvider(providerName) &&

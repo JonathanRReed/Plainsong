@@ -27,10 +27,8 @@ def line(stage, **values):
 r_lp, p_lp = rs("raw_log_probs"), ref["raw_log_probs"]
 line("log_probs", shape_equal=r_lp.shape == p_lp.shape, max_abs=float(np.abs(r_lp - p_lp).max()),
      mean_abs=float(np.abs(r_lp - p_lp).mean()), argmax_agree=float((r_lp.argmax(-1) == p_lp.argmax(-1)).mean()))
-# 2. powerset decoding
 r_b, p_b = rs("binarized"), ref["binarized"]
 line("binarized", frames_equal=float((r_b == p_b).all(-1).mean()), chunks_identical=float((r_b == p_b).all((1, 2)).mean()))
-# 3. count
 r_c, p_c = rs("count"), ref["count"]
 line("count", shape=f"{r_c.shape}/{p_c.shape}", agree=float((r_c == p_c).mean()) if r_c.shape == p_c.shape else None)
 # 4. embeddings, where both sides saw the same masks and the speaker is active
@@ -41,7 +39,6 @@ sel = same & active
 cos = (r_e[sel] * p_e[sel]).sum(-1) / np.linalg.norm(r_e[sel], axis=-1) / np.linalg.norm(p_e[sel], axis=-1)
 line("embeddings", compared=int(sel.sum()), min_cos=float(cos.min()), mean_cos=float(cos.mean()),
      p001_cos=float(np.quantile(cos, 0.001)), max_abs=float(np.abs(r_e[sel] - p_e[sel]).max()))
-# 5. training set
 r_t = rs("train")
 p_t = np.stack([ref["train_chunk_idx"], ref["train_speaker_idx"]], 1)
 line("train_set", rust=len(r_t), ref=len(p_t), identical=bool(r_t.shape == p_t.shape and (r_t == p_t).all()))
@@ -59,12 +56,10 @@ def agreement(a, b):
     return float(m[r, c].sum() / len(a)), len(la), len(lb)
 
 
-# 6. AHC
 if r_t.shape == p_t.shape and (r_t == p_t).all():
     r_a, p_a = rs("ahc_clusters"), ref["ahc_clusters"]
     agree, nr, np_ = agreement(r_a, p_a)
     line("ahc", identical_labels=bool((r_a == p_a).all()), agree=agree, clusters=f"{nr}/{np_}")
-    # 7. VBx
     if os.path.exists(os.path.join(dump, "vbx_q.npy")):
         r_q, p_q = rs("vbx_q"), ref["vbx_q"]
         if r_q.shape == p_q.shape:
@@ -72,7 +67,6 @@ if r_t.shape == p_t.shape and (r_t == p_t).all():
                  kept=f"{int((rs('vbx_sp') > 1e-7).sum())}/{int((ref['vbx_sp'] > 1e-7).sum())}")
         else:
             line("vbx", shape=f"{r_q.shape}/{p_q.shape}")
-# 8. centroids
 r_k, p_k = rs("centroids"), ref["centroids"]
 if r_k.shape == p_k.shape and len(r_k):
     cc = (r_k @ p_k.T) / np.linalg.norm(r_k, axis=1)[:, None] / np.linalg.norm(p_k, axis=1)[None]
@@ -80,7 +74,6 @@ if r_k.shape == p_k.shape and len(r_k):
     line("centroids", count=f"{len(r_k)}/{len(p_k)}", min_matched_cos=float(cc[rr, ccol].min()))
 else:
     line("centroids", count=f"{len(r_k)}/{len(p_k)}")
-# 9. hard clusters of active local speakers
 p_h = ref["hard_clusters_raw"].astype(int).copy()
 p_h[ref["binarized"].sum(1) == 0] = -2
 r_h = rs("hard_clusters")

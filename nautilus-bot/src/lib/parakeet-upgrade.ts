@@ -15,7 +15,6 @@ type TranscriptionSlots = Pick<
   | "meetingModelId"
 >;
 
-/** Which speech lanes still name ONNX Parakeet v3. */
 export function onnxParakeetLanes(transcription: TranscriptionSlots): {
   dictation: boolean;
   meeting: boolean;

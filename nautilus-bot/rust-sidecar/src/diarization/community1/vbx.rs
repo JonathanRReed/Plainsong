@@ -45,7 +45,6 @@ fn vbx(
     let k = pi.len();
     let phi = Array1::from_vec(phi.to_vec());
     let log_2pi = (2.0 * std::f64::consts::PI).ln();
-    // G = -0.5 * (sum(X**2, axis=1) + D*log(2*pi))
     let g: Array1<f64> = x
         .rows()
         .into_iter()

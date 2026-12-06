@@ -117,7 +117,6 @@ const FAILURES: Record<
 const CARRIES_ITS_OWN_NEXT_STEP =
   /\b(system settings|try again|retry|reconnect|restarted|choose another|free up|turn on|reconnect)\b/i;
 
-/** The failure carried by a meeting start that could not begin. */
 export class MeetingStartError extends Error {
   readonly failure: MeetingStartFailure;
 

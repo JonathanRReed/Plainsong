@@ -99,7 +99,6 @@ export interface SettingsIndexEntry {
  * one is still reachable after a reorganization.
  */
 export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
-  // General
   { id: "appearance", section: "general", label: "Appearance", keywords: "theme dark light mode system colour color" },
   { id: "menu-bar", section: "general", label: "Keep running in the menu bar", keywords: "close window tray minimize background quit" },
   { id: "always-on-top", section: "general", label: "Keep the window on top", keywords: "float above other apps always on top" },
@@ -111,7 +110,6 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "updates", section: "general", label: "Updates", keywords: "check version new release install" },
   { id: "beta-updates", section: "general", label: "Beta updates", keywords: "channel early release feed" },
   { id: "setup", section: "general", label: "Setup guide", keywords: "onboarding run setup again permissions walkthrough" },
-  // Dictation
   { id: "dictation-pill", section: "dictation", label: "Show the dictation pill", keywords: "mini window popup overlay floating" },
   { id: "pill-size", section: "dictation", label: "Pill size", keywords: "dictation pill bigger smaller" },
   { id: "pill-position", section: "dictation", label: "Pill position", keywords: "dock edge bottom left right" },
@@ -134,7 +132,6 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "cleanup-instructions", section: "dictation", label: "Your own AI cleanup instructions", keywords: "prompt custom instructions smart format" },
   { id: "dictation-page", section: "dictation", label: "Word list, snippets and profiles", keywords: "vocabulary dictionary profiles open dictation" },
   { id: "fix-dictation", section: "dictation", label: "Fix dictation setup", keywords: "repair permissions onboarding" },
-  // Meetings
   { id: "system-audio", section: "meetings", label: "Mac audio", keywords: "meeting audio system audio other side of the call headphones permission check speakers loopback blackhole" },
   { id: "call-detection", section: "meetings", label: "Offer to record calls", keywords: "zoom teams meet detect call" },
   { id: "meeting-window", section: "meetings", label: "Show the meeting window", keywords: "mini window popup recording overlay" },
@@ -152,22 +149,18 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "title-model", section: "meetings", label: "AI model for meeting titles", keywords: "title model name" },
   { id: "summary-instructions", section: "meetings", label: "Your own summary instructions", keywords: "prompt custom summary" },
   { id: "setup-meetings", section: "meetings", label: "Set up meetings", keywords: "onboarding guide" },
-  // Models
   { id: "speech-models", section: "models", label: "Speech model", keywords: "transcription whisper parakeet download dictation meetings preset", sectionOnly: true },
   { id: "ai-cleanup-model", section: "models", label: "Who cleans up dictation", keywords: "ai cleanup model ollama openai built-in text model", sectionOnly: true },
   { id: "model-presets", section: "models", label: "Start from a preset", keywords: "preset recommended light widest languages largest models" },
   { id: "summary-model", section: "models", label: "Who writes summaries", keywords: "summary model ollama openai anthropic chatgpt", sectionOnly: true },
-  // Shortcuts
   { id: "shortcut-behavior", section: "shortcuts", label: "How the dictation shortcut works", keywords: "hold push to talk toggle hands-free tap lock" },
   { id: "dictation-bindings", section: "shortcuts", label: "Dictation shortcuts", keywords: "binding hotkey key mouse button fn profile" },
   { id: "other-shortcuts", section: "shortcuts", label: "Paste last result, copy last result, open window", keywords: "repaste recopy window hotkey" },
-  // Search & AI
   { id: "ai-writers", section: "ai", label: "Who writes for you", keywords: "summary cleanup service" },
   { id: "api-keys", section: "ai", label: "API keys", keywords: "openai anthropic gemini deepseek deepgram mistral elevenlabs groq cohere key keychain" },
   { id: "cloud-check", section: "ai", label: "Check cloud setup", keywords: "cloud readiness key missing" },
   { id: "saved-prompts", section: "ai", label: "Saved prompts", keywords: "prompt library slash" },
   { id: "search", section: "ai", label: "How Ask finds passages", keywords: "search recording meaning search model embedding index memory" },
-  // Privacy & data
   { id: "cloud-ai", section: "privacy", label: "Allow cloud AI processing", keywords: "remote cloud privacy send openai" },
   { id: "permissions", section: "privacy", label: "macOS permissions", keywords: "accessibility microphone speech recognition system settings repair text insertion" },
   { id: "ask-permissions", section: "privacy", label: "Ask macOS for permission when needed", keywords: "prompt permission request" },
@@ -179,7 +172,6 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "backups", section: "privacy", label: "Backups", keywords: "backup restore snapshot cloud rclone icloud onedrive google drive" },
   { id: "encryption", section: "privacy", label: "Encryption", keywords: "vault password encrypt lock unlock" },
   { id: "reset", section: "privacy", label: "Reset everything on this device", keywords: "erase delete all start over factory" },
-  // Advanced
   { id: "speech-diagnostics", section: "advanced", label: "Speech model status and diagnostics", keywords: "benchmark repair downloads readiness" },
   { id: "speech-detection", section: "advanced", label: "Skip silence", keywords: "speech detection silero loudness quiet" },
   { id: "local-tools", section: "advanced", label: "Command line and MCP access", keywords: "cli terminal plainsong command mcp assistant links" },

@@ -73,7 +73,6 @@ type LifecycleCallback = () => void;
  */
 const MEETING_START_FAILURE_PREFIX = "MEETING_START_FAILED:";
 
-/** An `Error` that may carry a typed `code` from the sidecar. */
 export type SidecarError = Error & { code?: string };
 
 export function sidecarError(rawMessage: string): SidecarError {
@@ -707,7 +706,6 @@ export class IpcBridge {
     } else if (this.restartAttempts >= this.maxRestarts) {
       console.error("[sidecar] max restarts reached, giving up");
     }
-    // Reject all pending requests with a clear error message
     const pendingCount = this.pending.size;
     for (const [, pending] of this.pending) {
       clearTimeout(pending.timeout);

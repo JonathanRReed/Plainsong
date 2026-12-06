@@ -186,7 +186,6 @@ mod tests {
         assert_eq!(closed.ended_at_ms, Some(9_500));
         assert!(!ledger.is_paused());
         assert_eq!(ledger.paused_ms(50_000), 8_500);
-        // Nothing to close a second time.
         assert_eq!(ledger.close_open(60_000), None);
     }
 

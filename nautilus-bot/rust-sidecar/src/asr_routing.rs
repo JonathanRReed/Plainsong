@@ -194,10 +194,6 @@ pub(crate) fn meeting_route_is_dictation_only(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Dictation live preview: which engine draws it
-// ---------------------------------------------------------------------------
-
 pub(crate) fn provider_supports_generic_live_preview(provider: asr::AsrProviderType) -> bool {
     !provider.is_remote() && provider != asr::AsrProviderType::MacosAppleSpeech
 }

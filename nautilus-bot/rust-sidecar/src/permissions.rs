@@ -100,9 +100,6 @@ mod qa_insertion_target_tests {
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// ─────────────────────────────────────────────────────────────────────────────
-
 pub(crate) async fn request_dictation_permissions_impl(
     state: &AppState,
 ) -> Result<PermissionDiagnostics, String> {

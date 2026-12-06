@@ -85,7 +85,6 @@ export function resolveTranslateToEnglishAvailability(input: {
   };
 }
 
-/** The provider/model the dictation lane resolves to from a settings snapshot. */
 export function resolveDictationRecognizer(
   transcription: Pick<
     Settings["transcription"],

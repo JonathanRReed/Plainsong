@@ -65,7 +65,6 @@ describe("meeting lifecycle notifications", () => {
       ),
     ).toBeNull();
 
-    // A different meeting is a new start.
     expect(
       notificationForSidecarEvent(
         "meeting-recording-state-changed",

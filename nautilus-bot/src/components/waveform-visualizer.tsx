@@ -15,7 +15,6 @@ interface WaveformVisualizerProps {
    * back-compat: omitted means the canvas behaves exactly as before.
    */
   settled?: boolean;
-  /** Number of neumes in the settled row. */
   settledNeumeCount?: number;
 }
 
@@ -81,7 +80,6 @@ export function WaveformVisualizer({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    // Set canvas size
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
     canvas.width = rect.width * dpr;
@@ -96,7 +94,6 @@ export function WaveformVisualizer({
       typeof window.matchMedia === "function" &&
       window.matchMedia("(forced-colors: active)").matches;
 
-    // Clear canvas
     ctx.clearRect(0, 0, width, height);
 
     if (data.length === 0) {
@@ -110,14 +107,11 @@ export function WaveformVisualizer({
       return;
     }
 
-    // Calculate number of bars that fit
     const totalBarWidth = barWidth + barGap;
     const numBars = Math.floor(width / totalBarWidth);
     
-    // Sample data to fit bars
     const samplesPerBar = Math.max(1, Math.floor(data.length / numBars));
     
-    // Draw bars
     for (let i = 0; i < numBars && i * samplesPerBar < data.length; i++) {
       const startIdx = i * samplesPerBar;
       const endIdx = Math.min(startIdx + samplesPerBar, data.length);

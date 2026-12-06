@@ -749,7 +749,6 @@ export async function cancelMeetingNotesWait(recordingId: string): Promise<{ can
   return await invoke("cancel_meeting_notes_wait", { recordingId });
 }
 
-/** One audio asset's state after a re-check, as the sidecar reports it. */
 export interface RecordingAudioAssetReport {
   role: string;
   lifecycle: string;
@@ -1131,7 +1130,6 @@ export async function deleteDictationCommandPreset(commandKey: string): Promise<
   await invoke("delete_dictation_command_preset", { commandKey });
 }
 
-// ASR Provider APIs
 export async function getAsrProviders(): Promise<AsrProviderInfo[]> {
   return await invoke("get_asr_providers");
 }
@@ -1183,7 +1181,6 @@ export async function repairLocalModelCache(): Promise<LocalModelRepairReport> {
   return await invoke("repair_local_model_cache");
 }
 
-// LLM / AI Analysis APIs
 export async function cancelAnalysisRun(runId: string): Promise<void> {
   await invoke("cancel_analysis_run", { runId });
 }
@@ -1367,12 +1364,10 @@ export async function downloadEmbeddingModel(modelId: string): Promise<Embedding
   return await invoke("download_embedding_model", { modelId });
 }
 
-/** Stop a running search-model download. */
 export async function cancelEmbeddingModelDownload(): Promise<void> {
   await invoke("cancel_embedding_model_download");
 }
 
-/** Record that the user accepted `termsUrl` for a built-in search model. */
 export async function acceptEmbeddingModelTerms(modelId: string, termsUrl: string): Promise<EmbeddingStatus> {
   return await invoke("accept_embedding_model_terms", { modelId, termsUrl });
 }
@@ -1426,7 +1421,6 @@ export async function listOllamaCloudModels(): Promise<string[]> {
   return await invoke("list_ollama_cloud_models");
 }
 
-// System Audio APIs
 export type SystemAudioBackend =
   | "core_audio_process_tap"
   | "virtual_loopback"
@@ -1657,7 +1651,6 @@ export async function applyGlobalShortcutsNow(): Promise<void> {
   await invoke("apply_global_shortcuts_now");
 }
 
-// Diarization types
 interface Speaker {
   id: string;
   name: string | null;
@@ -1678,7 +1671,6 @@ interface DiarizationResult {
   duration: number;
 }
 
-// Diarization APIs
 export async function runDiarization(recordingId: string): Promise<DiarizationResult> {
   return await invoke("run_diarization", { recordingId });
 }
@@ -1870,7 +1862,6 @@ export interface BundledCleanupModelStatus {
   /** License-required name: "S1-mini" by "Superwhisper". */
   displayName: string;
   vendor: string;
-  /** Total bytes the download will fetch. */
   downloadBytes: number;
   /** Bytes currently on disk, whether or not they verify. */
   bytesOnDisk: number;
@@ -2053,7 +2044,6 @@ export function setDictationExternalCorrectionLearning(enabled: boolean): Promis
 
 /** What happened to first-run setup. The sidecar supplies everything else. */
 export type OnboardingStateEvent =
-  /** The wizard finished. */
   | "completed"
   /** The meetings half of setup finished, without the rest of the wizard. */
   | "meetings_completed"
@@ -2148,7 +2138,6 @@ export async function selectExportLocation(): Promise<ApprovedLocationSummary | 
   return await invoke("select_export_location");
 }
 
-/** One file the support bundle writes, and what it holds. */
 export interface SupportBundleSection {
   file: string;
   description: string;
@@ -2284,8 +2273,6 @@ export async function syncBackupToCloud(backupId: string): Promise<void> {
   await invoke("sync_backup_to_cloud", { backupId });
 }
 
-// ── Update System ─────────────────────────────────────────────────────────────
-
 export type UpdateChannel = "stable" | "beta";
 type UpdateStatus =
   | "unknown"
@@ -2322,22 +2309,18 @@ export async function installUpdate(): Promise<void> {
   await invoke("install_update");
 }
 
-/** Get current update status. */
 export async function getUpdateStatus(): Promise<UpdateStatusInfo> {
   return await invoke("get_update_status");
 }
 
-/** Get current update channel. */
 export async function getUpdateChannel(): Promise<UpdateChannel> {
   return await invoke("get_update_channel");
 }
 
-/** Set update channel. */
 export async function setUpdateChannel(channel: UpdateChannel): Promise<void> {
   await invoke("set_update_channel", { channel });
 }
 
-// Dynamic Model Listing APIs
 export async function listOpenAiModels(): Promise<string[]> {
   return await invoke("list_openai_models");
 }
@@ -2353,8 +2336,6 @@ export async function listGeminiModels(): Promise<string[]> {
 export async function listDeepSeekModels(): Promise<string[]> {
   return await invoke("list_deepseek_models");
 }
-
-// ── Local tools (CLI / MCP) ─────────────────────────────────────────────────
 
 /** Mirrors `CliToolStatus` in electron/cli-install.ts. */
 export interface CliToolStatus {

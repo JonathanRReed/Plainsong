@@ -134,9 +134,6 @@ function meetingFocus(recordingId: string | null): NotificationFocus {
   return { view: "recordings", recordingId };
 }
 
-/**
- * The notification, if any, that `eventName` should produce.
- */
 export function notificationForSidecarEvent(
   eventName: string,
   rawPayload: unknown,

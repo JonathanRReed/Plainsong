@@ -739,7 +739,6 @@ pub fn render_dotted_clock_times_protecting(text: &str, protected_phrases: &[Str
         regex::Regex::new(r"(?i)\b(?:meeting|appointment|interview|standup|stand-up|sync|demo|kickoff|webinar|lecture|class)(?:['’]s|\s+is|\s+was)?\s+(?:at|from|until|by|to)\s+$")
             .expect("meeting context pattern")
     });
-    // A spelled-out zone right after the number: "12.30 Eastern".
     static SPELLED_ZONE: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"^[ \t]+(?:Eastern|Pacific|Central|Mountain)\b")
             .expect("spelled zone pattern")
@@ -3835,7 +3834,6 @@ mod tests {
                 "Meet at ten oh five, not ten oh fifteen.",
                 "Meet at 10:05, not ten oh fifteen.",
             ),
-            // Whole phrases still convert.
             (
                 "Version two point oh five is stable.",
                 "Version 2.05 is stable.",
@@ -4985,7 +4983,6 @@ mod tests {
                 "confectionary, fifteen oh eight.",
                 "confectionary, fifteen oh eight.",
             ),
-            // Identifiers and years.
             ("flight fifteen oh eight", "flight 1508"),
             ("flight fifteen oh eight lands", "flight 1508 lands"),
             ("flight eleven oh five", "flight 1105"),
