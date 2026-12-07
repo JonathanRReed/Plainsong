@@ -180,7 +180,6 @@ mod tests {
             fit_to_cursor("The one above.", "note (", ")"),
             "the one above"
         );
-        // Not a common word, so it keeps its capital.
         assert_eq!(fit_to_cursor("Hello", "he said \u{201C}", ""), "Hello");
     }
 

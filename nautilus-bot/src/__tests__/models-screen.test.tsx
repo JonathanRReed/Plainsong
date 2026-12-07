@@ -635,7 +635,6 @@ describe("Models screen", () => {
     expect(saved.transcription.useSharedAsrSelection).toBe(false);
     expect(saved.privacy.dictationAi.provider).toBe("ollama");
 
-    // The indicator names the preset, and the tile is checked.
     expect(screen.getByText(/^Active preset/).textContent).toContain("Light");
     expect(
       within(presets).getByRole("radio", { name: /Light/ }),
@@ -907,7 +906,6 @@ describe("Models screen", () => {
       .getAllByRole("radio")
       .map((option) => option.querySelector("span > span")?.textContent ?? "");
     expect(names.some((name) => name.includes("Apple Speech"))).toBe(false);
-    // Dictation still offers it.
     expect(appleSpeechOption("Speech for dictation")).toBeEnabled();
   });
 
@@ -1338,7 +1336,6 @@ describe("Models screen on a Mac that runs GGUF Parakeet", () => {
       expect(parakeet[0]).toHaveAttribute("aria-checked", "true");
       expect(within(lane).queryByText(/Compatible/)).toBeNull();
     }
-    // Nothing downloads until the click.
     expect(downloadAsrModelsMock).not.toHaveBeenCalled();
     expect(savedSettings).toHaveLength(0);
 

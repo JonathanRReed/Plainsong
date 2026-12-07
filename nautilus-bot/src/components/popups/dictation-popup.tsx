@@ -2087,7 +2087,6 @@ export function DictationPopup() {
 
         {isCapturePhase && (
           <div className="settle-in space-y-3">
-            {/* Main Recording Bar - Super Minimal */}
             <div className="flex items-center gap-3 rounded-2xl bg-foreground/3 px-3 py-2.5">
               {/* Mic Icon — the earned gold "set down" moment */}
               <div className={cn(
@@ -2108,7 +2107,6 @@ export function DictationPopup() {
                 />
               </div>
               
-              {/* Timer */}
               <span className={cn(
                 "shrink-0 font-mono text-sm tabular-nums",
                 phase === "recording" ? "text-gold-text" : "text-muted-foreground"
@@ -2123,7 +2121,6 @@ export function DictationPopup() {
                   <X className="h-3.5 w-3.5" />
                 </button>
               )}
-              {/* Stop Button */}
               <button
                 type="button"
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-foreground/10 text-foreground hover:bg-foreground/15 transition-colors"
@@ -2135,7 +2132,6 @@ export function DictationPopup() {
             </div>
             
             {displayedCancelError && <p role="alert" className="text-sm text-rust">{displayedCancelError}</p>}
-            {/* Subtle Status Line */}
             <p className="text-sm text-muted-foreground text-center">
               {formatHandsFreeRuntimeHint(
                 _handsFreeEnabled,

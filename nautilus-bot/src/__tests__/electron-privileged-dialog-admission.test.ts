@@ -75,7 +75,6 @@ describe("privileged native dialog admission", () => {
 
     expect(handler).toContain("senderWindow !== mainWindow");
     expect(handler).toContain("captureAdmission.consume(senderWindow.id, route)");
-    // No dialog is opened without a parent window any more.
     expect(handler).not.toContain("await dialog.showOpenDialog(options)");
     expect(handler).not.toContain("await dialog.showMessageBox(messageOptions)");
     expect(handler).not.toContain("dialog.showOpenDialog(senderWindow,");
@@ -205,7 +204,6 @@ describe("privileged native dialog admission", () => {
   });
 
   it("parseCloudLocationRequest rejects null bytes and Windows drive specifiers as unsafe paths", () => {
-    // Null byte injection check
     expect(() =>
       parseCloudLocationRequest({
         provider: "google_drive",

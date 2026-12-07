@@ -241,7 +241,6 @@ pub(super) fn flat_clusters(merges: &[Merge], n: usize, cutoff: f64) -> Vec<usiz
     if n == 1 {
         return vec![0];
     }
-    // get_max_dist_for_each_cluster
     let mut max_dist = vec![0.0f64; n - 1];
     let mut visited = vec![false; 2 * n - 1];
     let mut stack = vec![2 * n - 2];
@@ -274,7 +273,6 @@ pub(super) fn flat_clusters(merges: &[Merge], n: usize, cutoff: f64) -> Vec<usiz
         stack.pop();
     }
 
-    // cluster_monocrit
     let mut labels = vec![0usize; n];
     let mut visited = vec![false; 2 * n - 1];
     let mut stack = vec![2 * n - 2];

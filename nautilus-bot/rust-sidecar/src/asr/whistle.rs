@@ -647,7 +647,6 @@ impl AsrProvider for WhistleProvider {
             std::fs::set_permissions(&staged, mode)?;
         }
         tokio::fs::rename(&staged, self.cli_path()).await?;
-        // Re-verify the final path after staging.
         if !crate::download::verify_or_record_model_integrity(&self.cli_path(), Some(CLI_SHA256))
             .await?
         {

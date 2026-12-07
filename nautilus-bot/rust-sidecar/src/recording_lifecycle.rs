@@ -1507,7 +1507,6 @@ pub(crate) async fn start_recording_for_sidecar(
         }),
     );
 
-    // Tell Electron to show the recording overlay window.
     handle.window_command("show-recording-overlay", &serde_json::Value::Null);
 
     spawn_meeting_capture_monitor(

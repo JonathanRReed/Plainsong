@@ -77,7 +77,6 @@ function formatAudioTotal(seconds: number): string {
   return `${formatNumber(Math.round(minutes / 6) / 10)} h`;
 }
 
-/** "Today", "Yesterday", or the locale date, for grouping the Recent list. */
 function dayLabel(value: string, now: Date): string {
   const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((startOfDay(now) - startOfDay(new Date(value))) / 86_400_000);
@@ -86,7 +85,6 @@ function dayLabel(value: string, now: Date): string {
   return formatDate(value);
 }
 
-/** Meetings open in their workspace; dictations live in the Dictation view. */
 function openRecording(recording: Recording) {
   if (recording.sourceType === "dictation") {
     requestMainView("dictation");
@@ -322,7 +320,6 @@ export function DashboardView() {
       // new question alone.
       const result = await askMemory(buildThreadedMemoryQuery(query), { searchQuery: query });
       
-      // Check if this is still the current request
       if (currentRequestIdRef.current !== requestId) {
         return; // Abandon stale result
       }

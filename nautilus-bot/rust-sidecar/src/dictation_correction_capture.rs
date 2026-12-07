@@ -1093,8 +1093,6 @@ mod tests {
         })))
     }
 
-    // ── Span anchoring ──────────────────────────────────────────────────────
-
     #[test]
     fn readback_uses_identity_guard_before_reading_value() {
         struct GuardedReader;
@@ -1157,8 +1155,6 @@ mod tests {
         assert_eq!(readback[span.start..span.end].join(" "), inserted.join(" "));
     }
 
-    // ── Word alignment ──────────────────────────────────────────────────────
-
     #[test]
     fn aligns_a_single_corrected_word() {
         assert_eq!(
@@ -1205,8 +1201,6 @@ mod tests {
             ]
         );
     }
-
-    // ── Filters ─────────────────────────────────────────────────────────────
 
     #[test]
     fn rejects_whitespace_only_and_punctuation_only_candidates() {
@@ -1285,8 +1279,6 @@ mod tests {
             &no_dictionary()
         ));
     }
-
-    // ── Guards ──────────────────────────────────────────────────────────────
 
     #[test]
     fn refuses_to_read_back_when_the_setting_is_off() {
@@ -1427,8 +1419,6 @@ mod tests {
         );
     }
 
-    // ── Sibling-field collision, and what stops it ──────────────────────────
-
     #[test]
     fn aborts_when_a_sibling_field_differs_only_in_where_it_sits() {
         // Chromium apps publish no identifier and no title on their text
@@ -1496,8 +1486,6 @@ mod tests {
             &words("Hey team send it to kubernetes thanks"),
         ));
     }
-
-    // ── Repeated phrases: the same words twice in one field ─────────────────
 
     #[test]
     fn refuses_a_correction_when_an_older_copy_of_the_phrase_sits_above_it() {
@@ -1580,8 +1568,6 @@ mod tests {
         ));
     }
 
-    // ── Scripts written without spaces ──────────────────────────────────────
-
     #[test]
     fn bounds_a_correction_written_without_word_spaces() {
         // `split_whitespace` calls a whole Japanese clause one word, so the
@@ -1602,8 +1588,6 @@ mod tests {
             &no_dictionary(),
         ));
     }
-
-    // ── Anchoring the insertion to a field ──────────────────────────────────
 
     #[test]
     fn anchors_an_insertion_to_the_field_that_actually_holds_it() {
@@ -1710,8 +1694,6 @@ mod tests {
             "send it to cuban netties"
         ));
     }
-
-    // ── End to end ──────────────────────────────────────────────────────────
 
     #[test]
     fn derives_a_correction_the_user_made_inside_another_apps_field() {

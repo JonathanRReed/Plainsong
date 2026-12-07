@@ -428,7 +428,6 @@ async function passMicrophoneStep() {
   await clickPrimary(/^continue$/i);
 }
 
-/** The fixture providers with Distil-Whisper not downloaded. */
 function providersWithoutDistil(): AsrProviderInfo[] {
   return providers.map((provider) =>
     provider.providerType === "distil_whisper"
@@ -445,7 +444,6 @@ function useAppleSpeechDictation() {
   currentSettings.transcription.dictationModelId = "apple-default";
 }
 
-/** Choose a speech model on the model step: each one is a radio option. */
 async function chooseModel(label: RegExp) {
   const option = await screen.findByRole("radio", { name: label });
   await waitFor(() => expect(option).toBeEnabled());
@@ -1060,7 +1058,6 @@ describe("FirstRunWizard", () => {
         await waitFor(() =>
           expect(screen.getByRole("button", { name: "Download 739 MB and continue" })).toBeEnabled(),
         );
-        // Recommended: one download covers both, and there is no meetings picker.
         expect(screen.getByText("One download covers dictation and meetings.")).toBeInTheDocument();
         expect(screen.queryByLabelText("Meetings will use")).not.toBeInTheDocument();
         expect(within(screen.getByRole("group", { name: "Dictation only" })).getByRole("radio", { name: /^whisper tiny/i }))
@@ -1082,7 +1079,6 @@ describe("FirstRunWizard", () => {
           screen.getByText("Whisper Tiny is for dictation only. Choose a model for meetings below the list."),
         ).toHaveAttribute("role", "status");
         expect(screen.queryByText("One download covers dictation and meetings.")).not.toBeInTheDocument();
-        // The button counts both downloads.
         expect(screen.getByRole("button", { name: "Download 79 MB + 739 MB and continue" })).toBeEnabled();
 
         // Back to a model that covers both: the picker goes away again.
@@ -1150,7 +1146,6 @@ describe("FirstRunWizard", () => {
           expect(await screen.findByText(/^not downloaded yet\./i)).toHaveTextContent("one-time 739 MB download");
           const picker = screen.getByLabelText("Meetings use");
           expect(picker).toHaveValue(GGUF_ID);
-          // The reader can pick another meetings model here instead.
           fireEvent.change(picker, { target: { value: "whisper:small" } });
           expect(await screen.findByText(/^not downloaded yet\./i)).toHaveTextContent("one-time 489 MB download");
           await clickPrimary(/^download meeting model \(489 MB\)$/i);
@@ -2055,7 +2050,6 @@ describe("FirstRunWizard", () => {
     const asrBackend = await import("@/lib/backend/asr");
     render(<FirstRunWizard onComplete={vi.fn()} />);
 
-    // The first step has nowhere to go back to.
     await screen.findByRole("heading", { name: /speech model/i });
     expect(screen.queryByRole("button", { name: /^back$/i })).not.toBeInTheDocument();
 
@@ -2254,7 +2248,7 @@ describe("FirstRunWizard", () => {
 
     render(<FirstRunWizard mode="dictation" onComplete={vi.fn()} />);
 
-    await clickPrimary(/continue/i); // permissions -> dictation-model
+    await clickPrimary(/continue/i);
     await clickPrimary(/continue/i); // -> hotkey, preserves the existing route
 
     expect(downloadAsrModels).not.toHaveBeenCalled();
@@ -2537,8 +2531,8 @@ describe("FirstRunWizard", () => {
 
     render(<FirstRunWizard mode="dictation" onComplete={onComplete} />);
 
-    await clickPrimary(/continue/i); // permissions -> dictation-model
-    await clickPrimary(/continue/i); // dictation-model -> hotkey (no download clicked)
+    await clickPrimary(/continue/i);
+    await clickPrimary(/continue/i);
     await clickPrimary(/finish/i);
 
     await waitFor(() => {
@@ -2569,7 +2563,7 @@ describe("FirstRunWizard", () => {
     // stuck until it finished or errored.
     render(<FirstRunWizard mode="dictation" onComplete={onComplete} />);
 
-    await clickPrimary(/continue/i); // permissions -> dictation-model
+    await clickPrimary(/continue/i);
     await clickPrimary(/continue/i); // dictation-model -> hotkey, kicks off background download
 
     const finishButton = await screen.findByRole("button", { name: /finish/i });
@@ -3670,7 +3664,6 @@ describe("FirstRunWizard at rest", () => {
     vi.mocked(invoke).mockReset();
   });
 
-  /** Every backend call the wizard can make, counted together. */
   async function backendCallCount(): Promise<number> {
     const modules = await Promise.all([
       import("@/lib/backend/asr"),

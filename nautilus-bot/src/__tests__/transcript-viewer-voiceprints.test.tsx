@@ -270,8 +270,6 @@ describe("TranscriptViewer rename-and-remember", () => {
     expect(onRenameSpeaker).toHaveBeenCalledWith("S1", "Dana", false);
   });
 
-  // The speaker with a signature gets the offer; the one without does not,
-  // in the same transcript.
   it("offers the switch only on the clusters that have a signature", () => {
     render(
       <TranscriptViewer

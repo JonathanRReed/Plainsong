@@ -154,6 +154,5 @@ export interface Project {
   keyHint?: string | null;
 }
 
-// ASR Types
 export * from "./asr";
 export * from "./settings";

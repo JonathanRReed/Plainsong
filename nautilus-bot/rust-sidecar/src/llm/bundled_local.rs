@@ -215,10 +215,6 @@ pub fn max_new_tokens_for_input(input_tokens: usize) -> usize {
     scaled.saturating_add(32).clamp(32, MAX_OUTPUT_TOKENS)
 }
 
-// ---------------------------------------------------------------------------
-// Residency
-// ---------------------------------------------------------------------------
-
 /// How long the model may stay loaded after a cleanup when keep-warm is off.
 ///
 /// `keep_warm: "off"` only ever skipped the *prewarm*: the first `generate()`
@@ -401,10 +397,6 @@ impl Drop for WorkerResidencyGuard {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Backend
-// ---------------------------------------------------------------------------
-
 /// The GPU path. The only configuration this route can meet its budget on.
 pub const BACKEND_METAL: &str = "metal";
 
@@ -442,10 +434,6 @@ pub fn backend_meets_dictation_budget(backend: &str) -> bool {
 pub fn backend_is_present(backend: &str) -> bool {
     backend != BACKEND_UNAVAILABLE
 }
-
-// ---------------------------------------------------------------------------
-// Cancellation
-// ---------------------------------------------------------------------------
 
 /// A cancel signal shared between the async caller and the blocking decode.
 ///
@@ -525,10 +513,6 @@ impl std::fmt::Display for OutputLimit {
 }
 
 impl std::error::Error for OutputLimit {}
-
-// ---------------------------------------------------------------------------
-// Untrusted text at the model boundary
-// ---------------------------------------------------------------------------
 
 /// Rewrite ChatML control markup inside untrusted transcript text so it cannot
 /// be read as structure.
@@ -778,10 +762,6 @@ pub fn delete(models_root: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Inference
-// ---------------------------------------------------------------------------
-
 /// The warm cleanup helper. Dictation cleanup runs on every capture behind a
 /// 6 s budget, so it stays loaded between dictations for the tier's idle
 /// window; the notes model has a helper of its own.
@@ -995,10 +975,6 @@ pub fn clean_up_blocking(
         std::time::Instant::now() + CLEANUP_DEADLINE,
     )
 }
-
-// ---------------------------------------------------------------------------
-// Transport adapter
-// ---------------------------------------------------------------------------
 
 /// The `CompletionTransport` face of the bundled model.
 ///

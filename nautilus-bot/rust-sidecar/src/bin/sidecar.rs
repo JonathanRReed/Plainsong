@@ -425,7 +425,6 @@ async fn run_sidecar(foreground: tokio::runtime::Handle) -> Result<(), String> {
     let active_response_claims: ActiveResponseClaims = Arc::new(Mutex::new(HashSet::new()));
     let admission = plainsong_lib::admission::AdmissionController::default();
 
-    // Spawn task to flush events from channel to stdout
     tokio::spawn(async move {
         while let Some(line) = event_rx.recv().await {
             let stdout = io::stdout();

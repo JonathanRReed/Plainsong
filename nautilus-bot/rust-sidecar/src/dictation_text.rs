@@ -221,7 +221,6 @@ pub(crate) fn should_replace_with_retry_transcript(primary: &str, retry: &str) -
         return false;
     }
 
-    // If primary is low-information but retry is not, use retry
     if primary_low_information {
         return true;
     }

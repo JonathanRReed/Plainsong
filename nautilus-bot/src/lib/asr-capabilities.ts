@@ -1123,7 +1123,6 @@ export const ASR_LANGUAGE_NAMES: Readonly<Record<string, string>> = {
   vi: "Vietnamese", yi: "Yiddish", yo: "Yoruba", yue: "Cantonese", zh: "Chinese",
 };
 
-/** The English name of a language code, or the code itself when unnamed. */
 export function asrLanguageName(code: string): string {
   return ASR_LANGUAGE_NAMES[code] ?? code;
 }

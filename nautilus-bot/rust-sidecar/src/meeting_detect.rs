@@ -1278,7 +1278,6 @@ mod tests {
         // A different call than the one offered (the first ended and another
         // began while the consent dialog was open) binds nothing.
         assert_eq!(bind_detected_call(Some(&call), Some(2)), None);
-        // Nothing is detected any more.
         assert_eq!(bind_detected_call(None, Some(1)), None);
 
         let dismissed = ActiveCall {

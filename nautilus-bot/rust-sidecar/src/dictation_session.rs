@@ -1659,7 +1659,6 @@ pub(crate) async fn start_dictation_for_sidecar(
         }),
     );
 
-        // Tell Electron to show the dictation overlay window.
         handle.window_command("show-dictation-overlay", &serde_json::Value::Null);
     }
 

@@ -252,7 +252,6 @@ export function Sidebar({
 
         <ScrollArea className={cn("flex-1 py-5", isCollapsed ? "px-2" : "px-3")}>
           <nav className="flex flex-col gap-6">
-            {/* Primary Navigation */}
             <div className="flex flex-col gap-1.5">
               {!isCollapsed && (
                 <p className="rubric mb-2 px-3">
@@ -305,7 +304,6 @@ export function Sidebar({
               })}
             </div>
 
-            {/* Secondary Navigation */}
             <div className="flex flex-col gap-1.5">
               {!isCollapsed && (
                 <p className="rubric mb-2 px-3">
@@ -358,7 +356,6 @@ export function Sidebar({
               })}
             </div>
 
-            {/* More Menu */}
             {!isCollapsed && (
               <div className="flex flex-col gap-1 pt-2">
                 <Button

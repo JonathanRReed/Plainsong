@@ -452,7 +452,6 @@ describe("asr-route-catalog", () => {
     expect(routes[0]?.laneCompatibility.meeting).toBe(true);
     expect(isRecommendedSpeechRoute("transcribe_cpp", "parakeet-unified-en-0.6b-q8_0")).toBe(false);
     expect(isRecommendedSpeechRoute("parakeet", "parakeet-tdt-0.6b-v3-q8_0")).toBe(false);
-    // Beside ONNX Parakeet it still sorts behind it in the meeting lane.
     const withOnnx = buildAsrRouteCatalog([unified, providers[2]], "prefer_local");
     const meeting = getLaneRoutes(withOnnx, "meeting", "prefer_local").map((route) => route.routeId);
     expect(meeting.indexOf("parakeet:parakeet-tdt-0.6b-v3")).toBeLessThan(

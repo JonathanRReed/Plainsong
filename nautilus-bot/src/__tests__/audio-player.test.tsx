@@ -386,7 +386,6 @@ describe("AudioPlayer", () => {
     act(() => {
       revoke!({ payload: { token: "not-this-one", reason: "vault_locked" } });
     });
-    // A revoke for some other token is not ours.
     expect(onError).not.toHaveBeenCalled();
 
     act(() => {

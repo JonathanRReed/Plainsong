@@ -51,7 +51,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   );
   const [colorScheme, setColorSchemeState] = useState<string>("default");
 
-  // Load theme from settings on mount
   useEffect(() => {
     const loadTheme = async () => {
       try {
@@ -78,7 +77,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     loadTheme();
   }, []);
 
-  // Apply theme class to document
   useEffect(() => {
     const root = window.document.documentElement;
     
@@ -96,7 +94,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     applyThemeScheme(colorScheme);
   }, [colorScheme]);
 
-  // Listen for system theme changes when in system mode
   useEffect(() => {
     if (theme !== "system") return;
     
@@ -114,7 +111,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     setThemeState(newTheme);
     cacheTheme(newTheme);
     
-    // Save to settings
     try {
       await updateSettings((draft) => {
         draft.theme = newTheme;

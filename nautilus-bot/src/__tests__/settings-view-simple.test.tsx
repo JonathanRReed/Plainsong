@@ -25,7 +25,6 @@ async function chooseOption(trigger: HTMLElement, name: string | RegExp) {
   fireEvent.click(within(listbox).getByRole("option", { name }));
 }
 
-/** Opens one Settings section from the list on the left. */
 function openSection(name: string) {
   fireEvent.click(screen.getByRole("tab", { name }));
 }
@@ -2546,7 +2545,6 @@ describe("SettingsView performance behavior", () => {
     expect(await screen.findByText("Later native rewrite")).toBeTruthy();
   });
 
-  // ── Saved prompts ─────────────────────────────────────────────────────
   /**
    * The dialog takes `onPersist`'s answer as the truth about the write. This
    * view used to hand back `true` before any I/O, so a read-only settings

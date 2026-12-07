@@ -27,7 +27,6 @@ function isMainColumn(root: HTMLElement, element: HTMLElement): boolean {
   return element !== root && element.clientHeight >= root.clientHeight * 0.5;
 }
 
-/** The view's main columns, in document order. */
 function mainColumns(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(SCROLLER_SELECTOR)).filter((element) =>
     isMainColumn(root, element),

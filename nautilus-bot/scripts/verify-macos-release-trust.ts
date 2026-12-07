@@ -742,7 +742,6 @@ function checksForAppBundle(inspection: AppBundleInspection) {
     gatekeeperSourceIsNotarizedDeveloperId:
       gatekeeper.ok && /source=Notarized Developer ID/i.test(gatekeeper.output),
 
-    // Electron fuse hardening, read off the shipped binary.
     electronFusesReadable: inspection.fuses.found,
     fuseRunAsNodeDisabled: fuseDisabled(inspection.fuses, "runAsNode"),
     fuseNodeOptionsDisabled: fuseDisabled(

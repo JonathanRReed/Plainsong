@@ -470,9 +470,6 @@ fn run_moonshine_window(
         .try_extract_array::<f32>()
         .context("Failed to extract Moonshine encoder context")?;
 
-    // -----------------------------------------------------------------
-    // 5. Autoregressive decode using decoder_model_merged.onnx
-    // -----------------------------------------------------------------
     let decoder_input_names_ordered = decoder
         .inputs()
         .iter()
@@ -617,7 +614,6 @@ fn run_moonshine_window(
         let vocab_size = *shape.last().unwrap_or(&1);
         let logits_flat: Vec<f32> = logits_array.iter().copied().collect();
 
-        // Last token's logits = offset [(n_tokens-1) * vocab_size ..]
         let last_offset = (n_tokens - 1) * vocab_size;
         let last_logits = &logits_flat[last_offset..last_offset + vocab_size];
         let next_token = last_logits
@@ -665,7 +661,6 @@ fn run_moonshine_window(
 
     ensure_moonshine_decode_complete(reached_eos)?;
 
-    // Decode tokens (skip BOS)
     let output_ids: Vec<u32> = token_ids.iter().skip(1).map(|id| *id as u32).collect();
     if output_ids.is_empty() {
         return Ok(String::new());
@@ -724,9 +719,6 @@ fn run_moonshine_onnx(_model_dir: &Path, _audio_path: &Path, _model_id: &str) ->
     ))
 }
 
-// ---------------------------------------------------------------------------
-// AsrProvider implementation
-// ---------------------------------------------------------------------------
 #[async_trait]
 impl AsrProvider for MoonshineProvider {
     fn name(&self) -> &str {

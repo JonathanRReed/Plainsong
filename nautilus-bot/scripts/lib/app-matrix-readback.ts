@@ -128,7 +128,6 @@ export interface ReadBackSessionOptions {
   targetLabel?: string;
   expectedBundleIds?: readonly string[];
   verifySurfaceIdentity?: SurfaceIdentityVerifier | null;
-  // local-http-probe
   probePagePath?: string;
   browserApp?: string;
   browserBundleId?: string | null;
@@ -137,7 +136,6 @@ export interface ReadBackSessionOptions {
   readBackTimeoutMs?: number;
   pollIntervalMs?: number;
   closeTab?: boolean;
-  // file-on-disk
   editorApp?: string;
   editorBundleId?: string | null;
   scratchDir?: string;
@@ -145,11 +143,9 @@ export interface ReadBackSessionOptions {
   saveSettleMs?: number;
   readTimeoutMs?: number;
   fileExtension?: string;
-  // native-accessibility
   accessibilityApp?: string;
   expectedRoles?: readonly (string | null)[];
   cleanupSettleMs?: number;
-  // clipboard-sentinel
   selectSettleMs?: number;
   copyPollIntervalMs?: number;
   copyTimeoutMs?: number;
@@ -525,10 +521,6 @@ function openWithApp({
   return { ...byName, resolvedBy: "app-name", bundleId: bundleId ?? null, appName: appName ?? null };
 }
 
-/* ------------------------------------------------------------------------------------------ */
-/* Strategy 1: local HTTP probe                                                                 */
-/* ------------------------------------------------------------------------------------------ */
-
 /**
  * Serves scripts/fixtures/app-matrix/insertion-probe.html from an ephemeral 127.0.0.1 port and
  * collects the beacons it POSTs back. The observed value never passes through the app under
@@ -827,10 +819,6 @@ async function startLocalProbeServer(
   };
 }
 
-/* ------------------------------------------------------------------------------------------ */
-/* Strategy 2: file on disk                                                                     */
-/* ------------------------------------------------------------------------------------------ */
-
 /**
  * Editor targets (VS Code, Cursor). Opens a per-run uniquely named scratch file, inserts, sends
  * Cmd+S, then reads the bytes back off the filesystem.
@@ -1023,10 +1011,6 @@ function readFileAfterInsert(options: ReadBackSessionOptions = {}): AppMatrixRea
     },
   };
 }
-
-/* ------------------------------------------------------------------------------------------ */
-/* Strategy 3: native accessibility value                                                       */
-/* ------------------------------------------------------------------------------------------ */
 
 type FocusedRead =
   | { ok: false; blockedReason: string; read: AccessibilityRead }
@@ -1349,10 +1333,6 @@ function nativeAccessibilityReadBack(
     },
   };
 }
-
-/* ------------------------------------------------------------------------------------------ */
-/* Strategy 4: clipboard sentinel                                                               */
-/* ------------------------------------------------------------------------------------------ */
 
 /**
  * Universal fallback for surfaces with no file and no DOM access (Apple Notes, Slack, Notion,
@@ -2001,10 +1981,6 @@ function clipboardSentinelReadBack(options: ReadBackSessionOptions = {}): AppMat
     },
   };
 }
-
-/* ------------------------------------------------------------------------------------------ */
-/* Dispatcher                                                                                   */
-/* ------------------------------------------------------------------------------------------ */
 
 export async function createReadBackSession(
   mode: string,

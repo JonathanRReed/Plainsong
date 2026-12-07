@@ -21,7 +21,6 @@ use std::collections::HashSet;
 /// Words that describe the source, the process or its quality. A claim may
 /// use one only when the source itself does.
 const COMMENTARY: &[&str] = &[
-    // The medium.
     "transcript",
     "transcripts",
     "transcription",
@@ -58,7 +57,6 @@ const COMMENTARY: &[&str] = &[
     "speakers",
     "snippet",
     "verbatim",
-    // The process.
     "reiterated",
     "reiterates",
     "restated",
@@ -93,7 +91,6 @@ const COMMENTARY: &[&str] = &[
     "summary",
     "recap",
     "overview",
-    // Evaluation.
     "clearly",
     "clear",
     "explicitly",

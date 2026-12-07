@@ -1843,16 +1843,6 @@ fn build_meeting_transcript_details(
     })
 }
 
-// Settings commands
-
-// VAD and noise suppression commands
-
-// Export template commands
-
-// Waveform commands
-
-// Intelligent punctuation command
-
 async fn ensure_asr_route_ready(
     state: &AppState,
     provider_type: asr::AsrProviderType,
@@ -3306,8 +3296,6 @@ fn runtime_status_to_db_value(status: &RuntimeStatus) -> &'static str {
 #[cfg(test)]
 #[allow(clippy::items_after_test_module)]
 mod tests;
-
-// ─── Sidecar public API ───────────────────────────────────────────────────────
 
 /// Build and return the application state without starting the desktop shell.
 /// Used by the sidecar binary to initialize the backend independently.

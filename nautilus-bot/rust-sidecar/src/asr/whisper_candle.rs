@@ -7,9 +7,6 @@ use std::path::{Path, PathBuf};
 #[cfg(feature = "asr-canary")]
 use std::sync::{Mutex, OnceLock};
 
-// ---------------------------------------------------------------------------
-// Model: openai/whisper-large-v3-turbo via Candle (experimental local path)
-// ---------------------------------------------------------------------------
 const WHISPER_CANDLE_MODEL_ID: &str = "whisper-large-v3-turbo";
 const WHISPER_CANDLE_HF_REPO: &str = "openai/whisper-large-v3-turbo";
 const WHISPER_CANDLE_HF_REVISION: &str = "41f01f3fe87f28c78e2fbf8b568835947dd65ed9";
@@ -388,9 +385,6 @@ fn run_whisper_candle_inference_from_file(_model_dir: &Path, _audio_path: &Path)
     ))
 }
 
-// ---------------------------------------------------------------------------
-// AsrProvider implementation
-// ---------------------------------------------------------------------------
 #[async_trait]
 impl AsrProvider for WhisperCandleProvider {
     fn name(&self) -> &str {

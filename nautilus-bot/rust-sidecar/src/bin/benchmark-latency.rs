@@ -829,10 +829,6 @@ fn build_pipeline_report(input: PipelineReportInput<'_>) -> serde_json::Value {
     })
 }
 
-// ---------------------------------------------------------------------------
-// Streaming live-preview harness (`--stream`)
-// ---------------------------------------------------------------------------
-
 /// How much audio each real-time slice carries. Independent of the streaming
 /// chunk size: the harness imitates a capture callback, and the session's own
 /// `PcmChunker` regroups the slices into whole chunks — which is exactly what

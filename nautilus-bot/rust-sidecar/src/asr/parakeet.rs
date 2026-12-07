@@ -25,9 +25,6 @@ use std::sync::{Mutex, OnceLock};
 #[cfg(feature = "asr-parakeet")]
 use ort::session::Session;
 
-// ---------------------------------------------------------------------------
-// Model ids
-// ---------------------------------------------------------------------------
 const PARAKEET_V3_MODEL_ID: &str = "parakeet-tdt-0.6b-v3";
 const PARAKEET_V2_MODEL_ID: &str = "parakeet-tdt-0.6b-v2";
 const PARAKEET_LEGACY_MODEL_ID: &str = "parakeet-tdt-ctc-110m";
@@ -323,10 +320,6 @@ pub(crate) fn model_integrity_artifacts(models_root: &Path) -> Vec<(PathBuf, Str
     artifacts
 }
 
-// ---------------------------------------------------------------------------
-// Artifact validation
-// ---------------------------------------------------------------------------
-
 /// True only if the file exists, clears `min_bytes`, and does not start with an
 /// HTML/JSON error marker (which would mean the download returned a page, not a
 /// model).
@@ -435,9 +428,6 @@ fn load_token_table(vocab_path: &Path) -> Result<Vec<String>> {
     Ok(table)
 }
 
-// ---------------------------------------------------------------------------
-// TDT runtime: three sessions plus the token table, cached across utterances
-// ---------------------------------------------------------------------------
 #[cfg(feature = "asr-parakeet")]
 struct ParakeetTdtRuntime {
     model_dir_key: String,
@@ -634,9 +624,6 @@ fn get_or_create_tdt_runtime(
     Ok(cache)
 }
 
-// ---------------------------------------------------------------------------
-// Legacy CTC session cache
-// ---------------------------------------------------------------------------
 #[cfg(feature = "asr-parakeet")]
 fn legacy_session_cache() -> &'static Mutex<Option<Session>> {
     static CACHE: OnceLock<Mutex<Option<Session>>> = OnceLock::new();
@@ -714,9 +701,6 @@ fn get_or_create_legacy_session(
     Ok(cache)
 }
 
-// ---------------------------------------------------------------------------
-// Provider
-// ---------------------------------------------------------------------------
 pub struct ParakeetProvider {
     model_dir: PathBuf,
     model_id: String,
@@ -996,10 +980,6 @@ fn prepare_tdt_samples(mut samples: Vec<f32>) -> Vec<f32> {
     samples
 }
 
-// ---------------------------------------------------------------------------
-// TDT inference: mel -> encoder -> greedy TDT decode
-// ---------------------------------------------------------------------------
-
 /// The fixed confidence this route reports: the greedy decoder keeps no token
 /// probabilities.
 const PARAKEET_TDT_CONFIDENCE: f64 = 0.88;
@@ -1258,9 +1238,6 @@ fn run_parakeet_tdt_timed(
     ))
 }
 
-// ---------------------------------------------------------------------------
-// Legacy CTC inference
-// ---------------------------------------------------------------------------
 #[cfg(feature = "asr-parakeet")]
 fn run_parakeet_legacy_ctc(
     onnx_path: &Path,
@@ -1494,9 +1471,6 @@ fn run_parakeet_legacy_ctc(
     ))
 }
 
-// ---------------------------------------------------------------------------
-// AsrProvider implementation
-// ---------------------------------------------------------------------------
 #[async_trait]
 impl AsrProvider for ParakeetProvider {
     fn name(&self) -> &str {

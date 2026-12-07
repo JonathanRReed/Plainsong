@@ -323,7 +323,6 @@ mod tests {
         // Not an audio container even though CoreAudio might open it.
         assert!(validate_import_extension(Path::new("/tmp/clip.mov")).is_err());
         assert!(validate_import_extension(Path::new("/tmp/clip.aiff")).is_err());
-        // No extension at all.
         let missing = validate_import_extension(Path::new("/tmp/recording")).unwrap_err();
         assert!(missing.contains("file extension"), "{missing}");
     }

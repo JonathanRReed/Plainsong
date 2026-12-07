@@ -195,8 +195,6 @@ const MEETING_FIXTURE =
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-// ── Private CDP pipe ─────────────────────────────────────────────────────────
-
 interface Pending {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
@@ -363,8 +361,6 @@ async function waitForBackend(cdp: PipeCdp, deadline: number): Promise<void> {
   throw new Error("The app's backend never answered get_settings.");
 }
 
-// ── Sampler ──────────────────────────────────────────────────────────────────
-
 let currentState = "launch";
 const samples: FootprintSample[] = [];
 const startedAt = Date.now();
@@ -442,8 +438,6 @@ async function samplerLoop() {
     await delay(Math.max(0, sampleIntervalMs - (Date.now() - began)));
   }
 }
-
-// ── System memory outside the app ───────────────────────────────────────────
 
 const systemSamples: SystemMemorySample[] = [];
 const systemNotes = new Set<string>();
@@ -535,8 +529,6 @@ async function holdState(state: string, ms: number) {
   await delay(ms);
 }
 
-// ── Fixtures ─────────────────────────────────────────────────────────────────
-
 function sayToFixtureDevice(text: string): ChildProcess {
   return spawn("/usr/bin/say", ["-a", fixtureDevice, text], { stdio: "ignore" });
 }
@@ -558,8 +550,6 @@ function startFixtureLoop(text: string, gapMs: number) {
     await Promise.race([loop, delay(3_000)]);
   };
 }
-
-// ── Run ──────────────────────────────────────────────────────────────────────
 
 interface DictationRun {
   started: boolean;
@@ -627,7 +617,6 @@ async function main() {
   if (extraSettings.length > 0) {
     notes.push(`Experimental settings: ${extraSettings.map((entry) => `${entry.path.join(".")}=${JSON.stringify(entry.value)}`).join(", ")}.`);
   }
-  // System memory with this app not running, to measure the run against.
   const baselineRows = parseProcessTable(run("/bin/ps", ["-axo", "pid=,ppid=,pcpu=,command="]));
   const otherInstanceRunning = baselineRows.some((row) =>
     ["main", "sidecar", NEURAL_ENGINE_ASR_LABEL].includes(processLabel(row.command)));

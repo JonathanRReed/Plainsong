@@ -918,8 +918,6 @@ mod gate_tests {
         }
     }
 
-    // --- Backend selection (`VadBackendKind` <-> settings string, `build_vad_gate`) ---
-
     #[test]
     fn vad_backend_kind_parses_known_settings_strings() {
         assert_eq!(
@@ -956,8 +954,6 @@ mod gate_tests {
             );
         }
     }
-
-    // --- Graceful fallback: Silero unavailable / fails to load / errors at runtime ---
 
     #[test]
     fn build_vad_gate_falls_back_when_silero_model_path_is_none() {
@@ -1071,8 +1067,6 @@ mod gate_tests {
             "fallback gate must still functionally detect speech after switching over"
         );
     }
-
-    // --- Device-rate input handling (resampling to the model's 16 kHz contract) ---
 
     #[test]
     fn streaming_resampler_decimates_48k_to_16k_on_exact_grid() {

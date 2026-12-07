@@ -372,7 +372,6 @@ async function main() {
     console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
   }
 
-  // 1. A genuinely fresh install.
   const fresh = await launch({
     profileRoot,
     label: "fresh",

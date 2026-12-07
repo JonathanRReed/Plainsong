@@ -289,7 +289,6 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
 
     void bootstrap();
 
-    // Listen for download progress events
     void listen<[AsrProviderType, number]>("asr-download-progress", (event) => {
       const [providerType, progress] = event.payload;
       setDownloadProgress((prev) => ({ ...prev, [providerType]: progress }));

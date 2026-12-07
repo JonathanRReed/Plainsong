@@ -34,7 +34,6 @@ export function ReadinessMark({
   );
 }
 
-/** The tone for the route a lane is actually pointing at. */
 function activeRouteTone(readiness: Readiness): ReadinessTone {
   return readiness === "ready" ? "ready" : "attention";
 }

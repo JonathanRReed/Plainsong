@@ -679,8 +679,6 @@ pub(crate) fn fuse_rankings(
     out
 }
 
-// ── Background indexing ─────────────────────────────────────────────────
-
 /// Held by an Ollama rebuild and by removing a model. The background indexer
 /// stands aside while either runs.
 pub(crate) static EMBEDDING_REBUILD: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);

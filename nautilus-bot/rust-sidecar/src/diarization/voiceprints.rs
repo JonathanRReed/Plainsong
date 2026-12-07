@@ -1090,8 +1090,6 @@ mod tests {
         assert!(refusal.contains("Settings > Meetings"), "{refusal}");
     }
 
-    // ── Session-only centroids ───────────────────────────────────────────
-
     fn centroids(pairs: &[(&str, Vec<f32>)]) -> std::collections::HashMap<String, Vec<f32>> {
         pairs
             .iter()

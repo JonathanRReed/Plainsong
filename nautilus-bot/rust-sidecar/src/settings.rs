@@ -2633,7 +2633,6 @@ fn canonical_ai_provider(provider: &str) -> String {
 }
 
 fn normalize_ai_lane_settings(lane: &mut AiLaneSettings, which: AiLane) {
-    // Normalize LLM provider to ensure it's a valid value
     lane.provider = canonical_ai_provider(&lane.provider);
 
     let fallback = match which {

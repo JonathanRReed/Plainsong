@@ -219,7 +219,6 @@ pub(crate) fn pad_into_silence(segments: &mut [SpeakerSegment], pad: f64, durati
     if pad.is_nan() || pad <= 0.0 || !duration.is_finite() {
         return;
     }
-    // Covered spans: the union of every turn, sorted.
     let mut spans: Vec<(f64, f64)> = segments
         .iter()
         .map(|segment| (segment.start_time, segment.end_time))

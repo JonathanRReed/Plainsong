@@ -478,7 +478,6 @@ impl DownloadManager {
             tokio::fs::create_dir_all(parent).await?;
         }
 
-        // Create temp file
         let temp_path = download_temp_path(destination);
 
         // Check for partial download
@@ -623,11 +622,9 @@ impl DownloadManager {
             }
         }
 
-        // Close file
         file.flush().await?;
         drop(file);
 
-        // Rename temp file to final destination
         tokio::fs::rename(&temp_path, destination).await?;
 
         if let Some(expected_sha256) = expected_sha256 {
@@ -1271,7 +1268,6 @@ impl DownloadManager {
     pub async fn list_downloaded_models(&self) -> Result<Vec<DownloadedModel>> {
         let mut models = Vec::new();
 
-        // Check Whisper models
         let whisper_dir = self.models_dir.join("whisper");
         if whisper_dir.exists() {
             let mut entries = tokio::fs::read_dir(&whisper_dir).await?;
@@ -1357,7 +1353,6 @@ impl DownloadManager {
             }
         }
 
-        // Check Distil Whisper models
         let distil_dir = self.models_dir.join("distil_whisper");
         if distil_dir.exists() {
             let mut entries = tokio::fs::read_dir(&distil_dir).await?;
@@ -1379,7 +1374,6 @@ impl DownloadManager {
             }
         }
 
-        // Check Moonshine models
         for (dir_name, label) in [
             ("moonshine", "Moonshine Base"),
             ("moonshine_tiny", "Moonshine Tiny"),
@@ -1428,7 +1422,6 @@ impl DownloadManager {
             }
         }
 
-        // Check Silero VAD model
         let vad_dir = self.models_dir.join("vad");
         if vad_dir.exists() {
             let mut entries = tokio::fs::read_dir(&vad_dir).await?;
@@ -1550,7 +1543,6 @@ impl DownloadManager {
         // `mlx_sidecar::probe`). Any leftover `models/mlx/manifest.json` from
         // a prior install is inert and simply no longer enumerated here.
 
-        // Check platform Windows Foundry assets
         let foundry_dir = self.models_dir.join("windows_foundry");
         if foundry_dir.exists() {
             let mut entries = tokio::fs::read_dir(&foundry_dir).await?;
@@ -2417,7 +2409,6 @@ mod tests {
             pin("pyannote-community-1-xvec_transform.npz"),
             Some("325f1ce8e48f7e55e9c8aa47e05d2766b7c48c4b25b8de8dd751e7a4cc5fbe8f")
         );
-        // The managed-artifact sweep knows every file.
         let root = Path::new("/models");
         let managed = managed_model_integrity_artifacts(root);
         for file in COMMUNITY1_BUNDLE {
@@ -2760,11 +2751,9 @@ mod tests {
         let session = new_session();
         let (artifact, _) = open_verified_model_artifact_in(session, &model, &digest).unwrap();
         assert_ne!(artifact.load_path(), model.as_path());
-        // Move the checked file aside and put other bytes at its path.
         std::fs::rename(&model, model.with_file_name("moved-aside.bin")).unwrap();
         std::fs::write(&model, b"attacker bytes").unwrap();
 
-        // Each open of the load path gets the verified bytes from the start.
         for _ in 0..2 {
             assert_eq!(
                 std::fs::read(artifact.load_path()).unwrap(),

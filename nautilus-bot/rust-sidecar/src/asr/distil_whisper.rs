@@ -149,9 +149,6 @@ fn run_distil_candle(_model_dir: &Path, _audio_path: &Path) -> Result<String> {
     ))
 }
 
-// ---------------------------------------------------------------------------
-// AsrProvider implementation
-// ---------------------------------------------------------------------------
 #[async_trait]
 impl AsrProvider for DistilWhisperProvider {
     fn name(&self) -> &str {

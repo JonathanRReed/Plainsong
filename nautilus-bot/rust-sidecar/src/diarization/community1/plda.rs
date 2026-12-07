@@ -203,7 +203,6 @@ pub(super) fn invert(matrix: &[f64], n: usize) -> Result<Vec<f64>> {
 /// Returns ascending eigenvalues and the eigenvectors as columns of a
 /// row-major `n x n` matrix, normalized so `Vᵀ W V = I` (scipy's convention).
 pub(super) fn generalized_eigh(b: &[f64], w: &[f64], n: usize) -> Result<(Vec<f64>, Vec<f64>)> {
-    // W = L Lᵀ
     let mut l = vec![0.0; n * n];
     for i in 0..n {
         for j in 0..=i {
@@ -222,7 +221,6 @@ pub(super) fn generalized_eigh(b: &[f64], w: &[f64], n: usize) -> Result<(Vec<f6
         }
     }
     let l_inv = lower_inverse(&l, n);
-    // C = L⁻¹ B L⁻ᵀ
     let mut tmp = vec![0.0; n * n];
     for i in 0..n {
         for j in 0..n {
@@ -249,7 +247,6 @@ pub(super) fn generalized_eigh(b: &[f64], w: &[f64], n: usize) -> Result<(Vec<f6
     let mut vectors = vec![0.0; n * n];
     for (out_col, &col) in order.iter().enumerate() {
         sorted_values[out_col] = values[col];
-        // x = L⁻ᵀ v
         for i in 0..n {
             vectors[i * n + out_col] = (i..n).map(|k| l_inv[k * n + i] * v[k * n + col]).sum();
         }

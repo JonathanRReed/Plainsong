@@ -317,7 +317,6 @@ function AppShell() {
     });
   }, []);
 
-  // UI overlays
   const { decision: onboardingGate, recordCompleted, recordDeferred } =
     useOnboardingGate();
   // A wizard the reader asked for by hand (Settings, Home, Setup), which
