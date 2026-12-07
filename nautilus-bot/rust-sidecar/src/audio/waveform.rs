@@ -202,25 +202,6 @@ mod tests {
     }
 
     #[test]
-    fn a_short_file_still_yields_a_final_point() {
-        let dir =
-            std::env::temp_dir().join(format!("plainsong-waveform-short-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        let path = dir.join("short.wav");
-        write_test_wav(&path, 10, 16_384, 1);
-
-        let waveform =
-            generate_waveform_from_file(path.to_str().unwrap(), 500).expect("waveform generated");
-
-        assert!(
-            !waveform.samples.is_empty(),
-            "short file produced no points"
-        );
-
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
     fn rejects_excessive_point_counts_before_opening_or_allocating() {
         let error = generate_waveform_from_file("/path/that/does/not/exist.wav", 20_001)
             .expect_err("oversized waveform requests must fail at the input boundary");

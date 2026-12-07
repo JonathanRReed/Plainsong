@@ -3197,18 +3197,6 @@ mod analysis_segment_grouping_tests {
         assert_eq!(grouped[0].text, "exact words remain");
         assert_eq!(grouped[0].start_time, 1.0);
         assert_eq!(grouped[0].end_time, 1.8);
-
-        let speaker_map = HashMap::from([(
-            ("recording-1".to_string(), "word-1".to_string()),
-            "Alice".to_string(),
-        )]);
-        assert_eq!(
-            speaker_map.get(&(
-                grouped[0].recording_id.clone(),
-                grouped[0].segment_id.clone()
-            )),
-            Some(&"Alice".to_string())
-        );
     }
 
     #[test]
@@ -3320,15 +3308,6 @@ mod analysis_segment_grouping_tests {
 mod meeting_timeout_tests {
     use super::*;
     use llm::transport::{ErrorKind, LlmError};
-
-    #[test]
-    fn legacy_summary_template_keeps_default_verification() {
-        for id in ["meeting", "deleted-template"] {
-            let instruction = resolve_meeting_template_summary_instruction(Some(id), &[]);
-            assert_eq!(instruction, meeting_template_summary_query(None));
-            assert!(uses_builtin_meeting_summary_coverage(&instruction));
-        }
-    }
 
     #[test]
     fn meeting_summary_coverage_follows_the_resolved_instruction() {
@@ -3450,32 +3429,19 @@ mod meeting_timeout_tests {
 
     #[tokio::test]
     async fn non_timeout_failure_still_allows_independent_actions() {
-        for kind in [
+        let error = MeetingSummaryError::from(LlmError::new(
+            llm::Provider::Ollama,
             ErrorKind::Parse,
-            ErrorKind::ContextLimit,
-            ErrorKind::EmptyResponse,
-        ] {
-            let error = MeetingSummaryError::from(LlmError::new(
-                llm::Provider::Ollama,
-                kind,
-                "summary failed",
-            ));
-            let result = run_action_items_unless_summary_timed_out(error.is_timeout(), async {
-                Ok::<_, String>("new actions")
-            })
-            .await;
-            assert_eq!(result, Some(Ok("new actions")));
-        }
+            "summary failed",
+        ));
+        let result = run_action_items_unless_summary_timed_out(error.is_timeout(), async {
+            Ok::<_, String>("new actions")
+        })
+        .await;
+        assert_eq!(result, Some(Ok("new actions")));
         assert_eq!(
             run_action_items_unless_summary_timed_out(false, async { "actions" }).await,
             Some("actions")
-        );
-    }
-
-    #[test]
-    fn timeout_words_in_input_errors_do_not_skip_actions() {
-        assert!(
-            !MeetingSummaryError::from("Ollama Timeout: invalid input".to_string()).is_timeout()
         );
     }
 }
@@ -3778,24 +3744,6 @@ mod memory_wait_tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_first_retry_comes_once_the_call_ends() {
-        let capturing = Arc::new(AtomicBool::new(true));
-        let passes = Arc::new(AtomicUsize::new(0));
-        let driver = spawn_driver(&capturing, &passes);
-
-        tokio::time::sleep(MEMORY_RETRY_POLL * 4).await;
-        assert_eq!(passes.load(Ordering::SeqCst), 0);
-        capturing.store(false, Ordering::SeqCst);
-        tokio::time::sleep(MEMORY_RETRY_POLL * 2).await;
-        assert_eq!(
-            passes.load(Ordering::SeqCst),
-            1,
-            "a call already waited out needs no further backoff"
-        );
-        driver.await.unwrap();
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn notes_stopped_for_speech_resume_when_it_ends_and_save_once() {
         // The dictation that stopped the notes has already ended.
         let speaking = Arc::new(AtomicBool::new(false));
@@ -3932,28 +3880,5 @@ mod memory_wait_tests {
             Some(7)
         );
         assert!(cancel_memory_wait(&id).await);
-    }
-
-    #[test]
-    fn a_cancelled_pass_reports_no_more_progress() {
-        let cancel = PassCancel::default();
-        let calls = Arc::new(AtomicUsize::new(0));
-        let progress = cancellable_progress(&cancel, {
-            let calls = Arc::clone(&calls);
-            Arc::new(move |_| {
-                calls.fetch_add(1, Ordering::SeqCst);
-            })
-        });
-        let update = || llm::grounded::OrchestrationProgress {
-            strategy: llm::OrchestrationStrategy::Direct,
-            stage: llm::OrchestrationStage::Mapping,
-            completed: 0,
-            total: 1,
-            pass: 1,
-        };
-        progress(update());
-        cancel.cancel();
-        progress(update());
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }

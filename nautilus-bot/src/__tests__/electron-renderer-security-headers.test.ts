@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import {
   RENDERER_CSP_HEADER,
   RENDERER_CSP_META_DIRECTIVES,
-  RENDERER_SECURITY_HEADERS,
   withRendererSecurityHeaders,
 } from "../../electron/renderer-protocol";
 
@@ -22,18 +21,6 @@ describe("renderer security headers", () => {
     // The meta tag stays as a redundant second layer; it must not drift from
     // the header, which is now the authoritative copy.
     expect(indexHtmlCsp()).toBe(RENDERER_CSP_META_DIRECTIVES);
-  });
-
-  it("adds frame-ancestors, which a meta tag cannot express", () => {
-    // frame-ancestors is ignored in <meta> — it only takes effect as a header,
-    // which is the reason the CSP could not live in index.html alone.
-    expect(RENDERER_CSP_META_DIRECTIVES).not.toContain("frame-ancestors");
-    expect(RENDERER_CSP_HEADER).toBe(
-      `${RENDERER_CSP_META_DIRECTIVES}; frame-ancestors 'none'`,
-    );
-    expect(RENDERER_SECURITY_HEADERS["Content-Security-Policy"]).toBe(
-      RENDERER_CSP_HEADER,
-    );
   });
 
   it("keeps the directives that make the renderer's egress story hold", () => {

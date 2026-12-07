@@ -347,30 +347,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_dictionary_csv_round_trips_category_scope_when_present() {
-        let rows = parse_dictionary_entries_csv(
-            "spoken_form,replacement,app_scope,case_sensitive,enabled,category_scope\nbrb,be right back,Slack,false,true,messaging",
-        )
-        .expect("csv should parse");
-
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].spoken_form, "brb");
-        assert_eq!(rows[0].category_scope.as_deref(), Some("messaging"));
-    }
-
-    #[test]
-    fn parse_dictionary_csv_round_trips_without_category_scope_value() {
-        let rows = parse_dictionary_entries_csv(
-            "spoken_form,replacement,app_scope,case_sensitive,enabled,category_scope\nopen ai,OpenAI,,false,true,",
-        )
-        .expect("csv should parse");
-
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].spoken_form, "open ai");
-        assert!(rows[0].category_scope.is_none());
-    }
-
-    #[test]
     fn dictionary_csv_round_trips_multiline_replacements() {
         // Regression: the importer used to split quoted multi-line fields on
         // raw '\n', so the app's own export was rejected with

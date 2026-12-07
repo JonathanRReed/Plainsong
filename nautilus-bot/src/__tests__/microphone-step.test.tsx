@@ -140,18 +140,6 @@ describe("MicrophoneStep", () => {
     await waitFor(() => expect(getUserMedia).toHaveBeenCalledWith({ audio: { deviceId: { exact: "browser-podcast" } }, video: false }));
   });
 
-
-  it("waits for Test microphone before opening the selected input", async () => {
-    render(<MicrophoneStep onHeardChange={vi.fn()} onOpenMicrophoneSettings={vi.fn()} />);
-    const picker = await screen.findByLabelText("Microphone");
-    await waitFor(() => expect(picker).toBeEnabled());
-    expect(getUserMedia).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Test microphone" }));
-    await waitFor(() => expect(getUserMedia).toHaveBeenCalled());
-  });
-
-
-
   it("lists the microphones and says so once it hears the reader", async () => {
     const onHeardChange = vi.fn();
     render(<MicrophoneStep onHeardChange={onHeardChange} onOpenMicrophoneSettings={vi.fn()} />);

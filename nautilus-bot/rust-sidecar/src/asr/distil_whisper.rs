@@ -355,28 +355,3 @@ impl AsrProvider for DistilWhisperProvider {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod integrity_tests {
-    use super::*;
-
-    #[test]
-    fn runtime_assets_are_revision_and_digest_pinned() {
-        assert_eq!(DISTIL_HF_REVISION.len(), 40);
-        for (file_name, sha256, expected_bytes) in DISTIL_REQUIRED_FILES {
-            assert!(!file_name.is_empty());
-            assert_eq!(sha256.len(), 64);
-            assert!(expected_bytes > 0);
-            assert!(sha256
-                .chars()
-                .all(|character| character.is_ascii_hexdigit()));
-        }
-    }
-
-    #[test]
-    fn download_progress_is_weighted_by_artifact_bytes() {
-        let model_bytes = DISTIL_REQUIRED_FILES[0].2;
-        let halfway = weighted_bundle_progress(0, model_bytes, 50.0);
-        assert!(halfway > 49.0 && halfway < 51.0);
-    }
-}

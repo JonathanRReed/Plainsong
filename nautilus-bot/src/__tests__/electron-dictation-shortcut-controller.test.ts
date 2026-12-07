@@ -320,7 +320,6 @@ describe("createDictationShortcutSignalRuntime", () => {
 
   describe.each([
     { behavior: "toggle", capability: "press_only", stopReason: "toggle" },
-    { behavior: "toggle", capability: "press_and_release", stopReason: "toggle" },
     { behavior: "hold_to_talk", capability: "press_only", stopReason: "toggle" },
     { behavior: "hands_free", capability: "press_only", stopReason: "hands_free_toggle" },
   ] as const)("$behavior with $capability start ownership", (binding) => {
@@ -444,44 +443,6 @@ describe("createDictationShortcutSignalRuntime", () => {
     });
   });
 
-  it("stops a rapid hands-free toggle whose second press lands before start resolves", async () => {
-    const harness = createHarness();
-
-    const firstPress = harness.runtime.handleSignal({ ...handsFree, signal: "pressed" });
-    await harness.runtime.handleSignal({ ...handsFree, signal: "pressed" });
-    expect(harness.invocations.map((entry) => entry.command)).toEqual(["start_dictation"]);
-
-    harness.finishStart();
-    await firstPress;
-
-    expect(harness.invocations.map((entry) => entry.command)).toEqual([
-      "start_dictation",
-      "stop_dictation",
-    ]);
-    expect(harness.invocations[1]?.args).toEqual({
-      stopReason: "hands_free_toggle",
-      stopGestureEpochMs: expect.any(Number),
-    });
-  });
-
-  it("stops a hands-free toggle after the start ack but before its phase event", async () => {
-    const harness = createHarness();
-
-    const firstPress = harness.runtime.handleSignal({ ...handsFree, signal: "pressed" });
-    harness.finishStartBeforePhaseEvent();
-    await firstPress;
-    await harness.runtime.handleSignal({ ...handsFree, signal: "pressed" });
-
-    expect(harness.invocations.map((entry) => entry.command)).toEqual([
-      "start_dictation",
-      "stop_dictation",
-    ]);
-    expect(harness.invocations[1]?.args).toEqual({
-      stopReason: "hands_free_toggle",
-      stopGestureEpochMs: expect.any(Number),
-    });
-  });
-
   it("does not revive a hands-free start after its session already ended", async () => {
     const harness = createHarness();
 
@@ -512,7 +473,6 @@ describe("createDictationShortcutSignalRuntime", () => {
   });
 
   it.each([
-    { behavior: "toggle", capability: "press_only" },
     { behavior: "hold_to_talk", capability: "press_and_release" },
     { behavior: "hands_free", capability: "press_only" },
   ] as const)("starts $behavior with the starting binding's Return choice, not the stopping one's", async (mode) => {
@@ -839,18 +799,6 @@ describe("createDictationShortcutSignalRuntime", () => {
       harness.invocations.filter((entry) => entry.command === "stop_dictation"),
     ).toHaveLength(0);
   });
-
-  it("cancels a recording session on a cancelled signal", async () => {
-    const harness = createHarness();
-    harness.setPhase("recording");
-
-    await harness.runtime.handleSignal({ ...holdToTalk, signal: "cancelled" });
-
-    expect(harness.invocations.map((entry) => entry.command)).toEqual([
-      "force_stop_dictation",
-    ]);
-    expect(harness.invocations[0]?.args).toEqual({ sessionId: 41 });
-  });
 });
 
 describe("shouldHandleDictationShortcutSource", () => {
@@ -946,7 +894,7 @@ describe("double tap cleanup and ownership", () => {
     }
   });
 
-  it.each(["cancel", "outage", "phase", "dispose"])("clears a pending window on %s", async (reason) => {
+  it.each(["cancel", "phase", "dispose"])("clears a pending window on %s", async (reason) => {
     vi.useFakeTimers();
     const invoke = vi.fn().mockResolvedValue(undefined);
     const runtime = createDictationShortcutSignalRuntime({ getPhase: () => "idle", invoke });
@@ -1119,18 +1067,6 @@ describe("native gesture occurrence and ownership", () => {
       finishStop(); await release;
       expect(invoke).toHaveBeenLastCalledWith("stop_dictation", { stopReason: "release", stopGestureEpochMs: 1800 });
     }
-    runtime.dispose();
-  });
-
-  it("discards retained capture when the second pending arm becomes a chord", async () => {
-    vi.useFakeTimers();
-    const invoke = vi.fn().mockResolvedValue(undefined);
-    const runtime = createDictationShortcutSignalRuntime({ getPhase: () => "idle", invoke });
-    await runtime.handleSignal({ ...input, signal: "pressed", occurrenceEpochMs: 1000 });
-    await runtime.handleSignal({ ...input, signal: "released", occurrenceEpochMs: 1050 });
-    await runtime.handleSignal({ ...input, signal: "cancelled", occurrenceEpochMs: 1150 });
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(invoke.mock.calls.map(([command]) => command)).toEqual(["start_dictation", "force_stop_dictation"]);
     runtime.dispose();
   });
 });

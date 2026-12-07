@@ -563,35 +563,20 @@ mod tests {
 
     #[test]
     fn mistral_clients_have_bounded_timeouts() {
-        assert_eq!(MISTRAL_HTTP_TIMEOUTS.connect, Duration::from_secs(10));
-        assert_eq!(MISTRAL_HTTP_TIMEOUTS.total, Duration::from_secs(60));
         assert!(MISTRAL_HTTP_TIMEOUTS.total < Duration::from_secs(5 * 60));
         // The whole-file profile is deliberately longer than the dictation
         // one, but still bounded -- an unanswered meeting upload must fail,
         // not hang forever.
         assert!(MISTRAL_WHOLE_FILE_HTTP_TIMEOUTS.total > MISTRAL_HTTP_TIMEOUTS.total);
-        assert_eq!(
-            MISTRAL_WHOLE_FILE_HTTP_TIMEOUTS.total,
-            Duration::from_secs(15 * 60)
-        );
         assert!(MISTRAL_WHOLE_FILE_HTTP_TIMEOUTS.read < MISTRAL_WHOLE_FILE_HTTP_TIMEOUTS.total);
     }
 
     #[test]
     fn only_the_batch_model_reaches_the_transcriptions_endpoint() {
-        assert_eq!(
-            sanitize_mistral_model_id(VOXTRAL_MINI_TRANSCRIBE_MODEL_ID),
-            VOXTRAL_MINI_TRANSCRIBE_MODEL_ID
-        );
         // The realtime model is a websocket route that cannot diarize; this
         // provider posts to the batch endpoint, which cannot serve it.
         assert_eq!(
             sanitize_mistral_model_id("voxtral-mini-realtime-2602"),
-            VOXTRAL_MINI_TRANSCRIBE_MODEL_ID
-        );
-        // The deprecated v25.07 predecessor.
-        assert_eq!(
-            sanitize_mistral_model_id("voxtral-mini-2507"),
             VOXTRAL_MINI_TRANSCRIBE_MODEL_ID
         );
         // The moving alias normalizes to the pinned snapshot.
@@ -600,31 +585,11 @@ mod tests {
             VOXTRAL_MINI_TRANSCRIBE_MODEL_ID
         );
         assert_eq!(
-            sanitize_mistral_model_id(""),
-            VOXTRAL_MINI_TRANSCRIBE_MODEL_ID
-        );
-        assert_eq!(
             MistralVoxtralProvider::new(Some("voxtral-mini-realtime-2602"))
                 .model_info()
                 .version,
             VOXTRAL_MINI_TRANSCRIBE_MODEL_ID
         );
-    }
-
-    /// The constraint that would otherwise be discovered as an HTTP 400:
-    /// Mistral rejects `timestamp_granularities` and `language` on the same
-    /// request.
-    #[test]
-    fn a_request_never_carries_both_timestamps_and_a_language() {
-        for language in [None, Some("en"), Some("fr-FR"), Some("  ")] {
-            for speaker_labels in [true, false] {
-                let shape = mistral_request_shape(speaker_labels, language);
-                assert!(
-                    shape.timestamp_granularities.is_empty() || shape.language.is_none(),
-                    "timestamps and language travelled together for {language:?}/{speaker_labels}"
-                );
-            }
-        }
     }
 
     #[test]

@@ -59,8 +59,8 @@ function getPillWindowSize(
 // 700ms while the user speaks) grows the window hundreds of pixels past the
 // text it can ever show. Keep these in lockstep with the `line-clamp-*` classes
 // in dictation-popup.tsx.
-export const POPUP_PREVIEW_LINE_CLAMP = 4;
-export const POPUP_MESSAGE_LINE_CLAMP = 6;
+const POPUP_PREVIEW_LINE_CLAMP = 4;
+const POPUP_MESSAGE_LINE_CLAMP = 6;
 
 export function estimatePopupTextLines(
   value: string | null,

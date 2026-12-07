@@ -246,7 +246,7 @@ export function normalizeForWer(text: string | null | undefined): string[] {
  * Minimum edit alignment between reference and hypothesis words.
  * Returns the counts of substitutions, deletions and insertions.
  */
-export function alignWords(
+function alignWords(
   referenceWords: string[],
   hypothesisWords: string[],
 ): WordAlignmentCounts {

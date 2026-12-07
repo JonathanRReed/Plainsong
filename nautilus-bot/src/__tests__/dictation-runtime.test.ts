@@ -59,23 +59,6 @@ describe("reduceDictationStateEvent", () => {
     ).toBeNull();
   });
 
-  it("keeps a live session's fields across non-idle updates", () => {
-    const recording = reduceDictationStateEvent(null, {
-      phase: "recording",
-      sessionId: 10,
-      partialText: "ship the",
-      appTarget: "Slack",
-    });
-    const transcribing = reduceDictationStateEvent(recording, {
-      phase: "transcribing",
-      sessionId: 10,
-      message: "Transcribing…",
-    });
-    expect(transcribing.preview).toBe("ship the");
-    expect(transcribing.appTarget).toBe("Slack");
-    expect(transcribing.message).toBe("Transcribing…");
-  });
-
   it("lets an idle event that carries its own fields set them", () => {
     const idle = reduceDictationStateEvent(
       { phase: "done", outcome: "pasted", message: "Inserted into the target app." },

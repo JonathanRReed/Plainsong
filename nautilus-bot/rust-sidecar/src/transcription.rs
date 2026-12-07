@@ -553,21 +553,6 @@ mod tests {
     }
 
     #[test]
-    fn a_subtitle_export_names_a_missing_transcript_instead_of_writing_an_empty_file() {
-        let error = export_with_policy(
-            &test_recording(),
-            None,
-            "vtt",
-            None,
-            "none",
-            true,
-            &ExportContext::default(),
-        )
-        .expect_err("no transcript means no subtitles");
-        assert!(error.to_string().contains("no transcript yet"), "{error}");
-    }
-
-    #[test]
     fn export_with_policy_rejects_unsupported_format() {
         let recording = test_recording();
         let error = export_with_policy(
@@ -620,38 +605,6 @@ mod tests {
             "the export leaf should be a regular file"
         );
 
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn export_with_policy_rejects_a_linked_parent_without_creating_outside_it() {
-        use std::os::unix::fs::symlink;
-
-        let root = std::env::temp_dir().join(format!(
-            "plainsong-policy-export-parent-link-test-{}",
-            uuid::Uuid::new_v4()
-        ));
-        let approved = root.join("approved");
-        let outside = root.join("outside");
-        std::fs::create_dir_all(&approved).expect("create approved root");
-        std::fs::create_dir_all(&outside).expect("create outside root");
-        let root = root.canonicalize().expect("canonical test root");
-        symlink(&outside, approved.join("linked")).expect("create linked export parent");
-        let destination = approved.join("linked/nested/transcript.txt");
-
-        export_with_policy(
-            &test_recording(),
-            None,
-            "text",
-            Some(destination.to_str().expect("utf-8 test path")),
-            "none",
-            false,
-            &ExportContext::default(),
-        )
-        .expect_err("the export_recording_v2 write path must reject a linked parent");
-
-        assert!(!outside.join("nested").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

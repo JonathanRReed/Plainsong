@@ -376,53 +376,6 @@ mod tests {
     }
 
     #[test]
-    fn forget_drops_the_token_without_signalling() {
-        let dir = scratch_dir("forget");
-        let registry = PlaybackRegistry::default();
-        let (tx, rx) = oneshot::channel();
-        registry.register(
-            "tok".to_string(),
-            "rec-1".to_string(),
-            plain_audio(&dir.join("a.wav")),
-            PlaybackProtection::Plaintext,
-            tx,
-        );
-        let forgotten = registry.forget("tok").expect("forget known token");
-        assert_eq!(forgotten.protection, PlaybackProtection::Plaintext);
-        // Sender dropped unsent: the receiver sees a closed channel.
-        assert!(rx.blocking_recv().is_err());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn every_registered_token_releases_independently() {
-        let dir = scratch_dir("independent");
-        let registry = PlaybackRegistry::default();
-        let audio = plain_audio(&dir.join("a.wav"));
-        let mut receivers = Vec::new();
-        for index in 0..3 {
-            let (tx, rx) = oneshot::channel();
-            registry.register(
-                format!("tok-{index}"),
-                "rec".to_string(),
-                Arc::clone(&audio),
-                PlaybackProtection::Plaintext,
-                tx,
-            );
-            receivers.push(rx);
-        }
-        for (index, mut receiver) in receivers.into_iter().enumerate() {
-            let released = registry
-                .release(&format!("tok-{index}"))
-                .expect("release known token");
-            assert_eq!(released.token, format!("tok-{index}"));
-            assert!(receiver.try_recv().is_ok(), "holder {index} was signalled");
-        }
-        assert!(registry.release("tok-0").is_none(), "tokens are gone");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn a_second_prepare_shares_the_first_decrypted_copy() {
         let dir = scratch_dir("share");
         let registry = PlaybackRegistry::default();

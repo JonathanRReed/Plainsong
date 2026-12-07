@@ -132,15 +132,6 @@ describe("CalendarSettingsSection", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("lists the calendars it can read", async () => {
-    getCalendarSnapshot.mockResolvedValue(snapshot());
-
-    render(<CalendarSettingsSection />);
-
-    expect(await screen.findByText("Work")).toBeInTheDocument();
-    expect(screen.getByText("US Holidays")).toBeInTheDocument();
-  });
-
   it("records a calendar the reader switched off", async () => {
     getCalendarSnapshot.mockResolvedValue(snapshot());
 
@@ -183,18 +174,6 @@ describe("CalendarSettingsSection", () => {
     expect(backend.settings.meetings?.calendarDisconnected).toBe(false);
     expect(await screen.findByText("US Holidays")).toBeInTheDocument();
     expect(getCalendarSnapshot.mock.calls.length).toBeGreaterThan(reads);
-  });
-
-  it("reads nothing on mount for a reader who disconnected earlier", async () => {
-    backend.settings = { meetings: { calendarDisconnected: true } };
-    getCalendarSnapshot.mockResolvedValue(snapshot());
-
-    render(<CalendarSettingsSection />);
-
-    expect(
-      await screen.findByText(/Plainsong is not reading your calendar/),
-    ).toBeInTheDocument();
-    expect(getCalendarSnapshot).not.toHaveBeenCalled();
   });
 
   it("carries a disconnect saved by an older version into settings", async () => {

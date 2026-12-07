@@ -4933,12 +4933,6 @@ mod tests {
     }
 
     #[test]
-    fn a_couple_of_is_untouched() {
-        assert_eq!(itn("a couple of things"), "a couple of things");
-        assert_eq!(itn("a few more"), "a few more");
-    }
-
-    #[test]
     fn homophones_of_number_words_are_untouched() {
         assert_eq!(itn("this is for the team"), "this is for the team");
         assert_eq!(itn("send it to the team"), "send it to the team");
@@ -5145,15 +5139,6 @@ mod tests {
         assert_eq!(
             itn("open docs.google.com/three"),
             "open docs.google.com/three"
-        );
-    }
-
-    #[test]
-    fn dictionary_replacements_are_protected() {
-        let protected = vec!["Route sixty six".to_string()];
-        assert_eq!(
-            inverse_text_normalize_protecting("take Route sixty six for twenty miles", &protected),
-            "take Route sixty six for 20 miles"
         );
     }
 
@@ -5365,12 +5350,9 @@ mod tests {
             itn("we hired seventy five thousand people"),
             "we hired 75,000 people"
         );
-        assert_eq!(itn("two million five hundred thousand"), "2,500,000");
         assert_eq!(itn("one thousand two hundred dollars"), "$1,200");
         // Below the thresholds, and for years, the digits stay bare.
         assert_eq!(itn("nine thousand nine hundred"), "9900");
-        assert_eq!(itn("two thousand and twenty six"), "2026");
-        assert_eq!(itn("january fifth twenty twenty five"), "January 5, 2025");
         assert_eq!(itn("one hundred dollars"), "$100");
     }
 

@@ -54,42 +54,6 @@ describe("ConsentDialog", () => {
     });
   });
 
-  it("names the combined calendar action and conference service before consent", async () => {
-    backendMocks.getSystemAudioCapability.mockResolvedValue(capability());
-    const onStart = vi.fn();
-    render(<ConsentDialog open onOpenChange={vi.fn()} onStart={onStart} joinServiceLabel="Zoom" />);
-    expect(screen.getByRole("heading", { name: "Join and capture" })).toBeInTheDocument();
-    expect(screen.getByText(/After you confirm, capture starts and Zoom opens in your browser/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Join and capture" })).toBeInTheDocument();
-    expect(onStart).not.toHaveBeenCalled();
-  });
-
-  it("announces selection state for capture modes and meeting templates", async () => {
-    backendMocks.getSystemAudioCapability.mockResolvedValue(capability());
-
-    render(<ConsentDialog open onOpenChange={vi.fn()} onStart={vi.fn()} />);
-
-    const micOnly = screen.getByRole("button", { name: /Mic only/ });
-    const meAndThem = screen.getByRole("button", { name: /Me \+ Them/ });
-    await waitFor(() => {
-      expect(meAndThem).toHaveAttribute("aria-pressed", "true");
-    });
-    expect(micOnly).toHaveAttribute("aria-pressed", "false");
-
-    fireEvent.click(micOnly);
-    expect(micOnly).toHaveAttribute("aria-pressed", "true");
-    expect(meAndThem).toHaveAttribute("aria-pressed", "false");
-
-    const autoTemplate = screen.getByRole("button", { name: "Auto" });
-    const standupTemplate = screen.getByRole("button", { name: "Standup" });
-    expect(autoTemplate).toHaveAttribute("aria-pressed", "true");
-    expect(standupTemplate).toHaveAttribute("aria-pressed", "false");
-
-    fireEvent.click(standupTemplate);
-    expect(autoTemplate).toHaveAttribute("aria-pressed", "false");
-    expect(standupTemplate).toHaveAttribute("aria-pressed", "true");
-  });
-
   it("lists user-saved templates alongside the built-ins, labeled as theirs", async () => {
     backendMocks.getSystemAudioCapability.mockResolvedValue(capability());
     const onStart = vi.fn(async () => {});

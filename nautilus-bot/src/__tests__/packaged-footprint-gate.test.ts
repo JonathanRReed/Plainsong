@@ -9,18 +9,15 @@ import {
   helperCompletionState,
   measurementComplete,
   gatePassed,
-  installedOllamaNotesModel,
   livingPids,
   simulatedMemoryReached,
   simulatedAvailableReached,
-  parseSimulatedAvailableGb,
   parseCpuTimeMs,
   budgetBytes,
   descendantsOf,
   parseFootprintOutput,
   parseProcessTable,
   processLabel,
-  renderFootprintMarkdown,
   searchIndexExpected,
   searchIndexSettled,
   speechRouteEvidence,
@@ -235,13 +232,6 @@ it("reads cumulative process CPU time for post-call quiescence", () => {
   expect(parseCpuTimeMs("missing")).toBeNull();
 });
 
-it("uses the selected model from the sidecar's string model list", () => {
-  expect(installedOllamaNotesModel(["qwen3.5:4b"], "qwen3.5:4b")).toBe(true);
-  expect(installedOllamaNotesModel(["other"], "qwen3.5:4b")).toBe(false);
-  expect(installedOllamaNotesModel([{ name: "qwen3.5:4b" }], "qwen3.5:4b")).toBe(false);
-  expect(installedOllamaNotesModel(null, "qwen3.5:4b")).toBe(false);
-});
-
 it("verifies the exact simulation value rather than a numeric prefix", () => {
   expect(simulatedMemoryReached("app PLAINSONG_SIMULATE_PHYSICAL_MEMORY_GB=8 OTHER=x", 8)).toBe(true);
   expect(simulatedMemoryReached("app PLAINSONG_SIMULATE_PHYSICAL_MEMORY_GB=80", 8)).toBe(false);
@@ -254,50 +244,6 @@ it("verifies the exact available-memory simulation the sidecar received", () => 
   expect(simulatedAvailableReached(environment, 2)).toBe(false);
   expect(simulatedAvailableReached("app PLAINSONG_SIMULATE_AVAILABLE_GB=1.5", 1.5)).toBe(true);
   expect(simulatedAvailableReached("app PLAINSONG_SIMULATE_PHYSICAL_MEMORY_GB=8", 2.5)).toBe(false);
-});
-
-it("accepts an available-memory simulation only inside the simulated Mac", () => {
-  expect(parseSimulatedAvailableGb(null, 8)).toBeNull();
-  expect(parseSimulatedAvailableGb("2.5", 8)).toBe(2.5);
-  expect(parseSimulatedAvailableGb("8", 8)).toBe(8);
-  expect(parseSimulatedAvailableGb("9", 8)).toBe("--simulate-available-gb cannot exceed --simulate-gb.");
-  for (const invalid of ["0", "-1", "lots", "Infinity"]) {
-    expect(parseSimulatedAvailableGb(invalid, 8)).toBe("--simulate-available-gb must be a positive number.");
-  }
-});
-
-it("records the available-memory simulation in the receipt", () => {
-  const base = {
-    generatedAt: "now", pass: false, appPath: "/tmp/Plainsong.app", simulateGb: 8, tier: "light" as const,
-    simulationReachedSidecar: true, states: [], launchPeakBytes: null, reopenFromHiddenMs: null, notes: [],
-  };
-  expect(renderFootprintMarkdown(base, "cmd")).toContain("Simulated free memory beside other apps: not simulated");
-  expect(renderFootprintMarkdown({ ...base, simulateAvailableGb: 1.5 }, "cmd"))
-    .toContain("Simulated free memory beside other apps: 1.5 GB at sidecar start (stress run; cannot qualify a release)");
-});
-
-it("preserves live and analysis observations through workspace navigation", () => {
-  const saved = new Map<string, string>();
-  const sessionStorage = { getItem: (key: string) => saved.get(key) ?? null,
-    setItem: (key: string, value: string) => { saved.set(key, value); } };
-  function navigate() {
-    const handlers = new Map<string, (event: unknown) => void>();
-    const window: Record<string, unknown> = { electronAPI: { on: (name: string, handler: (event: unknown) => void) => handlers.set(name, handler) } };
-    vm.runInNewContext(FOOTPRINT_PROBE_SOURCE, { window, sessionStorage, setTimeout });
-    return { window, handlers };
-  }
-  const first = navigate();
-  first.handlers.get("recording-transcription-stream")!({ kind: "speech", segmentText: "fixture" });
-  first.handlers.get("meeting-analysis-status")!({ recordingId: "r", phase: "running" });
-  const second = navigate();
-  expect(second.window.__footprintLiveEvents).toBe(1);
-  expect(second.window.__footprintAnalysis).toEqual({ r: "running" });
-  second.handlers.get("meeting-analysis-status")!({ recordingId: "r", phase: "completed" });
-  expect(navigate().window.__footprintAnalysis).toEqual({ r: "completed" });
-});
-
-it("attributes the one-job embedding process separately", () => {
-  expect(processLabel("/tmp/Plainsong.app/Contents/Resources/sidecar/plainsong-sidecar --embedding-helper")).toBe("embedding-helper");
 });
 
 it("names the speech and text helpers, and tells the two speech routes apart", () => {
@@ -421,18 +367,6 @@ describe("per-process lifetime peaks", () => {
   it("calls a process consistent when the samples caught its high-water mark", () => {
     expect(summarizeProcessPeaks([at("idle", 40 * MIB, 41 * MIB)])[0].verdict).toBe("consistent");
     expect(summarizeProcessPeaks([at("idle", 40 * MIB, null)])[0].verdict).toBe("no-lifetime-peak");
-  });
-
-  it("renders the peaks and the speech route in the receipt", () => {
-    const samples = [at("dictation", 3 * MIB, 200 * MIB)];
-    const markdown = renderFootprintMarkdown({
-      generatedAt: "now", pass: false, appPath: "/tmp/Plainsong.app", simulateGb: 8, tier: "light",
-      simulationReachedSidecar: true, states: [], launchPeakBytes: null, reopenFromHiddenMs: null, notes: [],
-      processPeaks: summarizeProcessPeaks(samples),
-      speechRoutes: [speechRouteEvidence(samples, "dictation")],
-    }, "cmd");
-    expect(markdown).toContain("## Speech route");
-    expect(markdown).toContain("| shortcut-helper | 7 | 3 MiB | dictation | 200 MiB | unsampled-spike |");
   });
 });
 

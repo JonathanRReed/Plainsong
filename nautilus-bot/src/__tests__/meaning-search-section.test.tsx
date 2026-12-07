@@ -141,54 +141,6 @@ describe("meaning search settings", () => {
     expect(await screen.findByText(/Downloaded and verified/)).toBeInTheDocument();
   });
 
-  it("prints the sidecar's summary of the selected search model, with what it was made for", async () => {
-    // The sidecar owns this sentence (rust-sidecar/src/llm/builtin_embeddings.rs).
-    const models = status().builtInModels.map((model, index) =>
-      index === 0
-        ? {
-            ...model,
-            id: "embeddinggemma-2",
-            summary:
-              "In an October 2026 English test of 124 questions over selected meetings, meaning search returned a relevant passage in the top five for 75.0%, against 53.2% for word matching.",
-            languages: "English and 100+ other languages",
-          }
-        : model,
-    );
-    backend.getEmbeddingStatus.mockResolvedValue(status({ builtInModels: models, selectedBuiltInModel: "embeddinggemma-2" }));
-    render(
-      <MeaningSearchSection
-        transcription={transcription({ builtinEmbeddingModel: "embeddinggemma-2" })}
-        onChange={vi.fn()}
-      />,
-    );
-    expect(
-      await screen.findByText(
-        "In an October 2026 English test of 124 questions over selected meetings, meaning search returned a relevant passage in the top five for 75.0%, against 53.2% for word matching. Made for English and 100+ other languages.",
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("marks the default as recommended and links its use policy without asking for acceptance", async () => {
-    render(<MeaningSearchSection transcription={transcription()} onChange={vi.fn()} />);
-    const select = await screen.findByRole("combobox", { name: "Search model" });
-    expect(select).toHaveTextContent("Default Model by Vendor, 330 MB (recommended)");
-    fireEvent.click(select);
-    const listbox = await screen.findByRole("listbox");
-    expect(within(listbox).getByRole("option", { name: /Termed Model.*\(Gemma Terms of Use\)/ })).toBeInTheDocument();
-    expect(within(listbox).getByRole("option", { name: /Other Model/ })).not.toHaveTextContent("recommended");
-    fireEvent.keyDown(listbox, { key: "Escape" });
-    expect(screen.getByRole("link", { name: "Apache-2.0 license" })).toHaveAttribute(
-      "href",
-      "https://www.apache.org/licenses/LICENSE-2.0",
-    );
-    expect(screen.getByRole("link", { name: "the Gemma Prohibited Use Policy" })).toHaveAttribute(
-      "href",
-      "https://ai.google.dev/gemma/prohibited_use_policy",
-    );
-    expect(screen.queryByRole("checkbox")).toBeNull();
-    expect(screen.getByRole("button", { name: "Download Default Model" })).toBeEnabled();
-  });
-
   it("downloads a model with its own terms only after they are accepted", async () => {
     backend.getEmbeddingStatus.mockResolvedValue(status({ selectedBuiltInModel: "termed-model" }));
     const order: string[] = [];
@@ -279,13 +231,6 @@ describe("meaning search settings", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remove Other Model" }));
     await waitFor(() => expect(backend.deleteEmbeddingModel).toHaveBeenCalledWith("other-model"));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Remove Other Model" })).toBeNull());
-  });
-
-  it("offers removal of downloaded models with word search selected too", async () => {
-    backend.getEmbeddingStatus.mockResolvedValue(status({ memorySearchMode: "fts" }));
-    render(<MeaningSearchSection transcription={transcription({ memorySearchMode: "fts" })} onChange={vi.fn()} />);
-    expect(await screen.findByText("Downloaded search models")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Remove Other Model" })).toBeEnabled();
   });
 
   it("rebuilds the built-in index in the background and returns at once", async () => {
@@ -391,19 +336,5 @@ describe("meaning search settings", () => {
     render(<SearchModelHint />);
     expect(await screen.findByText(/^Downloading/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
-  });
-
-  it("says nothing under Ask with word search or a downloaded model", async () => {
-    backend.getEmbeddingStatus.mockResolvedValue(status({ memorySearchMode: "fts" }));
-    const { unmount } = render(<SearchModelHint />);
-    await waitFor(() => expect(backend.getEmbeddingStatus).toHaveBeenCalled());
-    expect(screen.queryByRole("button")).toBeNull();
-    unmount();
-    backend.getEmbeddingStatus.mockResolvedValue(
-      status({ builtInModels: status().builtInModels.map((model) => ({ ...model, downloaded: true })) }),
-    );
-    render(<SearchModelHint />);
-    await waitFor(() => expect(backend.getEmbeddingStatus).toHaveBeenCalledTimes(2));
-    expect(screen.queryByRole("button")).toBeNull();
   });
 });

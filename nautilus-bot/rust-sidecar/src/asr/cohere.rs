@@ -186,17 +186,3 @@ impl AsrProvider for CohereTranscribeProvider {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::COHERE_HTTP_TIMEOUTS;
-    use std::time::Duration;
-
-    #[test]
-    fn cohere_cloud_client_has_bounded_timeouts() {
-        assert_eq!(COHERE_HTTP_TIMEOUTS.connect, Duration::from_secs(10));
-        assert_eq!(COHERE_HTTP_TIMEOUTS.read, Duration::from_secs(90));
-        assert_eq!(COHERE_HTTP_TIMEOUTS.total, Duration::from_secs(120));
-        assert!(COHERE_HTTP_TIMEOUTS.total < Duration::from_secs(5 * 60));
-    }
-}

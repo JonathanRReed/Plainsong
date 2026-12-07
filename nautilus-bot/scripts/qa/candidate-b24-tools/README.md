@@ -62,4 +62,4 @@ The guard probe checks a project modal, a meeting edit and setup for 135 hidden 
 python3 -B test_drivers.py
 ```
 
-From the app root, run `bun run typecheck`, the focused `b24-qa-drivers`, IPC and deep-link tests, then `bun run test`. Never use `bun test`.
+From the app root, run `bun run typecheck`, the focused IPC and deep-link tests, then `bun run test`. Never use `bun test`.

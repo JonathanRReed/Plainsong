@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildDetectedCallCapturePrefill,
-  describeDetectedCall,
   detectedCallIsOfferable,
   formatDetectedCallClock,
 } from "@/lib/detected-call";
@@ -49,7 +48,6 @@ describe("buildDetectedCallCapturePrefill", () => {
   });
 
   it("describes the cue line and the offer rule", () => {
-    expect(describeDetectedCall({ appLabel: "Google Meet" })).toBe("Google Meet call in progress");
     expect(detectedCallIsOfferable({ dismissed: false }, false)).toBe(true);
     expect(detectedCallIsOfferable({ dismissed: true }, false)).toBe(false);
     expect(detectedCallIsOfferable({ dismissed: false }, true)).toBe(false);

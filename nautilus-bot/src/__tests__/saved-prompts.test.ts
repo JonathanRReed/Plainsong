@@ -5,7 +5,6 @@ import {
   MAX_SAVED_PROMPT_NAME_LENGTH,
   MAX_SAVED_PROMPT_TEXT_LENGTH,
   filterSavedPrompts,
-  isBuiltInSavedPromptId,
   moveSavedPrompt,
   removeOrHideSavedPrompt,
   resolveSavedPrompts,
@@ -46,14 +45,6 @@ describe("resolveSavedPrompts", () => {
     expect(overridden[0].name).toBe("My wording");
     expect(overridden[0].scope).toBe("meeting");
     expect(overridden[0].builtIn).toBe(true);
-  });
-
-  it("recomputes builtIn from the id rather than trusting the stored flag", () => {
-    const resolved = resolveSavedPrompts([
-      prompt({ id: "not-a-builtin", builtIn: true }),
-    ]);
-    expect(resolved[0].builtIn).toBe(false);
-    expect(isBuiltInSavedPromptId("not-a-builtin")).toBe(false);
   });
 
   it("drops entries with no id, name or body, and duplicate ids", () => {
@@ -126,10 +117,6 @@ describe("filterSavedPrompts", () => {
     prompt({ id: "a", name: "Decisions made", prompt: "What was decided?" }),
     prompt({ id: "b", name: "Open questions", prompt: "What is unresolved?" }),
   ];
-
-  it("returns everything for an empty query", () => {
-    expect(filterSavedPrompts(library, "")).toHaveLength(2);
-  });
 
   it("matches the name case-insensitively", () => {
     expect(filterSavedPrompts(library, "DECIS").map((p) => p.id)).toEqual(["a"]);

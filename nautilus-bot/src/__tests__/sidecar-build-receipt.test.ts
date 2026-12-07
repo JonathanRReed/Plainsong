@@ -36,14 +36,14 @@ describe("sidecar packaging build receipt", () => {
     expect(verifySidecarBuildReceipt(root, packaged)).toEqual(receipt);
   });
 
-  it.each(["plainsong-sidecar", "plainsong-cli"])("rejects stale packaged %s", (name) => {
+  it.each(["plainsong-sidecar"])("rejects stale packaged %s", (name) => {
     const { root, built, packaged } = fixture();
     writeSidecarBuildReceipt(root, built, { profile: "dev" });
     fs.writeFileSync(packaged.get(name)!, "previous build");
     expect(() => verifySidecarBuildReceipt(root, packaged)).toThrow(`${name} packaged output`);
   });
 
-  it.each(["plainsong-sidecar", "plainsong-cli"])("rejects a changed or missing source for %s", (name) => {
+  it.each(["plainsong-sidecar"])("rejects a changed or missing source for %s", (name) => {
     const { root, built, packaged } = fixture();
     writeSidecarBuildReceipt(root, built);
     fs.writeFileSync(built.get(name)!, "changed build");

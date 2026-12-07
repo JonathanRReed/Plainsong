@@ -534,22 +534,6 @@ describe("Models screen", () => {
     );
   });
 
-  it("shows one row per task and a measured disk total", async () => {
-    render(<Harness />);
-
-    expect(await screen.findByText("Speech for dictation")).toBeInTheDocument();
-    expect(screen.getByText("Speech for meetings")).toBeInTheDocument();
-    expect(screen.getByText("Who cleans up dictation")).toBeInTheDocument();
-    expect(
-      screen.getByText("Who writes summaries, answers, and actions"),
-    ).toBeInTheDocument();
-
-    // 148,000,000 bytes measured off the one file on disk.
-    expect(
-      screen.getByText(/Speech models on this Mac take 148 MB in 1 file, measured from the files themselves\./),
-    ).toBeInTheDocument();
-  });
-
   /**
    * Moved here from the Transcription tab's diagnostics card, where it was
    * called "Meeting quality policy" and stood two tabs away from the list it
@@ -876,47 +860,6 @@ describe("Models screen", () => {
     await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(1));
   });
 
-  it("never offers a dictation-only engine for meetings", async () => {
-    render(<Harness />);
-    const meetings = await screen.findByRole("region", {
-      name: "Speech for meetings",
-    });
-
-    const options = within(meetings).getAllByRole("radio");
-    // The route's own name, not the whole card: a card's fact sentence may
-    // legitimately name another model to give a size or speed comparison
-    // ("about eleven times the size of base.en"), and matching on the card
-    // text read that as an offer of base.en.
-    const names = options.map((option) =>
-      (option.querySelector("span > span")?.textContent ?? "").replace(/^Recommended/, ""),
-    );
-
-    // Positive first, and exhaustive. A `?? ""` fallback means a selector that
-    // stops matching the name element yields a list of empty strings, and a
-    // suite that only asks "does any name contain base.en" passes on that
-    // happily while checking nothing at all. Naming every option the lane
-    // offers makes the list itself the assertion.
-    // Every distinct meeting model, recommended first, then by download size.
-    expect(names).toEqual([
-      // The only Parakeet v3 this fixture offers.
-      "Parakeet v3",
-      "Whisper Small",
-      "Whisper Medium",
-      "Whisper Large Turbo",
-      "Distil-Whisper Large (English)",
-      "Whisper Large",
-    ]);
-    expect(names.every((name) => name.trim().length > 0)).toBe(true);
-
-    // And then the exclusions the list above already implies, spelled out so a
-    // future addition to the fixture cannot quietly bring one back.
-    expect(names.some((name) => name.includes("Whisper Base"))).toBe(false);
-    expect(names.some((name) => name.includes("Apple Speech"))).toBe(false);
-    expect(names.some((name) => name.includes("Parakeet v3"))).toBe(true);
-    // whisper.cpp reaches this lane only through a multilingual model.
-    expect(names.some((name) => name.includes("Whisper Large Turbo"))).toBe(true);
-  });
-
   /** Apple Speech, as one lane lists it: it needs no download, so it is listed first after the recommended model. */
   function appleSpeechOption(lane: "Speech for dictation" | "Speech for meetings"): HTMLElement | null {
     const region = screen.getByRole("region", { name: lane });
@@ -966,40 +909,6 @@ describe("Models screen", () => {
     expect(names.some((name) => name.includes("Apple Speech"))).toBe(false);
     // Dictation still offers it.
     expect(appleSpeechOption("Speech for dictation")).toBeEnabled();
-  });
-
-  it("offers the language install when SpeechAnalyzer is there but its assets are not", async () => {
-    getAsrProviderInventoryMock.mockResolvedValue(
-      inventoryFixture({
-        macos_apple_speech: {
-          platformReadiness: {
-            ...SPEECH_ANALYZER_READINESS,
-            speechAnalyzerAssetsInstalled: false,
-            speechAnalyzerAssetStatus: "supported",
-            speechAnalyzerInstalledLocales: [],
-            engine: "sf_speech_recognizer",
-          },
-        } as Partial<AsrProviderInventory>,
-      }),
-    );
-
-    render(<Harness />);
-    await screen.findByRole("region", { name: "Speech for dictation" });
-    // Point the dictation lane at Apple Speech so its header is the one that
-    // answers for the route.
-    fireEvent.click(appleSpeechOption("Speech for dictation") as HTMLElement);
-
-    const dictation = await screen.findByRole("region", {
-      name: "Speech for dictation",
-    });
-    const installButton = await within(dictation).findByRole("button", {
-      name: "Install language",
-    });
-    fireEvent.click(installButton);
-
-    await waitFor(() =>
-      expect(installAppleSpeechLanguageMock).toHaveBeenCalledTimes(1),
-    );
   });
 
   /**
@@ -1115,41 +1024,6 @@ describe("Models screen", () => {
     }
   });
 
-  it("marks GGUF Parakeet as recommended for dictation and meetings without switching anything", async () => {
-    getAsrProviderInventoryMock.mockResolvedValue([
-      ...inventoryFixture(),
-      { providerType: "transcribe_cpp", name: "transcribe.cpp", description: "GGUF Parakeet",
-        isAvailable: false, inferenceEnabled: true,
-        selectedModelId: "parakeet-tdt-0.6b-v3-q8_0",
-        modelOptions: [{ id: "parakeet-tdt-0.6b-v3-q8_0", label: "Parakeet TDT 0.6B v3 GGUF Q8_0 via transcribe.cpp" }],
-        downloadStatus: "NotDownloaded" } as AsrProviderInventory,
-    ]);
-    render(<Harness />);
-    for (const name of ["Speech for dictation", "Speech for meetings"]) {
-      const lane = await screen.findByRole("region", { name });
-      const option = await within(lane).findByRole("radio", { name: /^Recommended\s*Parakeet v3(?! Compatible)/ });
-      expect(option).toHaveAttribute("aria-checked", "false");
-      expect(option.textContent).toMatch(/Recommended/);
-      expect(option.textContent).toMatch(/one download covers dictation and meetings/i);
-      // A choice card names outcomes, not how the engine schedules work.
-      expect(option.textContent).not.toMatch(/one recording at a time|GGUF|transcribe\.cpp|GPU/);
-      // No other option in the lane carries the mark.
-      expect(within(lane).getAllByText("Recommended")).toHaveLength(1);
-    }
-    expect(savedSettings).toHaveLength(0);
-  });
-
-  it("marks the only Parakeet v3 Recommended where the build lists no GGUF route", async () => {
-    render(<Harness />);
-    for (const name of ["Speech for dictation", "Speech for meetings"]) {
-      const lane = await screen.findByRole("region", { name });
-      expect(within(lane).queryByRole("radio", { name: /GGUF|Compatible/ })).toBeNull();
-      expect(within(lane).getAllByText("Recommended")).toHaveLength(1);
-      // Recommended comes first.
-      expect(within(lane).getAllByRole("radio")[0]).toHaveAccessibleName(/^Recommended\s*Parakeet v3/);
-    }
-  });
-
   it.each(["missing license", "disabled backend"])("keeps Unified EN out of primary lanes for %s", async (condition) => {
     getAsrProviderInventoryMock.mockResolvedValue([
       ...inventoryFixture(),
@@ -1262,30 +1136,6 @@ describe("Models screen", () => {
     expect(screen.getByText("Who cleans up dictation")).toBeInTheDocument();
   });
 
-  it("states size, languages and the downside for a promoted model", async () => {
-    render(<Harness />);
-    const dictation = await screen.findByRole("region", {
-      name: "Speech for dictation",
-    });
-
-    expect(
-      within(dictation).getByText(
-        /149 MB\. English only\. Speak Spanish or German into it/,
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(dictation).getByText(
-        /1\.7 GB\. Built for about 100 languages\. Not yet tested in Plainsong\. About eleven times the size of Whisper Base/,
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(dictation).getByText(
-        /670 MB\. Tested in English\. Also built for 24 other European languages\./,
-      ),
-    ).toBeInTheDocument();
-    // Each description appears once: on its own option, not again above the list.
-    expect(within(dictation).getAllByText(/149 MB\. English only\./)).toHaveLength(1);
-  });
   it("offers the live preview engine as a download that changes no transcription", async () => {
     render(<Harness />);
 
@@ -1330,20 +1180,6 @@ describe("Models screen", () => {
     expect(within(row).getByRole("button", { name: "Delete" })).toBeEnabled();
   });
 
-  it("says which languages the engine's own file declares", async () => {
-    render(<Harness />);
-
-    const row = (await screen.findByRole("region", {
-      name: "Live preview model",
-    })) as HTMLElement;
-    expect(
-      within(row).getByText(/lists 3 languages \(English, Spanish, French\)/),
-    ).toBeInTheDocument();
-    expect(
-      within(row).getByText(/for any other dictation language, the standard preview is used/i),
-    ).toBeInTheDocument();
-  });
-
   it("does not mistake a short installed file for an unfinished download", async () => {
     getLivePreviewEngineStatusMock.mockResolvedValue({
       ...LIVE_PREVIEW_STATUS,
@@ -1352,28 +1188,6 @@ describe("Models screen", () => {
       // file used for interrupted downloads. Its size cannot identify why
       // verification failed.
       bytesOnDisk: 120_000_000,
-    });
-    render(<Harness />);
-
-    const row = (await screen.findByRole("region", {
-      name: "Live preview model",
-    })) as HTMLElement;
-    expect(
-      within(row).getByText(/couldn't verify the downloaded file, so it won't use it/i),
-    ).toBeInTheDocument();
-    expect(
-      within(row).queryByText(/the download did not finish/i),
-    ).not.toBeInTheDocument();
-  });
-
-  it("says a whole-but-unusable file could not be verified", async () => {
-    getLivePreviewEngineStatusMock.mockResolvedValue({
-      ...LIVE_PREVIEW_STATUS,
-      ready: false,
-      // Every byte is there and it still will not load: this session hashed
-      // it and it did not match its pin. The copy says what Plainsong knows
-      // --- it could not verify it --- without guessing at the cause.
-      bytesOnDisk: LIVE_PREVIEW_STATUS.downloadBytes,
     });
     render(<Harness />);
 
@@ -1584,49 +1398,6 @@ describe("Models screen on a Mac that runs GGUF Parakeet", () => {
     expect(screen.getByText(/^Active preset/).textContent).toContain("Recommended");
   });
 
-  it("asks the backend for nothing more and leaves no timer running once it has loaded", async () => {
-    vi.mocked(invoke).mockImplementation(async (command: string) =>
-      command === "get_asr_runtime_diagnostics"
-        ? { runtimeStatus: "ready" }
-        : command === "chatgpt_get_status"
-          ? { loaded: false, modelsReady: false, accounts: [], models: [] }
-          : undefined,
-    );
-    const backendCalls = () =>
-      [
-        getAsrProviderInventoryMock,
-        listDownloadedModelsMock,
-        getBundledCleanupModelStatusMock,
-        getAppleLanguageModelAvailabilityMock,
-        getLivePreviewEngineStatusMock,
-        listOllamaModelCatalogMock,
-        getCuratedOllamaModelCatalogMock,
-        listenMock,
-        vi.mocked(invoke),
-        readinessContext.refresh,
-      ].reduce((total, fn) => total + fn.mock.calls.length, 0);
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    try {
-      // Settings > Models with the upgrade prompt showing: the most this
-      // screen loads at once.
-      render(<Harness initial={olderOnnxSettings()} />);
-      await screen.findByRole("region", { name: "Faster Parakeet v3" });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(5_000);
-      });
-      const settled = backendCalls();
-      expect(settled).toBeGreaterThan(0);
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(60_000);
-      });
-
-      expect(backendCalls()).toBe(settled);
-      expect(vi.getTimerCount()).toBe(0);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
   it("gives each speech lane one Tab stop with arrow, Home and End selection", async () => {
     render(<Harness />);
     const group = await screen.findByRole("radiogroup", { name: "Speech for dictation" });

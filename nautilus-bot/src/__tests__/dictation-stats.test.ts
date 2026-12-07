@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DictationInsights } from "@/lib/backend";
-import { dictationHeadlineStats, formatCount, formatDuration } from "@/lib/dictation-stats";
+import { dictationHeadlineStats } from "@/lib/dictation-stats";
 
 function insights(overrides: Partial<DictationInsights>): DictationInsights {
   return {
@@ -37,15 +37,5 @@ describe("dictation headline stats", () => {
       minutesSaved: 10,
       streakDays: 0,
     });
-  });
-
-  it("formats counts and durations compactly", () => {
-    expect([formatCount(999), formatCount(1200), formatCount(12_400), formatCount(1_500_000)]).toEqual([
-      "999",
-      "1.2k",
-      "12k",
-      "1.5M",
-    ]);
-    expect([formatDuration(45), formatDuration(192), formatDuration(720)]).toEqual(["45 min", "3.2 h", "12 h"]);
   });
 });

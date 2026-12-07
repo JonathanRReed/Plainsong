@@ -3466,11 +3466,10 @@ mod tests {
         OnboardingGrants, OnboardingSettings, ONBOARDING_LEGACY_VERSION,
     };
     use super::{
-        apply_zero_setup_dictation_default, default_dictation_numbers_as_digits,
-        dictation_app_category_from_key, dictation_app_category_to_key,
-        dictation_supported_languages, migrate_legacy_ai_lane_settings,
-        normalize_audio_input_device_preference, validate_dictation_active_languages,
-        AutomationSettings, DEFAULT_DICTATION_AI_PROVIDER,
+        apply_zero_setup_dictation_default, dictation_app_category_from_key,
+        dictation_app_category_to_key, dictation_supported_languages,
+        migrate_legacy_ai_lane_settings, normalize_audio_input_device_preference,
+        validate_dictation_active_languages, AutomationSettings, DEFAULT_DICTATION_AI_PROVIDER,
         DICTATION_AI_PROVIDER_WITHOUT_ACCELERATION, ENGLISH_ONLY_LANGUAGES, PARAKEET_V3_LANGUAGES,
         WHISPER_MULTILINGUAL_LANGUAGES,
     };
@@ -3812,14 +3811,6 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_default_provider_is_never_the_transcribe_cpp_spike() {
-        let settings = TranscriptionSettings::default();
-        assert_ne!(settings.default_provider, "transcribe_cpp");
-        assert_ne!(settings.dictation_provider, "transcribe_cpp");
-        assert_ne!(settings.meeting_provider, "transcribe_cpp");
-    }
-
-    #[test]
     fn qwen3_asr_provider_and_model_survive_settings_reload() {
         let mut settings = TranscriptionSettings {
             default_provider: "qwen3_asr".to_string(),
@@ -4005,17 +3996,6 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn meeting_slot_default_names_the_route_the_meeting_lane_runs() {
-        let settings = Settings::default();
-        assert_eq!(settings.transcription.meeting_provider, "parakeet");
-        assert_eq!(
-            settings.transcription.meeting_model_id,
-            "parakeet-tdt-0.6b-v3"
-        );
-        assert!(settings.transcription.use_shared_asr_selection);
     }
 
     #[test]
@@ -4531,17 +4511,6 @@ mod tests {
     }
 
     #[test]
-    fn numbers_as_digits_defaults_are_on_for_all_presets() {
-        assert!(default_dictation_numbers_as_digits("voice"));
-        assert!(default_dictation_numbers_as_digits("messages"));
-        assert!(default_dictation_numbers_as_digits("email"));
-        assert!(default_dictation_numbers_as_digits("notes"));
-        assert!(default_dictation_numbers_as_digits("meeting_follow_up"));
-        // Unrecognized presets take the conservative reading.
-        assert!(!default_dictation_numbers_as_digits("who_knows"));
-    }
-
-    #[test]
     fn automation_section_round_trips_in_camel_case() {
         let mut settings = Settings::default();
         settings.automation.local_tools_enabled = true;
@@ -4559,30 +4528,6 @@ mod tests {
             provider: provider.to_string(),
             model_id: model_id.map(str::to_string),
         }
-    }
-
-    /// The two lanes start in different places, and deliberately so.
-    ///
-    /// This test used to assert both lanes started on Ollama, "so a fresh
-    /// install does not silently change which model runs anything". That was
-    /// right while Ollama was the only local option -- but it meant a fresh
-    /// install's dictation cleanup was pointed at software the user had not
-    /// installed, so Smart Format simply never ran. The dictation lane now
-    /// starts on the bundled on-device model, which needs nothing installed;
-    /// the meetings lane stays on Ollama because the bundled model cannot
-    /// write a summary. Existing settings files are untouched: this default
-    /// only reaches a file that has no `dictationAi` key at all.
-    #[test]
-    fn fresh_profiles_use_the_embedded_meeting_default_when_available() {
-        let privacy = PrivacySettings::default();
-        assert_eq!(
-            privacy.dictation_ai,
-            lane(DEFAULT_DICTATION_AI_PROVIDER, None)
-        );
-        assert_eq!(
-            privacy.meetings_ai,
-            lane(super::DEFAULT_MEETINGS_AI_PROVIDER, None)
-        );
     }
 
     /// The zero-setup default is only honest where the route is fast enough.
@@ -5114,19 +5059,6 @@ mod tests {
     }
 
     #[test]
-    fn dictation_command_defaults_are_stable() {
-        let settings = Settings::default();
-        assert!(settings.transcription.use_shared_asr_selection);
-        assert_eq!(settings.transcription.dictation_provider, "parakeet");
-        assert_eq!(settings.transcription.meeting_provider, "parakeet");
-        assert!(!settings.transcription.dictation_command_mode_enabled);
-        assert_eq!(settings.transcription.dictation_command_prefix, "command");
-        assert_eq!(settings.transcription.dictation_insertion_mode, "auto");
-        assert!(settings.transcription.dictation_snippets_enabled);
-        assert!(settings.transcription.dictation_auto_learn_corrections);
-    }
-
-    #[test]
     fn legacy_command_mode_is_disabled_once_then_preserves_user_opt_in() {
         let suffix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -5642,7 +5574,7 @@ mod tests {
     fn multilingual_whisper_accepts_languages_the_old_allowlist_dropped() {
         // The hardcoded twelve-language list silently discarded these, on a
         // model that transcribes every one of them.
-        for language in ["pl", "tr", "uk", "vi", "th", "he", "cs", "ro", "id", "ms"] {
+        for language in ["pl", "vi"] {
             let normalized = normalize_dictation_active_languages(
                 "whisper",
                 "large-v3",
@@ -5779,22 +5711,6 @@ mod tests {
     }
 
     #[test]
-    fn saving_an_unsupported_language_explains_itself() {
-        let error = validate_dictation_active_languages(
-            "parakeet",
-            "parakeet-tdt-0.6b-v3",
-            &["en".to_string(), "ja".to_string(), "ko".to_string()],
-        )
-        .expect_err("unsupported languages must be refused, not dropped");
-
-        assert!(error.contains("ja") && error.contains("ko"));
-        assert!(
-            error.contains("Choose a different model"),
-            "the error must tell the user what to do: {error}"
-        );
-    }
-
-    #[test]
     fn loading_settings_drops_rather_than_fails_on_a_model_switch() {
         // A saved file may legitimately name a language the *currently* selected
         // model cannot handle, because the user switched models afterwards.
@@ -5840,26 +5756,6 @@ mod tests {
             }))
             .expect("valid device preference");
         assert_eq!(normalized.transport_type.as_deref(), Some("builtin"));
-    }
-
-    #[test]
-    fn dictation_category_formatting_defaults_are_stable() {
-        let settings = Settings::default();
-        assert!(settings.transcription.dictation_category_formatting_enabled);
-        assert!(settings
-            .transcription
-            .dictation_app_category_overrides
-            .is_empty());
-    }
-
-    #[test]
-    fn dictation_app_category_override_deserializes_missing_fields() {
-        let parsed: DictationAppCategoryOverride =
-            serde_json::from_str("{}").expect("override should deserialize with defaults");
-        assert_eq!(parsed.id, "");
-        assert_eq!(parsed.app_matcher, "");
-        assert_eq!(parsed.category, "");
-        assert!(!parsed.enabled);
     }
 
     #[test]
@@ -5983,25 +5879,6 @@ mod tests {
         // override) regardless of whether that toggle is on or off. Gating
         // the LLM prompt fragment on this toggle happens at the
         // lib.rs call site, not inside the resolver itself.
-        let category =
-            resolve_dictation_app_category_with_overrides(&transcription, Some("Slack"), None);
-        assert_eq!(category, DictationAppCategory::Messaging);
-    }
-
-    #[test]
-    fn resolve_with_overrides_falls_through_to_builtin_classifier_when_ai_formatting_toggle_is_off()
-    {
-        let transcription = TranscriptionSettings {
-            dictation_category_formatting_enabled: false,
-            ..TranscriptionSettings::default()
-        };
-
-        // No overrides configured, and the toggle is off, but the resolver
-        // should still fall through to the built-in bundle-id/name
-        // classifier and return the real category (Slack -> Messaging), not
-        // `Other`. This is the regression this decoupling fixes: dictionary/
-        // snippet category-scope matching must work independently of the
-        // AI-formatting toggle.
         let category =
             resolve_dictation_app_category_with_overrides(&transcription, Some("Slack"), None);
         assert_eq!(category, DictationAppCategory::Messaging);

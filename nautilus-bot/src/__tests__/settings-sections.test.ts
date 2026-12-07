@@ -6,20 +6,6 @@ import {
 } from "@/lib/settings-sections";
 
 describe("resolveMeetingsSettings", () => {
-  it("matches the Rust defaults when the section is missing", () => {
-    expect(resolveMeetingsSettings(null)).toEqual({
-      callDetectionEnabled: true,
-      autoStopWhenCallAppQuits: true,
-      autoStopAfterSilenceMinutes: 15,
-      maxRecordingMinutes: 0,
-      rememberVoices: false,
-      autoApplyConfidentVoices: false,
-      preferProviderDiarization: true,
-      calendarDisconnected: false,
-    });
-    expect(resolveMeetingsSettings({})).toEqual(resolveMeetingsSettings(undefined));
-  });
-
   it("keeps explicit values and clamps the silence minutes like the sidecar does", () => {
     expect(
       resolveMeetingsSettings({

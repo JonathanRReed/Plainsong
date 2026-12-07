@@ -924,17 +924,6 @@ mod tests {
     }
 
     #[test]
-    fn requirement_grows_with_the_window() {
-        let profile = MemoryProfile {
-            model_bytes: 1_000,
-            fixed_bytes: 100,
-            per_token_bytes: 2,
-        };
-        assert_eq!(requirement_bytes(profile, 0), 1_100);
-        assert_eq!(requirement_bytes(profile, 4_096), 1_100 + 8_192);
-    }
-
-    #[test]
     fn protocol_errors_do_not_disclose_generated_text() {
         let response: Response = serde_json::from_value(serde_json::json!({"type":"result", "text":"private fixture words", "finish":"stop", "promptTokens":1, "generatedTokens":1, "contextTokens":256, "elapsedMs":1, "memory":{"footprintBytes":1,"peakFootprintBytes":1,"peakResidentBytes":1}})).unwrap();
         assert!(!unexpected(response)

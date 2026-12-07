@@ -260,8 +260,3 @@ export function describeMeetingStartFailure(
     action: mapped.action,
   };
 }
-
-/** The one line to show. Kept for callers that only need the sentence. */
-export function formatMeetingStartError(error: unknown): string {
-  return describeMeetingStartFailure(error).message;
-}

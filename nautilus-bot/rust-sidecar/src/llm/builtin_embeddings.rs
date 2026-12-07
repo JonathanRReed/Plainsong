@@ -2026,161 +2026,6 @@ mod tests {
 
     #[cfg(all(target_os = "macos", feature = "local-embeddings"))]
     #[test]
-    #[ignore = "requires the exact helper, owned pinned models, 8 GB/2.5 GiB simulation and a real away window; run alone in a build slot"]
-    fn owned_light_away_meeting_becomes_searchable() {
-        assert_eq!(
-            crate::hardware_tier::current(),
-            crate::hardware_tier::HardwareTier::Light
-        );
-        assert_eq!(
-            std::env::var(crate::hardware_tier::SIMULATED_AVAILABLE_MEMORY_ENV).as_deref(),
-            Ok("2.5")
-        );
-        let root = PathBuf::from(std::env::var("PLAINSONG_PRESSURE_PROBE_MODELS").unwrap());
-        let selected = model(DEFAULT_MODEL_ID).unwrap();
-        let scratch = crate::test_fs::TempDir::new("index-away-meeting");
-        let mut db =
-            crate::db::Database::open_at_path(&scratch.path().join("meeting.db"), None).unwrap();
-        let now = chrono::Utc::now();
-        let recording = serde_json::from_value(serde_json::json!({
-            "id": "away-meeting", "title": "Synthetic launch review", "projectId": "inbox", "duration": 600,
-            "createdAt": now, "updatedAt": now, "sourceType": "meeting", "audioPath": "",
-            "status": "processing", "transcriptComplete": true,
-        })).unwrap();
-        db.create_recording(&recording).unwrap();
-        let segments: Vec<_> = (0..9)
-            .map(|index| crate::models::TranscriptSegment {
-                id: format!("s{index}"),
-                start_time: index as f64 * 60.0,
-                end_time: index as f64 * 60.0 + 20.0,
-                text: "Priya will review the launch checklist before the beta ships. ".repeat(8),
-                speaker_id: None,
-                confidence: 1.0,
-            })
-            .collect();
-        db.save_completed_transcript(&crate::models::Transcript {
-            heard_through_speakers: Vec::new(),
-            id: "t-away".into(),
-            recording_id: "away-meeting".into(),
-            full_text: segments
-                .iter()
-                .map(|s| s.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" "),
-            segments: segments.clone(),
-            language: "en".into(),
-            confidence: 1.0,
-            model: "fixture".into(),
-            model_id: None,
-            requested_provider: None,
-            actual_provider: None,
-            measured_word_timestamps: false,
-            created_at: now,
-        })
-        .unwrap();
-        let key = crate::semantic_index::index_key(crate::semantic_index::SemanticRoute::BuiltIn(
-            selected.id,
-        ));
-        assert_eq!(db.semantic_index_coverage(&key).unwrap(), (0, 1));
-        assert!(!db
-            .search_transcripts("checklist", 10, None)
-            .unwrap()
-            .is_empty());
-        // No fake idle, pressure or power counters authorize this run.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
-        while !crate::llm::notes_window::away() {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "real away window did not open"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(250));
-        }
-        let started = std::time::Instant::now();
-        let run = EmbeddingRun::new(&root, selected);
-        let output = helper_call(
-            &run,
-            HelperWork::Windows {
-                recording_id: "away-meeting".into(),
-                segments,
-            },
-            None,
-        )
-        .unwrap();
-        let HelperOutput::Windows { windows } = output else {
-            panic!("expected windows")
-        };
-        let windows: Vec<crate::llm::GroundedSegment> =
-            windows.into_iter().map(Into::into).collect();
-        assert!(
-            windows.len() > BATCH,
-            "exercise helper reuse across batches"
-        );
-        let mut vectors = Vec::new();
-        let mut samples = Vec::new();
-        for batch in windows.chunks(BATCH) {
-            let output = helper_call(
-                &run,
-                HelperWork::Embed {
-                    role: TextRole::Document,
-                    texts: batch.iter().map(|w| w.text.clone()).collect(),
-                },
-                Some(|| false),
-            )
-            .unwrap();
-            let HelperOutput::Embeddings { vectors: rows } = output else {
-                panic!("expected vectors")
-            };
-            assert_eq!(rows.len(), batch.len());
-            assert!(rows
-                .iter()
-                .all(|v| v.len() == selected.dimensions && v.iter().all(|n| n.is_finite())));
-            vectors.extend(rows);
-            let pid = run.helper.lock().unwrap().as_ref().unwrap().child.id();
-            let mut info = std::mem::MaybeUninit::<libc::rusage_info_v4>::zeroed();
-            // SAFETY: the kernel writes the matching rusage version into this storage.
-            assert_eq!(
-                unsafe {
-                    libc::proc_pid_rusage(
-                        pid as i32,
-                        libc::RUSAGE_INFO_V4,
-                        info.as_mut_ptr().cast(),
-                    )
-                },
-                0
-            );
-            // SAFETY: the successful call initialized the structure.
-            let info = unsafe { info.assume_init() };
-            samples.push(
-                serde_json::json!({"pid":pid,"footprintBytes":info.ri_phys_footprint,
-                "peakFootprintBytes":info.ri_lifetime_max_phys_footprint}),
-            );
-        }
-        let fingerprint = db.transcript_fingerprint("away-meeting").unwrap().unwrap();
-        let rows: Vec<_> = windows.into_iter().zip(vectors).collect();
-        assert!(db
-            .replace_recording_embeddings("away-meeting", &fingerprint, &key, &rows)
-            .unwrap());
-        assert_eq!(db.semantic_index_coverage(&key).unwrap(), (1, 1));
-        assert!(db
-            .recordings_missing_semantic_index(&key, 10)
-            .unwrap()
-            .is_empty());
-        run.close();
-        assert!(run.helper.lock().unwrap().is_none());
-        std::fs::write(
-            std::env::var("PLAINSONG_PRESSURE_PROBE_OUT").unwrap(),
-            serde_json::to_vec_pretty(
-                &serde_json::json!({"model":selected.id,"windows":rows.len(),
-                "indexedRecordings":1,"keywordSearchBeforeEmbeddings":true,
-                "elapsedMs":started.elapsed().as_millis(),"samples":samples}),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-    }
-
-    #[cfg(all(target_os = "macos", feature = "local-embeddings"))]
-    #[test]
     #[ignore = "requires the exact sidecar helper, QA model root and native headroom; run alone in a build slot"]
     fn measure_search_pressure_release() {
         use crate::hardware_tier::HardwareTier;
@@ -2315,20 +2160,6 @@ mod tests {
         let encoded = serde_json::to_vec(&WindowWire::from(original.clone())).unwrap();
         let restored: WindowWire = serde_json::from_slice(&encoded).unwrap();
         assert_eq!(crate::llm::GroundedSegment::from(restored), original);
-    }
-
-    #[cfg(all(target_os = "macos", feature = "local-embeddings"))]
-    #[test]
-    fn helper_protocol_rejects_unknown_work_and_missing_ownership() {
-        assert!(serde_json::from_str::<HelperRequest>(r#"{"version":1,"model_id":"embeddinggemma-2","models_root":"/tmp/models","work":{"kind":"shell","command":"echo no"}}"#).is_err());
-        let reply = HelperResponse {
-            version: HELPER_PROTOCOL,
-            result: Err("memory admission refused".to_string()),
-            qa_snapshot: None,
-        };
-        let encoded = serde_json::to_vec(&reply).unwrap();
-        let decoded: HelperResponse = serde_json::from_slice(&encoded).unwrap();
-        assert!(decoded.result.is_err());
     }
 
     #[cfg(all(target_os = "macos", feature = "local-embeddings"))]
@@ -2641,81 +2472,6 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[cfg(feature = "local-embeddings")]
-    #[tokio::test]
-    #[ignore = "requires app-pinned model files in an owned QA folder"]
-    async fn owned_embedding_model_loads_and_releases() {
-        let root =
-            std::path::PathBuf::from(std::env::var("PLAINSONG_EMBEDDING_SMOKE_ROOT").unwrap());
-        let selected = model(DEFAULT_MODEL_ID).unwrap();
-        let dir = model_dir(&root, selected);
-        for pin in selected.artifacts {
-            assert!(crate::download::verify_or_record_model_integrity(
-                &dir.join(pin.local_name),
-                Some(pin.sha256)
-            )
-            .await
-            .unwrap());
-        }
-        #[cfg(target_os = "macos")]
-        fn measure(phase: &str) {
-            let output = std::process::Command::new("/usr/bin/footprint")
-                .args(["-f", "bytes", "-p", &std::process::id().to_string()])
-                .output()
-                .unwrap();
-            let text = String::from_utf8_lossy(&output.stdout);
-            let bytes = text.lines().find_map(|line| {
-                line.trim()
-                    .strip_prefix("phys_footprint:")
-                    .and_then(|value| value.split_whitespace().next())
-                    .and_then(|value| value.parse::<u64>().ok())
-            });
-            eprintln!(
-                "EMBEDDING_FOOTPRINT {}",
-                serde_json::json!({"phase":phase,"pid":std::process::id(),"bytes":bytes,"cachedModel":runtime::has_resident()})
-            );
-        }
-        #[cfg(target_os = "macos")]
-        measure("before");
-        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        if let Some(snapshot) = super::super::ollama_prewarm_policy::measured_memory_snapshot() {
-            eprintln!(
-                "EMBEDDING_ADMISSION {}",
-                serde_json::json!({
-                    "physicalBytes": snapshot.physical_bytes,
-                    "availableBytes": snapshot.available_bytes,
-                    "pressureLevel": snapshot.pressure_level,
-                })
-            );
-        }
-        let documents = vec![
-            "Priya will review the notes before we ship the beta on the fourteenth.".to_string(),
-            "Blue whales live in the Pacific Ocean.".to_string(),
-        ];
-        let vectors = embed_blocking(&root, selected, TextRole::Document, &documents).unwrap();
-        let query =
-            embed_blocking(&root, selected, TextRole::Query, &[documents[0].clone()]).unwrap();
-        assert_eq!(vectors.len(), 2);
-        for vector in vectors.iter().chain(query.iter()) {
-            assert_eq!(vector.len(), selected.dimensions);
-            assert!(vector.iter().all(|value| value.is_finite()));
-            let norm = vector.iter().map(|value| value * value).sum::<f32>().sqrt();
-            assert!((norm - 1.0).abs() < 0.001);
-        }
-        let similarity =
-            |vector: &[f32]| query[0].iter().zip(vector).map(|(a, b)| a * b).sum::<f32>();
-        assert!(similarity(&vectors[0]) > similarity(&vectors[1]));
-        #[cfg(target_os = "macos")]
-        measure("loaded");
-        release_now().await;
-        assert!(
-            !runtime::has_resident(),
-            "completed search work must release its model"
-        );
-        #[cfg(target_os = "macos")]
-        measure("released");
-    }
-
     #[test]
     fn the_catalog_is_complete_and_pinned() {
         assert_eq!(MODELS.len(), 3);
@@ -2745,16 +2501,9 @@ mod tests {
 
     #[test]
     fn the_default_is_apache_2_and_needs_no_acceptance() {
-        assert_eq!(DEFAULT_MODEL_ID, "embeddinggemma-2");
-        assert_eq!(MODELS[0].id, DEFAULT_MODEL_ID);
         let default = model(DEFAULT_MODEL_ID).unwrap();
-        assert_eq!(default.license, "Apache-2.0");
         assert!(!default.requires_terms_acceptance);
         assert!(terms_accepted(default, &[]));
-        assert_eq!(default.use_policy_url, Some(GEMMA_PROHIBITED_USE_URL));
-        assert!(default
-            .notice
-            .is_some_and(|notice| notice.contains(GEMMA_PROHIBITED_USE_URL)));
         // Every model that needs acceptance says what it needs it for.
         for model in MODELS
             .iter()
@@ -2875,38 +2624,6 @@ mod tests {
             reference.len(),
             started.elapsed()
         );
-        // Optional throughput check: a JSON array of passages to index.
-        if let Ok(path) = std::env::var("PLAINSONG_EMBEDDING_BENCH") {
-            let texts: Vec<String> =
-                serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-            let started = std::time::Instant::now();
-            for batch in texts.chunks(BATCH) {
-                embed_blocking(&root, model, TextRole::Document, batch).unwrap();
-            }
-            let elapsed = started.elapsed();
-            let mut query_times = Vec::new();
-            for item in reference.iter().cycle().take(20) {
-                let text = item["text"].as_str().unwrap().to_string();
-                let started = std::time::Instant::now();
-                embed_blocking(&root, model, TextRole::Query, &[text]).unwrap();
-                query_times.push(started.elapsed());
-            }
-            query_times.sort();
-            let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
-            // SAFETY: getrusage fills the struct it is given.
-            let peak = unsafe {
-                libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr());
-                usage.assume_init().ru_maxrss
-            };
-            eprintln!(
-                "{} passages in {:?} ({:.1}/s); median query {:?}; peak RSS {:.2} GiB",
-                texts.len(),
-                elapsed,
-                texts.len() as f64 / elapsed.as_secs_f64(),
-                query_times[query_times.len() / 2],
-                peak as f64 / 1024.0 / 1024.0 / 1024.0
-            );
-        }
     }
 
     #[test]

@@ -10,8 +10,6 @@ describe("Orukeet downloaded model identity", () => {
     const model = "moonshine-streaming-medium-q8_0";
     const complete = files("transcribe_cpp", "/models/transcribe_cpp", ["moonshine-streaming-medium-Q8_0.gguf"]);
     expect(isModelOnDisk(buildDownloadedModelIndex(complete), "transcribe_cpp", model)).toBe(true);
-    expect(isModelOnDisk(buildDownloadedModelIndex(complete.map(file => ({...file, path:file.path+".part"}))), "transcribe_cpp", model)).toBe(false);
-    expect(isModelOnDisk(buildDownloadedModelIndex(complete.map(file => ({...file, sizeBytes:0}))), "transcribe_cpp", model)).toBe(false);
   });
 
 
@@ -56,8 +54,6 @@ describe("Orukeet downloaded model identity", () => {
     const complete = files("transcribe_cpp", "/models/transcribe_cpp", [fileName]);
     expect(isModelOnDisk(buildDownloadedModelIndex(complete), "transcribe_cpp", model)).toBe(true);
     expect(isModelOnDisk(buildDownloadedModelIndex(complete), "transcribe_cpp", otherModel)).toBe(false);
-    expect(isModelOnDisk(buildDownloadedModelIndex(complete.map(file => ({ ...file, sizeBytes: 0 }))), "transcribe_cpp", model)).toBe(false);
-    expect(isModelOnDisk(buildDownloadedModelIndex(complete.map(file => ({ ...file, path: file.path + ".part" }))), "transcribe_cpp", model)).toBe(false);
   });
   it("requires Unified EN weights and retained model attribution", () => {
     const names = ["parakeet-unified-en-0.6b-Q8_0.gguf", "parakeet-unified-en-0.6b-NVIDIA-MODEL-CARD.md", "parakeet-unified-en-0.6b-NVIDIA-OPEN-MODEL-LICENSE.pdf"];

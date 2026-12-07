@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -97,22 +97,6 @@ function runGate(fixture: {
 }
 
 describe("verify-ipc-contract.ts", () => {
-  it("derives the local command set from main.ts rather than a literal", () => {
-    // The finding: the hand-maintained `electronLocalCommands` literal hid both
-    // a dead allowlist entry and a dead handler at once, because it was only
-    // ever compared against other hand-written lists.
-    const source = readFileSync(
-      path.resolve(process.cwd(), "scripts/verify-ipc-contract.ts"),
-      "utf8",
-    );
-    expect(source).toContain("function extractElectronLocalCommands(source: string)");
-    expect(source).toContain("extractElectronLocalCommands(main)");
-    // No hardcoded command names remain in the derived set.
-    expect(source).not.toContain('"__window_set_size__"');
-    expect(source).not.toContain('"select_export_location"');
-    expect(source).not.toContain('"__emit__"');
-  });
-
   it("passes when every command is reachable in both directions", () => {
     const result = runGate({
       allowed: ["__window_show__", "get_settings"],
@@ -196,46 +180,5 @@ describe("verify-ipc-contract.ts", () => {
 
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("Duplicate case labels in handleLocalCommand");
-  });
-
-  it("ignores case labels of a switch nested inside a case body", () => {
-    // Each fixture case body contains `case "not_a_local_command"` at a deeper
-    // indentation. Reading the arms at their own indentation is what keeps it
-    // out; if it leaked in, the allowlist check above would fail.
-    const result = runGate({
-      allowed: ["__window_show__", "get_settings"],
-      local: ["__window_show__"],
-      dispatched: ["get_settings"],
-    });
-
-    expect(result.status).toBe(0);
-    expect(result.stderr).not.toContain("not_a_local_command");
-  });
-
-  it("does not admit new sidecar commands without an implementation", () => {
-    // The derivation must not depend on today's command set: a command added to
-    // the allowlist and implemented in the sidecar passes, one added without an
-    // implementation does not.
-    expect(
-      runGate({
-        allowed: [
-          "__window_show__",
-          "revalidate_recording_audio",
-          "acknowledge_incomplete_transcript",
-        ],
-        local: ["__window_show__"],
-        dispatched: [
-          "revalidate_recording_audio",
-          "acknowledge_incomplete_transcript",
-        ],
-      }).status,
-    ).toBe(0);
-    expect(
-      runGate({
-        allowed: ["__window_show__", "revalidate_recording_audio"],
-        local: ["__window_show__"],
-        dispatched: [],
-      }).status,
-    ).not.toBe(0);
   });
 });

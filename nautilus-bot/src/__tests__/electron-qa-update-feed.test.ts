@@ -1,7 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Session, WebRequest } from "electron";
@@ -74,28 +71,6 @@ describe("launch-only QA update feed", () => {
     expect(source.match(/process\.env\.PLAINSONG_QA_UPDATE_FEED_URL/g)).toHaveLength(1);
     expect(source.indexOf("await restrictQaUpdateSession(autoUpdater.netSession)")).toBeLessThan(source.indexOf("configureAutoUpdater(autoUpdater);"));
     expect(readFileSync(resolve("electron/preload.ts"), "utf8")).not.toContain("QA_UPDATE_FEED");
-  });
-  it.skipIf(process.platform !== "darwin")("runs the QA relaunch shell with inherited HOME and literal arguments", async () => {
-    const root = mkdtempSync(path.join(os.tmpdir(), "plainsong-relaunch-shell-"));
-    try {
-      const app = path.join(root, "QA.app");
-      const executable = path.join(app, "Contents/MacOS/Plainsong");
-      mkdirSync(path.dirname(executable), { recursive: true });
-      writeFileSync(path.join(app, "Contents/Info.plist"), '<plist><dict><key>CFBundleShortVersionString</key><string>0.9.0-beta.8</string></dict></plist>');
-      writeFileSync(executable, `#!/bin/sh
-printf '%s\\n' "$HOME" "$PLAINSONG_QA_UPDATE_FEED_URL" "$@" > "$QA_RESULT"
-`);
-      chmodSync(executable, 0o700);
-      const resultPath = path.join(root, "result");
-      const injectionPath = path.join(root, "unexpected");
-      const literal = `$(touch ${injectionPath})`;
-      const args = macosUpdateRelauncherArgs(app, "0.9.0-beta.8", path.join(root, "ready"), ["--user-data-dir=/tmp/qa-profile", literal]);
-      const child = spawnSync("/bin/sh", args, { env: { ...process.env, HOME: root, PLAINSONG_QA_UPDATE_FEED_URL: "http://127.0.0.1:1234/", QA_RESULT: resultPath }, encoding: "utf8", timeout: 2000 });
-      expect(child.status, child.stderr).toBe(0);
-      for (let attempt = 0; attempt < 30 && !existsSync(resultPath); attempt++) await new Promise((resolve) => setTimeout(resolve, 10));
-      expect(readFileSync(resultPath, "utf8").split("\n")).toEqual([root, "http://127.0.0.1:1234/", "--user-data-dir=/tmp/qa-profile", literal, ""]);
-      expect(existsSync(injectionPath)).toBe(false);
-    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
 });

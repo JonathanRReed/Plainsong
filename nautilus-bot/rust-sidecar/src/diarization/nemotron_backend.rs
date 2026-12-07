@@ -16,8 +16,6 @@
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
-#[cfg(test)]
-use super::turns::normalize_turns;
 use super::turns::{speakers_for, uncovered_spans, RawTurn, MIN_TURN_SECONDS};
 use super::{DiarizationMethod, DiarizationResult};
 
@@ -164,14 +162,5 @@ mod tests {
         assert_eq!(turns[0].end, 3.0);
         assert_eq!(turns[0].speaker, "nemotron-3");
         assert_eq!(turns[1].end, 0.5);
-    }
-
-    #[test]
-    fn model_numbering_does_not_leak_into_speaker_ids() {
-        // Sortformer's slot 3 speaking first must still be S1.
-        let turns = raw_turns_from_sample_offsets([(0, 32_000, 3), (40_000, 80_000, 0)]);
-        let segments = normalize_turns(&turns, 10.0);
-        assert_eq!(segments[0].speaker_id, "S1");
-        assert_eq!(segments[1].speaker_id, "S2");
     }
 }

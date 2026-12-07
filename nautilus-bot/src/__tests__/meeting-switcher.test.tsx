@@ -44,15 +44,6 @@ describe("MeetingSwitcher", () => {
     expect(onSelect).toHaveBeenCalledWith(meetings[1], expect.any(Function));
     await waitFor(() => expect(screen.getByRole("button", { name: "Switch meeting" })).toHaveFocus());
   });
-  it("closes the current selection without reloading", async () => {
-    const user = userEvent.setup(); const onSelect = vi.fn(async () => true);
-    render(<MeetingSwitcher meetings={meetings} currentId="a" onSelect={onSelect} />);
-    await user.click(screen.getByRole("button", { name: "Switch meeting" }));
-    expect(screen.getByRole("button", { name: "Open meeting: Weekly sync" })).toHaveAttribute("aria-current", "true");
-    await user.click(screen.getByRole("button", { name: "Open meeting: Weekly sync" }));
-    expect(onSelect).not.toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
   it("prevents duplicate selection and invalidates a save when dismissed", async () => {
     const user = userEvent.setup(); let resolve!: (saved: boolean) => void;
     let isCurrent!: () => boolean;

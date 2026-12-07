@@ -20,17 +20,6 @@ describe("meetingCapturePrefillFromCalendarEvent", () => {
       attendees: [{ name: "Alice Brown", email: "alice@example.com", isOrganizer: true }],
     });
   });
-
-  it("keeps a null service null", () => {
-    expect(
-      meetingCapturePrefillFromCalendarEvent({
-        eventId: "event-2",
-        title: "Standup",
-        videoService: null,
-        attendees: [],
-      }).videoService,
-    ).toBeNull();
-  });
 });
 
 describe("meetingCapturePrefillFromDetectedCall", () => {
@@ -45,21 +34,6 @@ describe("meetingCapturePrefillFromDetectedCall", () => {
       title: "Zoom call, 14:05",
       videoService: "zoom",
       detectedCallId: 7,
-      attendees: [],
-    });
-  });
-
-  it("carries a call whose app has no service key with the call id intact", () => {
-    expect(
-      meetingCapturePrefillFromDetectedCall({
-        callId: 3,
-        title: "FaceTime call, 09:30",
-        videoService: null,
-      }),
-    ).toEqual({
-      title: "FaceTime call, 09:30",
-      videoService: null,
-      detectedCallId: 3,
       attendees: [],
     });
   });

@@ -72,11 +72,6 @@ it("fails packaging when publishing is disabled rather than shipping no update c
   expect(fs.existsSync(f.file)).toBe(false);
 });
 
-it("leaves other platforms to electron-builder", async () => {
-  await writeAppUpdateConfig({ electronPlatformName: "linux" });
-  expect(verifyNativeHelpers).not.toHaveBeenCalled();
-});
-
 it("rejects missing, stale, or extra configuration bytes", async () => {
   const f = await fixture();
   const expected = await expectedMacUpdateYaml(process.cwd());

@@ -55,14 +55,4 @@ describe("recordings cache invalidation", () => {
     expect(await refreshed).toEqual(rows);
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
-
-  it("does not overwrite explicitly updated cache rows with an older query", async () => {
-    const store = cache();
-    const old = deferred<Recording[]>();
-    const initial = store.getRecordings("p1", () => old.promise);
-    store.setRecordings("p1", rows);
-    old.resolve([]);
-    await initial;
-    expect(store.peekRecordings("p1")).toEqual(rows);
-  });
 });

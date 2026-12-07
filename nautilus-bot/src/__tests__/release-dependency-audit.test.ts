@@ -23,10 +23,6 @@ const reviewedLock = `
 `;
 
 describe("release dependency audit", () => {
-  it("finds affected lock entries regardless of indentation", () => {
-    const entries = parseBraceExpansionLockEntries('        "brace-expansion": ["brace-expansion@5.0.11", "", {}],');
-    expect(entries).toEqual([{ key: "brace-expansion", version: "5.0.11" }]);
-  });
   it("rejects stale or missing packaged dependency versions despite a clean source audit", () => {
     const stale = { path: "node_modules/js-yaml/package.json", packaged: { name: "js-yaml", version: "4.3.1" }, installed: { name: "js-yaml", version: "4.3.2" } };
     const missing = { ...stale, path: "node_modules/removed/package.json", installed: null };

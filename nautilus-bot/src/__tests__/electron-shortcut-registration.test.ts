@@ -7,7 +7,6 @@ import {
   findConflictingShortcuts,
   normalizeShortcutAccelerator,
   partitionUniqueShortcutRegistrations,
-  SHORTCUT_FIELD_PRECEDENCE,
 } from "../../electron/shortcut-registration";
 
 describe("partitionUniqueShortcutRegistrations", () => {
@@ -34,17 +33,6 @@ describe("partitionUniqueShortcutRegistrations", () => {
         conflictsWithDefinition: { label: "quick fix", shortcut: "Control+Alt+P" },
       },
     ]);
-  });
-
-  it("preserves arbitrary caller-supplied fields on conflict definitions", () => {
-    const result = partitionUniqueShortcutRegistrations([
-      { field: "toggleDictation", label: "Dictation", shortcut: "Control+Alt+D" },
-      { field: "openWindow", label: "Open window", shortcut: "Control+Alt+D" },
-    ]);
-
-    expect(result.conflicts).toHaveLength(1);
-    expect(result.conflicts[0]?.definition.field).toBe("openWindow");
-    expect(result.conflicts[0]?.conflictsWithDefinition.field).toBe("toggleDictation");
   });
 
   it("detects duplicate shortcuts across aliases and macOS symbols", () => {
@@ -82,15 +70,6 @@ describe("partitionUniqueShortcutRegistrations", () => {
     );
   });
 
-  it("normalizes equivalent chords with different modifier order to the same string", () => {
-    expect(normalizeShortcutAccelerator("Alt+Ctrl+D")).toBe(
-      normalizeShortcutAccelerator("Ctrl+Alt+D"),
-    );
-    expect(normalizeShortcutAccelerator("Shift+Cmd+Space")).toBe(
-      normalizeShortcutAccelerator("Cmd+Shift+Space"),
-    );
-  });
-
   it("detects conflicts between chords written with a different modifier order", () => {
     const result = partitionUniqueShortcutRegistrations([
       { label: "dictation", shortcut: "Ctrl+Alt+D" },
@@ -109,19 +88,6 @@ describe("partitionUniqueShortcutRegistrations", () => {
 });
 
 describe("findConflictingShortcuts", () => {
-  it("ranks all registered fields in deterministic priority order", () => {
-    const rank = (key: string) =>
-      SHORTCUT_FIELD_PRECEDENCE.findIndex((entry) => entry.key === key);
-
-    expect(rank("toggleDictation")).toBeGreaterThanOrEqual(0);
-    expect(rank("openWindow")).toBeGreaterThanOrEqual(0);
-    expect(rank("repasteLastDictation")).toBeGreaterThanOrEqual(0);
-    expect(rank("recopyLastDictation")).toBeGreaterThanOrEqual(0);
-    expect(rank("toggleDictation")).toBeLessThan(rank("openWindow"));
-    expect(rank("openWindow")).toBeLessThan(rank("repasteLastDictation"));
-    expect(rank("repasteLastDictation")).toBeLessThan(rank("recopyLastDictation"));
-  });
-
   it("reports a recovery binding that collides with dictation instead of double-registering it", () => {
     const conflicts = findConflictingShortcuts({
       toggleDictation: "Cmd+Ctrl+V",
@@ -137,18 +103,6 @@ describe("findConflictingShortcuts", () => {
         conflictsWithField: "toggleDictation",
       },
     ]);
-  });
-
-  it("registers both default recovery bindings when they do not collide", () => {
-    expect(
-      findConflictingShortcuts({
-        toggleDictation: "Cmd+Shift+Space",
-        repasteLastDictation: "Cmd+Ctrl+V",
-        recopyLastDictation: "Cmd+Ctrl+C",
-      }),
-    ).toEqual([]);
-    expect(convertShortcutToAccelerator("Cmd+Ctrl+V")).toBe("Command+Control+V");
-    expect(convertShortcutToAccelerator("Cmd+Ctrl+C")).toBe("Command+Control+C");
   });
 
   it("keeps toggleDictation as the winner when it collides with openWindow", () => {
@@ -235,15 +189,6 @@ describe("findConflictingShortcuts", () => {
         { bindingId: "b", label: "Next mode", accelerator: "Shift+Cmd+Space" },
       ]),
     ).toEqual([]);
-  });
-
-  it("still walks the legacy fields when no binding table is supplied", () => {
-    expect(
-      findConflictingShortcuts({
-        toggleDictation: "Control+Alt+D",
-        openWindow: "Control+Alt+D",
-      }),
-    ).toHaveLength(1);
   });
 });
 

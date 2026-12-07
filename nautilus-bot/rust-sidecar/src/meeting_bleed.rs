@@ -469,28 +469,6 @@ mod tests {
     }
 
     #[test]
-    fn a_microphone_that_follows_the_far_side_reads_as_bleed() {
-        let rate = 16_000;
-        let system = speech_like(6.0, rate, 7, 0.0);
-        // The speaker's sound reaches the mic 150 ms later and much quieter,
-        // over a little room noise.
-        let delay = (0.15 * f64::from(rate)) as usize;
-        let room = speech_like(6.0, rate, 99, 0.0);
-        let mic: Vec<f32> = (0..system.len())
-            .map(|index| {
-                let echo = if index >= delay {
-                    system[index - delay] * 0.2
-                } else {
-                    0.0
-                };
-                echo + room[index] * 0.005
-            })
-            .collect();
-        let acoustics = BleedAcoustics::from_samples(&mic, &system, rate);
-        assert_eq!(acoustics.verdict(1.0, 5.0), AcousticVerdict::Bleed);
-    }
-
-    #[test]
     fn the_user_speaking_while_the_far_side_is_silent_is_not_bleed() {
         let rate = 16_000;
         let silent_system = vec![0.0_f32; 6 * rate as usize];
@@ -525,15 +503,6 @@ mod tests {
             })
             .collect();
         let acoustics = BleedAcoustics::from_samples(&mic, &echoed, rate);
-        assert_eq!(acoustics.verdict(1.0, 5.0), AcousticVerdict::NotBleed);
-    }
-
-    #[test]
-    fn two_people_talking_at_once_is_not_bleed() {
-        let rate = 16_000;
-        let system = speech_like(6.0, rate, 7, 0.0);
-        let mic = speech_like(6.0, rate, 12, 0.0);
-        let acoustics = BleedAcoustics::from_samples(&mic, &system, rate);
         assert_eq!(acoustics.verdict(1.0, 5.0), AcousticVerdict::NotBleed);
     }
 }

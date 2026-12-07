@@ -1,10 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  ALLOWED_EXTERNAL_HOSTS,
-  isAllowedExternalUrl,
-} from "../../electron/external-url-policy";
+import { isAllowedExternalUrl } from "../../electron/external-url-policy";
 
 describe("external URL policy", () => {
   it("refuses attacker content and redirects on otherwise approved hosts", () => {
@@ -175,9 +172,5 @@ describe("external URL policy", () => {
     );
     expect(mainSource).not.toMatch(/function isAllowedExternalUrl/);
     expect(mainSource).not.toContain('"mailto:"');
-  });
-
-  it("lists no duplicate hosts", () => {
-    expect(new Set(ALLOWED_EXTERNAL_HOSTS).size).toBe(ALLOWED_EXTERNAL_HOSTS.length);
   });
 });

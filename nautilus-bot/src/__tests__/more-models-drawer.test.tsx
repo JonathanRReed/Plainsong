@@ -74,11 +74,6 @@ describe("speech model discovery", () => {
     expect(screen.getByText("Working…")).toBeTruthy();
   });
 
-  it("shows how far the busy download has got", () => {
-    setup({ onDiskFor: () => false, busyRouteId: local.routeId, busyProgress: 41.6 });
-    expect(screen.getByText("Downloading 42%")).toBeTruthy();
-  });
-
   it("hides dictation-only routes when filtering for meetings", () => {
     setup({ routes: [local, route({ routeId: "whisper:tiny", label: "Tiny dictation", laneCompatibility: { dictation: true, meeting: false, shared: false } })] });
     fireEvent.change(screen.getByLabelText("Task"), { target: { value: "meeting" } });

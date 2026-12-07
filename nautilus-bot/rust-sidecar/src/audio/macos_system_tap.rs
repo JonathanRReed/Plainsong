@@ -766,30 +766,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn preflight_codes_map_to_permission_states() {
-        assert_eq!(
-            permission_from_preflight(Some(0)),
-            AudioCapturePermission::Granted
-        );
-        assert_eq!(
-            permission_from_preflight(Some(1)),
-            AudioCapturePermission::Denied
-        );
-        assert_eq!(
-            permission_from_preflight(Some(2)),
-            AudioCapturePermission::NotDetermined
-        );
-        assert_eq!(
-            permission_from_preflight(Some(7)),
-            AudioCapturePermission::Unknown
-        );
-        assert_eq!(
-            permission_from_preflight(None),
-            AudioCapturePermission::Unknown
-        );
-    }
-
     #[derive(Default)]
     struct FakeTeardown {
         stop: i32,

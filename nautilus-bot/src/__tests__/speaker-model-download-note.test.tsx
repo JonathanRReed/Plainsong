@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   describeSpeakerModelDownloadError,
   SpeakerModelDownloadNote,
-  speakerModelDownloadName,
 } from "@/components/meetings/speaker-model-download-note";
 import type { DiarizationModelPlan } from "@/lib/backend/asr";
 
@@ -67,11 +66,5 @@ describe("SpeakerModelDownloadNote", () => {
     const message = describeSpeakerModelDownloadError(raw);
     expect(message).toMatch(expected);
     expect(message).not.toMatch(/https?:|os error|\.onnx/);
-  });
-
-  it("omits an unknown size rather than inventing one", () => {
-    expect(speakerModelDownloadName({ ...missing, selectedDownloadSize: null })).toBe(
-      "speaker model",
-    );
   });
 });

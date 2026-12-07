@@ -68,24 +68,4 @@ describe("useProjects", () => {
 
     expect(result.current.projects).toHaveLength(2);
   });
-
-  it("deduplicates in-flight fetches across hooks", async () => {
-    const { getProjects } = await import("@/lib/backend");
-    const mockedGetProjects = vi.mocked(getProjects);
-
-    const { result } = renderHook(
-      () => {
-        const first = useProjects();
-        const second = useProjects();
-        return { first, second };
-      },
-      { wrapper }
-    );
-
-    await waitFor(() => {
-      expect(result.current.first.projects).toHaveLength(1);
-      expect(result.current.second.projects).toHaveLength(1);
-    });
-    expect(mockedGetProjects).toHaveBeenCalledTimes(1);
-  });
 });

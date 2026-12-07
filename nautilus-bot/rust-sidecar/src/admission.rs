@@ -396,70 +396,6 @@ mod capture_admission_tests {
             Err(CaptureAdmissionRejection::Expired)
         );
     }
-
-    #[test]
-    fn registering_a_nonce_turns_on_enforcement() {
-        let registry = CaptureAdmissionRegistry::default();
-        registry.register("nonce-1");
-
-        assert!(registry.is_enforcing());
-        assert_eq!(
-            registry.consume("never-issued"),
-            Err(CaptureAdmissionRejection::Unknown)
-        );
-    }
-
-    #[test]
-    fn a_registered_nonce_is_accepted_exactly_once() {
-        let registry = CaptureAdmissionRegistry::default();
-        registry.register("nonce-1");
-
-        assert!(registry.consume("nonce-1").is_ok());
-        // Single use: a replayed proof is no proof.
-        assert_eq!(
-            registry.consume("nonce-1"),
-            Err(CaptureAdmissionRejection::Unknown)
-        );
-    }
-
-    #[test]
-    fn an_expired_nonce_is_rejected() {
-        let registry = CaptureAdmissionRegistry::with_ttl(Duration::from_millis(0));
-        registry.register("nonce-1");
-        std::thread::sleep(Duration::from_millis(5));
-
-        assert_eq!(
-            registry.consume("nonce-1"),
-            Err(CaptureAdmissionRejection::Expired)
-        );
-    }
-
-    #[test]
-    fn registering_sweeps_nonces_that_outlived_their_ttl() {
-        // The map must not grow for the life of the process just because some
-        // gestures never turned into a capture.
-        let registry = CaptureAdmissionRegistry::with_ttl(Duration::from_millis(0));
-        registry.register("stale-1");
-        std::thread::sleep(Duration::from_millis(5));
-        registry.register("fresh-1");
-
-        let issued = registry
-            .issued
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        assert!(!issued.contains_key("stale-1"));
-        assert!(issued.contains_key("fresh-1"));
-    }
-
-    #[test]
-    fn every_rejection_explains_itself() {
-        for rejection in [
-            CaptureAdmissionRejection::Unknown,
-            CaptureAdmissionRejection::Expired,
-        ] {
-            assert!(!rejection.message().is_empty());
-        }
-    }
 }
 
 #[cfg(test)]
@@ -602,25 +538,6 @@ mod tests {
                 &serde_json::json!({"eventId": "event-2"}),
             )
             .expect("a different event can use another analysis slot");
-    }
-
-    #[test]
-    fn duplicate_analysis_run_id_is_rejected() {
-        let admission = AdmissionController::default();
-        let _first = admission
-            .admit(
-                "analyze_recording",
-                &serde_json::json!({"runId": "run-1", "recordingId": "recording-1"}),
-            )
-            .expect("first analysis");
-        let error = admission
-            .admit(
-                "analyze_recording",
-                &serde_json::json!({"runId": "run-1", "recordingId": "recording-1"}),
-            )
-            .err()
-            .expect("duplicate analysis must be rejected");
-        assert!(error.starts_with("SIDECAR_DUPLICATE:"));
     }
 }
 

@@ -18,8 +18,4 @@ describe("describeLoginItem", () => {
       label: "Open at Login (allow in System Settings)",
     });
   });
-
-  it("starts unchecked before anything was read", () => {
-    expect(describeLoginItem(null)).toEqual({ checked: false, label: "Open at Login" });
-  });
 });

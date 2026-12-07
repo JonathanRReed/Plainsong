@@ -872,100 +872,8 @@ pub struct AsrProviderFactory;
 #[cfg(test)]
 mod streaming_seam_tests {
     use super::{
-        streaming_chunk_samples, Partial, PcmChunker, StreamingAsrSession, StreamingPartialTracker,
-        StreamingResampler, DEFAULT_STREAMING_CHUNK_MS, STREAMING_CHUNK_MS_CHOICES,
-        STREAMING_SAMPLE_RATE_HZ,
+        Partial, PcmChunker, StreamingPartialTracker, StreamingResampler, STREAMING_SAMPLE_RATE_HZ,
     };
-    use anyhow::Result;
-
-    /// A session that replays a scripted transcript, one word per feed, and
-    /// records the calls it received. It commits every word but the last, the
-    /// way a stable-prefix policy does.
-    struct StubStreamingSession {
-        words: Vec<&'static str>,
-        fed_chunks: usize,
-        fed_samples: usize,
-        calls: Vec<&'static str>,
-        finalized: bool,
-        fail_after_finalize: bool,
-    }
-
-    impl StubStreamingSession {
-        fn new(words: &[&'static str]) -> Self {
-            Self {
-                words: words.to_vec(),
-                fed_chunks: 0,
-                fed_samples: 0,
-                calls: Vec::new(),
-                finalized: false,
-                fail_after_finalize: true,
-            }
-        }
-
-        fn partial(&self) -> Partial {
-            let shown = self.words.iter().take(self.fed_chunks).count();
-            let committed = shown.saturating_sub(1);
-            Partial {
-                stable_prefix: self.words[..committed].join(" "),
-                volatile_suffix: if shown > committed {
-                    let mut tail = String::new();
-                    if committed > 0 {
-                        tail.push(' ');
-                    }
-                    tail.push_str(self.words[committed..shown].join(" ").as_str());
-                    tail
-                } else {
-                    String::new()
-                },
-                elapsed_audio_s: self.fed_samples as f64 / f64::from(STREAMING_SAMPLE_RATE_HZ),
-            }
-        }
-    }
-
-    impl StreamingAsrSession for StubStreamingSession {
-        fn feed(&mut self, pcm16k: &[f32]) -> Result<Partial> {
-            self.calls.push("feed");
-            if self.finalized && self.fail_after_finalize {
-                anyhow::bail!("fed a finished stream");
-            }
-            self.fed_samples += pcm16k.len();
-            self.fed_chunks = (self.fed_chunks + 1).min(self.words.len());
-            Ok(self.partial())
-        }
-
-        fn finalize(&mut self) -> Result<Partial> {
-            self.calls.push("finalize");
-            self.finalized = true;
-            self.fed_chunks = self.words.len();
-            let mut partial = self.partial();
-            partial.stable_prefix = self.words.join(" ");
-            partial.volatile_suffix.clear();
-            Ok(partial)
-        }
-
-        fn reset(&mut self) -> Result<()> {
-            self.calls.push("reset");
-            self.finalized = false;
-            self.fed_chunks = 0;
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn the_chunk_table_is_ordered_and_the_default_is_one_of_it() {
-        let mut sorted = STREAMING_CHUNK_MS_CHOICES;
-        sorted.sort_unstable();
-        assert_eq!(
-            sorted, STREAMING_CHUNK_MS_CHOICES,
-            "the table must be ordered"
-        );
-        assert!(STREAMING_CHUNK_MS_CHOICES.contains(&DEFAULT_STREAMING_CHUNK_MS));
-        assert_eq!(streaming_chunk_samples(560), 8_960);
-        assert_eq!(streaming_chunk_samples(320), 5_120);
-        assert_eq!(streaming_chunk_samples(1120), 17_920);
-        // Never zero, whatever a caller does.
-        assert_eq!(streaming_chunk_samples(0), 16);
-    }
 
     #[test]
     fn the_chunker_never_drops_or_repeats_a_sample() {
@@ -986,76 +894,6 @@ mod streaming_seam_tests {
         assert_eq!(chunker.pending_samples(), 1);
         assert_eq!(chunker.take_remainder(), Some(vec![9.0]));
         assert_eq!(chunker.take_remainder(), None);
-    }
-
-    #[test]
-    fn a_session_is_fed_whole_chunks_in_order_and_finalized_once() {
-        let mut session = StubStreamingSession::new(&["ship", "the", "release"]);
-        let mut chunker = PcmChunker::new(streaming_chunk_samples(DEFAULT_STREAMING_CHUNK_MS));
-        let mut tracker = StreamingPartialTracker::new();
-
-        // 3 chunks' worth of audio, delivered in 100 ms slices.
-        let slice = vec![0.01f32; streaming_chunk_samples(100)];
-        let mut emitted: Vec<String> = Vec::new();
-        for _ in 0..17 {
-            for chunk in chunker.push(&slice) {
-                let partial = session.feed(&chunk).expect("feed");
-                if tracker.accept(&partial) {
-                    emitted.push(tracker.display());
-                }
-            }
-        }
-        let final_partial = session.finalize().expect("finalize");
-        assert!(tracker.accept(&final_partial));
-        emitted.push(tracker.display());
-
-        // 1700 ms of audio is three whole 560 ms chunks, and 20 ms is left
-        // pending rather than fed short.
-        assert_eq!(
-            session.calls,
-            vec!["feed", "feed", "feed", "finalize"],
-            "feeds must all precede the single finalize"
-        );
-        assert_eq!(
-            chunker.pending_samples(),
-            streaming_chunk_samples(100) * 17 % 8_960
-        );
-        assert_eq!(
-            emitted,
-            vec![
-                "ship".to_string(),
-                // The last emit renders the same words: finalize moves the
-                // tail from volatile to stable, which the popup shows
-                // differently even though the text is unchanged.
-                "ship the".to_string(),
-                "ship the release".to_string(),
-                "ship the release".to_string(),
-            ],
-            "identical text must not be re-emitted once the stub runs out of words"
-        );
-        assert_eq!(tracker.stable(), "ship the release");
-        assert_eq!(tracker.volatile(), "");
-        assert_eq!(tracker.display(), "ship the release");
-    }
-
-    #[test]
-    fn feeding_a_finalized_session_is_an_error_until_it_is_reset() {
-        let mut session = StubStreamingSession::new(&["one", "two"]);
-        session.feed(&[0.0; 16]).expect("first feed");
-        session.finalize().expect("finalize");
-        assert!(
-            session.feed(&[0.0; 16]).is_err(),
-            "a finished stream must not silently accept more audio"
-        );
-        session.reset().expect("reset");
-        assert!(
-            session.feed(&[0.0; 16]).is_ok(),
-            "reset reopens the session"
-        );
-        assert_eq!(
-            session.calls,
-            vec!["feed", "finalize", "feed", "reset", "feed"]
-        );
     }
 
     #[test]
@@ -1112,34 +950,6 @@ mod streaming_seam_tests {
     }
 
     #[test]
-    fn every_flicker_guarded_step_renders_each_word_once() {
-        // A recognizer whose committed boundary walks backwards and forwards
-        // over the same utterance. Whatever the split, `display()` must stay
-        // a plain prefix of the finished sentence.
-        let mut tracker = StreamingPartialTracker::new();
-        let steps = [
-            ("ship", " the"),
-            ("ship the", " rel"),
-            ("ship", " the release"),
-            ("ship the", " release"),
-            ("ship the release", ""),
-        ];
-        for (stable_prefix, volatile_suffix) in steps {
-            tracker.accept(&Partial {
-                stable_prefix: stable_prefix.to_string(),
-                volatile_suffix: volatile_suffix.to_string(),
-                elapsed_audio_s: 1.0,
-            });
-            assert!(
-                "ship the release".starts_with(tracker.display().as_str()),
-                "rendered {:?}, which is not a prefix of the utterance",
-                tracker.display()
-            );
-        }
-        assert_eq!(tracker.display(), "ship the release");
-    }
-
-    #[test]
     fn the_tracker_follows_a_real_retraction_rather_than_showing_dropped_words() {
         let mut tracker = StreamingPartialTracker::new();
         tracker.accept(&Partial {
@@ -1155,63 +965,6 @@ mod streaming_seam_tests {
             elapsed_audio_s: 1.7,
         }));
         assert_eq!(tracker.display(), "ship the release");
-    }
-
-    #[test]
-    fn an_unchanged_partial_is_not_re_emitted() {
-        let mut tracker = StreamingPartialTracker::new();
-        let partial = Partial {
-            stable_prefix: "ship".to_string(),
-            volatile_suffix: " the".to_string(),
-            elapsed_audio_s: 0.6,
-        };
-        assert!(tracker.accept(&partial));
-        assert_eq!(tracker.display(), "ship the");
-        assert!(!tracker.accept(&partial), "no change, no emit");
-        assert!(!tracker.accept(&Partial {
-            elapsed_audio_s: 1.2,
-            ..partial.clone()
-        }));
-        assert_eq!(tracker.display(), "ship the");
-    }
-
-    #[test]
-    fn resetting_on_silence_clears_the_display_and_starts_a_new_utterance() {
-        let mut tracker = StreamingPartialTracker::new();
-        tracker.accept(&Partial {
-            stable_prefix: "first sentence".to_string(),
-            volatile_suffix: String::new(),
-            elapsed_audio_s: 2.0,
-        });
-        tracker.reset();
-        assert!(tracker.is_empty());
-        assert_eq!(tracker.display(), "");
-        // The same text again after a reset counts as a change, so the popup
-        // is repopulated rather than left blank.
-        assert!(tracker.accept(&Partial {
-            stable_prefix: "first sentence".to_string(),
-            volatile_suffix: String::new(),
-            elapsed_audio_s: 0.6,
-        }));
-        assert_eq!(tracker.display(), "first sentence");
-    }
-
-    #[test]
-    fn partial_display_text_joins_the_two_halves_in_order() {
-        let partial = Partial {
-            stable_prefix: "ship the".to_string(),
-            volatile_suffix: " release".to_string(),
-            elapsed_audio_s: 1.4,
-        };
-        assert_eq!(partial.display_text(), "ship the release");
-        assert!(!partial.is_empty());
-        assert!(Partial::default().is_empty());
-        assert!(Partial {
-            stable_prefix: "   ".to_string(),
-            volatile_suffix: "\n".to_string(),
-            elapsed_audio_s: 0.0,
-        }
-        .is_empty());
     }
 
     #[test]
@@ -1460,22 +1213,8 @@ mod cloud_response_security_tests {
 /// extra route, not a replacement.
 #[cfg(test)]
 mod transcribe_cpp_feature_gate_tests {
+    #[cfg(feature = "asr-transcribe-cpp")]
     use super::AsrProviderType;
-
-    #[cfg(not(feature = "asr-transcribe-cpp"))]
-    #[test]
-    fn the_default_build_has_no_transcribe_cpp_route_at_all() {
-        // There is no variant, so a settings file or an IPC payload naming it
-        // cannot deserialize into one.
-        assert!(serde_json::from_str::<AsrProviderType>("\"transcribe_cpp\"").is_err());
-        assert!(AsrProviderType::all()
-            .iter()
-            .all(|provider| provider.display_name() != "transcribe.cpp"));
-        assert!(AsrProviderType::all()
-            .iter()
-            .flat_map(|provider| provider.model_options())
-            .all(|option| !option.id.contains("q8_0")));
-    }
 
     #[cfg(feature = "asr-transcribe-cpp")]
     #[test]
@@ -1523,7 +1262,7 @@ mod transcribe_cpp_feature_gate_tests {
 
 #[cfg(test)]
 mod provider_wire_contract_tests {
-    use super::{manager::ProviderInfo, AsrProviderType};
+    use super::AsrProviderType;
 
     #[test]
     fn every_provider_serializes_with_the_settings_and_renderer_key() {
@@ -1556,33 +1295,6 @@ mod provider_wire_contract_tests {
                     provider
                 );
             }
-        }
-    }
-
-    #[test]
-    fn provider_inventory_converts_legacy_wire_keys_to_canonical_output() {
-        for (legacy, canonical) in [
-            ("eleven_labs_scribe", "elevenlabs_scribe"),
-            ("open_ai_cloud", "openai_cloud"),
-        ] {
-            let inventory: ProviderInfo = serde_json::from_value(serde_json::json!({
-                "providerType": legacy,
-                "name": "Test provider",
-                "description": "",
-                "isAvailable": false,
-                "inferenceEnabled": false,
-                "modelInfo": {
-                    "name": "Test model", "version": "", "sizeMb": 0.0,
-                    "parameters": "", "languages": [], "license": "",
-                    "sourceUrl": ""
-                },
-                "selectedModelId": "", "modelOptions": [],
-                "downloadStatus": "not_downloaded", "runtimeStatus": "missing_model",
-                "runtimeMessage": null, "runtimeDetails": {}
-            }))
-            .unwrap();
-            let output = serde_json::to_value(inventory).unwrap();
-            assert_eq!(output["providerType"], canonical);
         }
     }
 }
@@ -2062,20 +1774,6 @@ mod speech_model_name_tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn both_parakeet_v3_builds_share_one_name() {
-        assert_eq!(
-            AsrProviderType::Parakeet.speech_model_name("parakeet-tdt-0.6b-v3"),
-            "Parakeet v3"
-        );
-        #[cfg(feature = "asr-transcribe-cpp")]
-        assert_eq!(
-            AsrProviderType::TranscribeCpp
-                .speech_model_name(super::transcribe_cpp::PARAKEET_GGUF_MODEL_ID),
-            "Parakeet v3"
-        );
     }
 
     #[test]

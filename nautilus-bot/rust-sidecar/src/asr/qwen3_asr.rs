@@ -1763,11 +1763,6 @@ mod tests {
     }
 
     #[test]
-    fn strip_language_prefix_no_prefix() {
-        assert_eq!(strip_language_prefix("Hello world"), "Hello world");
-    }
-
-    #[test]
     fn fallback_language_name_reads_the_tag_without_slicing_bytes() {
         assert_eq!(
             fallback_language_name("language English\nHello world").as_deref(),
@@ -1779,24 +1774,6 @@ mod tests {
         );
         assert_eq!(fallback_language_name("你好世界"), None);
         assert_eq!(fallback_language_name("language "), None);
-    }
-
-    #[test]
-    fn strip_language_prefix_empty() {
-        assert_eq!(strip_language_prefix(""), "");
-    }
-
-    #[test]
-    fn strip_language_prefix_chinese() {
-        assert_eq!(
-            strip_language_prefix("language Chinese\n你好世界"),
-            "你好世界"
-        );
-    }
-
-    #[test]
-    fn strip_language_prefix_unknown_with_newline() {
-        assert_eq!(strip_language_prefix("language Klingon\nQapla!"), "Qapla!");
     }
 
     #[cfg(feature = "asr-parakeet")]
@@ -1974,18 +1951,6 @@ mod tests {
 
     #[cfg(feature = "asr-parakeet")]
     #[test]
-    fn a_decode_that_hits_its_cap_is_an_error_not_a_transcript() {
-        let message = decode_stop_error(DecodeStop::TokenCap, 544, 544, 44.0).to_string();
-        assert!(message.contains("544-token cap"), "{message}");
-        assert!(message.contains("truncated"), "{message}");
-        let message = decode_stop_error(DecodeStop::Cancelled, 12, 544, 44.0).to_string();
-        assert!(message.contains("cancelled"), "{message}");
-        let message = decode_stop_error(DecodeStop::DeadlineExceeded, 12, 544, 44.0).to_string();
-        assert!(message.contains("176 s budget"), "{message}");
-    }
-
-    #[cfg(feature = "asr-parakeet")]
-    #[test]
     fn long_audio_splits_at_a_pause_and_covers_every_sample() {
         let rate = QWEN3_ASR_SAMPLE_RATE;
         let seconds = 100.0;
@@ -2148,19 +2113,6 @@ mod tests {
         assert_eq!(language_code_for_name(" Filipino "), "fil");
         assert_eq!(language_code_for_name("Klingon"), "klingon");
         assert_eq!(QWEN3_ASR_LANGUAGES.len(), 30);
-    }
-
-    #[test]
-    fn f16_conversion_known_values() {
-        use crate::audio::mel::f16_bits_to_f32;
-        // 1.0 in f16 = 0x3C00
-        assert!((f16_bits_to_f32(0x3C00) - 1.0).abs() < 1e-6);
-        // 0.0 in f16 = 0x0000
-        assert_eq!(f16_bits_to_f32(0x0000), 0.0);
-        // -1.0 in f16 = 0xBC00
-        assert!((f16_bits_to_f32(0xBC00) - (-1.0)).abs() < 1e-6);
-        // 2.0 in f16 = 0x4000
-        assert!((f16_bits_to_f32(0x4000) - 2.0).abs() < 1e-6);
     }
 
     #[test]

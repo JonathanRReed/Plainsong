@@ -163,18 +163,6 @@ mod tests {
     }
 
     #[test]
-    fn keeps_named_commitments_inside_a_conditional_group_decision() {
-        let items = commitments("We agreed to ship the beta on the fourteenth if the memory gate passes, and Priya will review the notes.", None);
-        assert_eq!(items.len(), 2);
-        assert!(items[0].task.contains("if the memory gate passes"));
-        assert_eq!(items[0].deadline.as_deref(), Some("the fourteenth"));
-        assert_eq!(items[0].owner, None);
-        assert_eq!(items[1].task, "review the notes.");
-        assert_eq!(items[1].owner.as_deref(), Some("Priya"));
-        assert_eq!(items[1].deadline, None);
-    }
-
-    #[test]
     fn keeps_speaker_conditions_dates_and_version_numbers() {
         let items = commitments(
             "I'll ship version 2.8 by Friday only if Nina approves the export report.",

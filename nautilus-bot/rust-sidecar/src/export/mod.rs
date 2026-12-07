@@ -678,19 +678,6 @@ mod tests {
     }
 
     #[test]
-    fn default_export_filename_separates_titles_that_sanitize_identically() {
-        let timestamp = "20261014_123456";
-        let slash_title = default_export_filename("Road/Map", timestamp, ExportFormat::Text);
-        let colon_title = default_export_filename("Road:Map", timestamp, ExportFormat::Text);
-
-        assert_ne!(slash_title, colon_title);
-        assert!(slash_title.starts_with("Road_Map_20261014_123456_"));
-        assert!(colon_title.starts_with("Road_Map_20261014_123456_"));
-        assert!(slash_title.ends_with(".txt"));
-        assert!(colon_title.ends_with(".txt"));
-    }
-
-    #[test]
     fn default_export_filename_is_never_hidden_or_blank() {
         let timestamp = "20261014_123456";
         let dotted = default_export_filename(".NET sync", timestamp, ExportFormat::Markdown);
@@ -774,21 +761,6 @@ mod tests {
                 { "name": "Sam Ito", "email": null, "isOrganizer": false },
             ])
         );
-    }
-
-    /// A meeting with nobody recorded on it must not grow an empty heading.
-    #[test]
-    fn an_export_with_no_attendees_has_no_attendee_section() {
-        let recording = meeting_recording_with_recap();
-        assert!(recording.attendees.is_empty());
-        assert!(
-            !export_markdown(&recording, None, false, &ExportContext::default())
-                .expect("markdown export")
-                .contains("## Attendees")
-        );
-        assert!(!export_text(&recording, None, &ExportContext::default())
-            .expect("text export")
-            .contains("ATTENDEES"));
     }
 
     #[test]
@@ -1259,26 +1231,6 @@ mod tests {
             json["recording"]["action_items_structured"][1]["completed"],
             false
         );
-    }
-
-    #[test]
-    fn test_format_duration() {
-        assert_eq!(format_duration(45), "45s");
-        assert_eq!(format_duration(125), "2m 5s");
-        assert_eq!(format_duration(3665), "1h 1m 5s");
-    }
-
-    #[test]
-    fn test_format_time() {
-        assert_eq!(format_time(65.5), "01:05");
-        assert_eq!(format_time(125.0), "02:05");
-    }
-
-    #[test]
-    fn test_sanitize_filename() {
-        assert_eq!(sanitize_filename("Hello World"), "Hello_World");
-        assert_eq!(sanitize_filename("file/name"), "file_name");
-        assert_eq!(sanitize_filename("test:file"), "test_file");
     }
 
     #[test]

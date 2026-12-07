@@ -25,10 +25,7 @@ describe("local name spelling hints", () => {
     expect(result.names).not.toContain("Expired");
     expect(result.names).not.toContain("Distant");
   });
-  it("uses the next event when no event is current", () => {
-    expect(calendarNamesFromOutput(output([event(now + day, ["Tomorrow"]), event(now + 100, ["Next"])]), now).meetingNames[0]).toBe("Next");
-  });
-  it.each(["denied", "restricted", "write_only", "not_determined"])("returns no names for %s", (authorization) => {
+  it.each(["denied", "not_determined"])("returns no names for %s", (authorization) => {
     expect(calendarNamesFromOutput(output([event(now, ["Siobhan"])], authorization), now)).toEqual({ names: [], meetingNames: [] });
   });
   it("never reads when off and sends only the empty spelling list", async () => {

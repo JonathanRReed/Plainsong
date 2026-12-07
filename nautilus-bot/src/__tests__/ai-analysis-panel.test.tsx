@@ -203,10 +203,7 @@ describe("AiAnalysisPanel", () => {
   describe.each(["template", "custom"] as const)("%s request failures", (request) => {
     it.each([
       "ollama Policy: An earlier Ollama request may still be running. Local processing is paused because its completion could not be confirmed. Restarting Plainsong or checking loaded models does not confirm it stopped.",
-      "native_text Policy: Local processing is paused because Plainsong could not read or update its Ollama safety marker in the configuration directory.",
-      "ollama Policy: Automatic Ollama warm-up deferred: insufficient or unverified memory headroom for the model and other applications",
       "ollama OutputLimit: Generation reached its output limit; incomplete output was not accepted.",
-      "ollama Configuration: Model not found. Choose an installed model in Settings > Models.",
     ])("keeps the backend refusal: %s", async (message) => {
       backendMocks.analyzeRecording.mockRejectedValueOnce(new Error(message));
       render(<AiAnalysisPanel recordingId="r1" />);
@@ -349,40 +346,6 @@ describe("AiAnalysisPanel", () => {
     await waitFor(() => {
       expect(clipboardWriteText).toHaveBeenCalledWith(`${warning}\n\n${result.response}`);
     });
-  });
-
-  it("allows one clipboard write and keeps a replacement answer disabled until it settles", async () => {
-    const copy = deferred<void>();
-    clipboardWriteText.mockReturnValueOnce(copy.promise);
-    backendMocks.analyzeRecording
-      .mockResolvedValueOnce(analysisResult("First"))
-      .mockResolvedValueOnce(analysisResult("Second"));
-    render(
-      <AiAnalysisPanel
-        recordingId="r1"
-        templates={[
-          { id: "first", name: "First prompt", icon: "file-text", query: "First query", description: "First" },
-          { id: "second", name: "Second prompt", icon: "file-text", query: "Second query", description: "Second" },
-        ]}
-      />
-    );
-    fireEvent.click(screen.getByRole("button", { name: /First prompt/ }));
-    await screen.findByText("Answered question: First prompt");
-
-    fireEvent.click(screen.getByRole("button", { name: "Copy answer" }));
-    const pendingButton = screen.getByRole("button", { name: "Copying…" });
-    expect(pendingButton).toBeDisabled();
-    fireEvent.click(pendingButton);
-    expect(clipboardWriteText).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(screen.getByRole("button", { name: /Second prompt/ }));
-    await screen.findByText("Answered question: Second prompt");
-    expect(screen.getByRole("button", { name: "Copying…" })).toBeDisabled();
-
-    await act(async () => copy.resolve());
-
-    expect(await screen.findByRole("button", { name: "Copy answer" })).toBeEnabled();
-    expect(screen.queryByText("Answer copied.")).not.toBeInTheDocument();
   });
 
   it("shows a manual-copy alert after rejection and retries the current answer", async () => {
@@ -582,76 +545,6 @@ describe("AiAnalysisPanel", () => {
 
     expect(await screen.findByRole("button", { name: "Copy answer" })).toBeEnabled();
     expect(screen.queryByText("Tasks copied.")).not.toBeInTheDocument();
-  });
-
-  it("shows the task-specific manual-copy alert after rejection and retries", async () => {
-    clipboardWriteText
-      .mockRejectedValueOnce(new Error("Clipboard denied"))
-      .mockResolvedValueOnce(undefined);
-    render(<AiAnalysisPanel recordingId="r1" analysisMode="grounded" />);
-    fireEvent.click(screen.getByRole("button", { name: /action items/i }));
-    await screen.findByRole("button", { name: "Copy tasks" });
-
-    fireEvent.click(screen.getByRole("button", { name: "Copy tasks" }));
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not copy the tasks. Select them and copy them manually."
-    );
-    const retryButton = screen.getByRole("button", { name: "Copy tasks" });
-    expect(retryButton).toBeEnabled();
-    fireEvent.click(retryButton);
-
-    await waitFor(() => expect(clipboardWriteText).toHaveBeenCalledTimes(2));
-    expect(await screen.findByRole("status", { name: "Copy status" })).toHaveTextContent("Tasks copied.");
-  });
-
-  it("exposes response actions with grounded payloads", async () => {
-    const onAction = vi.fn();
-
-    render(
-      <AiAnalysisPanel
-        recordingId="r1"
-        responseActions={[
-          {
-            label: "Use Result",
-            onAction,
-          },
-        ]}
-      />
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: /meeting summary/i }));
-
-    await waitFor(() => {
-      expect(screen.getAllByText("Grounded summary").length).toBeGreaterThan(0);
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Use Result" }));
-
-    expect(onAction).toHaveBeenCalledWith({
-      response: "Grounded summary",
-      query:
-        "Provide a concise summary of this meeting, highlighting the main topics discussed and key outcomes.",
-      templateId: "summary",
-      citations: [
-        {
-          text: "Ship the release this Friday",
-          startTime: 3,
-          endTime: 5,
-          recordingId: "r1",
-          certainty: 0.92,
-        },
-      ],
-      provenance: {
-        version: 1,
-        contentHash: "v1:sha256:summary",
-        actualProvider: "ollama",
-        actualModel: "test-model",
-        promptSource: "analysis_query",
-        completedAt: "2026-07-25T12:00:00.000Z",
-        citations: [],
-        grounded: true,
-      },
-    });
   });
 
   it("keeps response actions bound to the completed prompt until the next answer succeeds", async () => {

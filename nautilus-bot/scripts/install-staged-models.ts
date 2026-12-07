@@ -58,8 +58,8 @@ const STAGED_TRANSCRIBE_CPP_MODEL_IDS = ["fluid-speech-mini-q8_0", "underdog-bar
  * `diarization_models_dir()` adds. The unit test holds these to the Rust
  * source.
  */
-export const MODELS_ROOT_SEGMENTS = ["Plainsong", "models"] as const;
-export const DIARIZATION_DIR = "diarization";
+const MODELS_ROOT_SEGMENTS = ["Plainsong", "models"] as const;
+const DIARIZATION_DIR = "diarization";
 
 export interface PinnedFile {
   fileName: string;
@@ -125,7 +125,7 @@ function structLiterals(source: string, typeName: string): string[] {
  * The pyannote community-1 bundle as `download/mod.rs` pins it: the
  * directory name under `models/diarization/` and each file's name and digest.
  */
-export function parseCommunity1BundlePins(downloadModSource: string): {
+function parseCommunity1BundlePins(downloadModSource: string): {
   dirName: string;
   files: PinnedFile[];
 } {
@@ -156,7 +156,7 @@ export interface TranscribeCppModelPins {
  * model directory under `models/`, each GGUF from MODEL_SPECS, and the
  * LICENSE/NOTICE files `auxiliary_specs_for` returns for it.
  */
-export function parseTranscribeCppPins(
+function parseTranscribeCppPins(
   transcribeCppSource: string,
   modelIds: readonly string[],
 ): { dirName: string; models: TranscribeCppModelPins[] } {
@@ -227,12 +227,12 @@ export function parseTranscribeCppPins(
 }
 
 /** `<data-dir>/Plainsong/models`, matching `crate::paths::data_dir()` + joins. */
-export function modelsRootFor(dataDir: string): string {
+function modelsRootFor(dataDir: string): string {
   return path.join(dataDir, ...MODELS_ROOT_SEGMENTS);
 }
 
 /** Every copy the install makes, in a stable order. */
-export function planInstall(options: {
+function planInstall(options: {
   dataDir: string;
   stagingDir: string;
   community1: ReturnType<typeof parseCommunity1BundlePins>;
@@ -280,7 +280,7 @@ export interface CliOptions {
   dryRun: boolean;
 }
 
-export function parseCliArgs(argv: readonly string[], cwd: string = process.cwd()): CliOptions {
+function parseCliArgs(argv: readonly string[], cwd: string = process.cwd()): CliOptions {
   let dataDir: string | null = null;
   let stagingDir = DEFAULT_STAGING_DIR;
   let dryRun = false;

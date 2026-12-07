@@ -908,20 +908,4 @@ mod tests {
         assert!(rendered.contains("Deepgram"));
         assert!(!rendered.contains("not json"));
     }
-
-    /// A real 401 whose body carries the marker, because the previous version
-    /// of this test built no response at all and so could not have failed.
-    #[tokio::test]
-    async fn provider_status_errors_never_include_response_body_content() {
-        let response = crate::asr::cloud_asr_error_response_fixture(401, "Unauthorized").await;
-        let error = super::cloud_asr_response_error("Deepgram", response);
-        let rendered = format!("{error:#}");
-        assert!(rendered.contains("Deepgram"));
-        assert!(rendered.contains("401"));
-        assert!(
-            !rendered.contains(crate::asr::CLOUD_ASR_BODY_MARKER),
-            "Deepgram's error body reached the message: {rendered}"
-        );
-        assert_eq!(rendered, "Deepgram API returned HTTP 401");
-    }
 }

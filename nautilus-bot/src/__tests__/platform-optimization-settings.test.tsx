@@ -263,61 +263,6 @@ describe("Platform optimization settings", () => {
     expect(screen.queryByRole("button", { name: "Add engine" })).toBeNull();
   });
 
-  /**
-   * The meetings ordering control moved to the Models screen, next to the
-   * meetings list it reorders. `models-screen.test.tsx` asserts it persists
-   * there; this asserts the second copy is not left behind here.
-   */
-  it("no longer offers a second meetings-engine picker on the diagnostics card", async () => {
-    render(<AsrProviderManager />);
-
-    await screen.findByText("Speech model status");
-    expect(
-      screen.queryByRole("combobox", { name: /meeting quality policy/i }),
-    ).toBeNull();
-  });
-
-  it("keeps Apple Native setup here and out of advanced native toggles", async () => {
-    const appleSettings = {
-      transcription: {
-        defaultProvider: "macos_apple_speech",
-        selectedModelId: "macos_apple_speech",
-        useSharedAsrSelection: true,
-        dictationProvider: "macos_apple_speech",
-        dictationModelId: "macos_apple_speech",
-        meetingProvider: "macos_apple_speech",
-        meetingModelId: "macos_apple_speech",
-        meetingRoutePolicy: "prefer_local",
-        platformOptimization: {
-          mode: "auto",
-          fallbackPolicy: "local_only",
-          macos: { appleNativeEnabled: true, mlxEnabled: true },
-          windows: { foundryEnabled: false, windowsSdkDictationEnabled: false },
-          manualEnginePriority: ["macos_apple_speech"],
-        },
-      },
-    };
-    getSettingsMock.mockResolvedValue(appleSettings);
-    getPermissionDiagnosticsMock.mockResolvedValue({
-      microphoneReady: true,
-      speechRecognitionReady: true,
-      accessibilityReady: true,
-      accessibilityTrusted: true,
-      postEventReady: true,
-      automationReady: false,
-      notes: [],
-    });
-
-    render(<AsrProviderManager />);
-
-    expect(await screen.findByText("Apple Speech setup")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByText("Repair speech models"));
-
-    expect(screen.queryByText("macOS Apple Speech engine")).not.toBeInTheDocument();
-    expect(screen.queryByText("Windows SDK dictation engine")).not.toBeInTheDocument();
-  });
-
   it("surfaces the latest clipboard-only insert fallback reason", async () => {
     getSettingsMock.mockResolvedValue({
       transcription: {

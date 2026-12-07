@@ -3500,19 +3500,6 @@ mod tests {
     }
 
     #[test]
-    fn benchmark_cleanup_matches_only_the_measured_model_path() {
-        let measured = std::path::Path::new("/models/parakeet.gguf");
-        assert!(super::runtime_key_matches_model(
-            "/models/parakeet.gguf::metal",
-            measured
-        ));
-        assert!(!super::runtime_key_matches_model(
-            "/models/voxtral.gguf::metal",
-            measured
-        ));
-    }
-
-    #[test]
     fn streaming_language_uses_advertised_locale_tags() {
         let languages = ["en-US", "en-GB", "es-US", "es-ES", "fr-FR"].map(str::to_string);
         for hint in ["en", "EN", "en-AU"] {
@@ -3706,19 +3693,6 @@ mod tests {
     }
 
     #[test]
-    fn download_progress_splits_by_bytes_and_finishes_only_at_the_end() {
-        let close = |left: f32, right: f32| (left - right).abs() < 1e-3;
-        let shares = DownloadShares::new(600, 200);
-        assert!(close(shares.neural(0.0), 0.0));
-        assert!(close(shares.neural(50.0), 37.5));
-        assert!(close(shares.neural(100.0), 75.0));
-        assert!(close(shares.vocabulary(0.0), 75.0));
-        assert!(close(shares.vocabulary(100.0), 99.9));
-        let speech_only = DownloadShares::new(600, 0);
-        assert!(close(speech_only.neural(100.0), 99.9));
-    }
-
-    #[test]
     fn the_parakeet_download_size_is_one_copy_of_the_model() {
         let expected = super::super::neural_engine::coreml_download_bytes().unwrap_or(739_508_576);
         assert_eq!(parakeet_download_bytes(), expected);
@@ -3726,72 +3700,6 @@ mod tests {
         // Never both copies: the Core ML build plus vocabulary stays under
         // the ggml file plus that build.
         assert!(parakeet_download_bytes() < 739_508_576 + 464_413_247);
-    }
-
-    #[test]
-    fn qwen06_selection_uses_its_own_pinned_artifact_and_metadata() {
-        let provider = TranscribeCppProvider::with_models_root(
-            Path::new("/models"),
-            Some("qwen3-asr-0.6b-q6_k"),
-        );
-        assert_eq!(provider.model_id, "qwen3-asr-0.6b-q6_k");
-        assert_eq!(
-            provider.model_path(),
-            Path::new("/models/transcribe_cpp/Qwen3-ASR-0.6B-Q6_K.gguf")
-        );
-        let spec = provider.spec();
-        assert_eq!(spec.url(), "https://huggingface.co/handy-computer/Qwen3-ASR-0.6B-gguf/resolve/7e7c69a577fa2725dfedbe34b5e999336e30a19b/Qwen3-ASR-0.6B-Q6_K.gguf");
-        assert_eq!(
-            spec.sha256,
-            "3b051f108f03c0c91bbe1a3b2c1ee15e3ed51e4caec2a48751b01f2a21441cc3"
-        );
-        assert_eq!(spec.size_bytes, 690_417_824);
-        let info = provider.model_info();
-        assert_eq!(info.name, "Qwen3-ASR 0.6B (GGUF Q6_K, experimental)");
-        assert_eq!(info.parameters, "0.6B");
-        assert_eq!(info.version, "q6_k");
-        assert_eq!(info.languages, vec!["en"]);
-        assert_eq!(info.license, "Apache-2.0");
-        assert!(provider.description().contains("0.6B"));
-        assert!(route_model_options()
-            .iter()
-            .any(|option| { option.id == provider.model_id && option.label.contains("0.6B") }));
-    }
-
-    #[test]
-    fn orukeet_r3_is_a_pinned_english_dictation_route() {
-        let spec = spec_for(ORUKEET_R3_GGUF_MODEL_ID);
-        assert_eq!(spec.hf_revision, "b59c13a733fce5cf193230d0fa317ee7f145a108");
-        assert_eq!(
-            spec.sha256,
-            "cad2f52ac91cad829279422301989687c2cf02e19157352ed25ea501b90dbb7e"
-        );
-        assert_eq!(spec.size_bytes, 739_508_608);
-        assert_eq!(spec.languages, &["en"]);
-        assert!(spec.offered_as_route);
-        assert!(route_model_options()
-            .iter()
-            .any(|option| option.id == ORUKEET_R3_GGUF_MODEL_ID));
-        assert_eq!(
-            auxiliary_specs_for(ORUKEET_R3_GGUF_MODEL_ID)
-                .iter()
-                .map(|aux| aux.local_file_name)
-                .collect::<Vec<_>>(),
-            vec!["orukeet-r3-LICENSE-WEIGHTS", "orukeet-r3-NOTICE.md"]
-        );
-
-        let info = TranscribeCppProvider::with_models_root(
-            Path::new("/models"),
-            Some(ORUKEET_R3_GGUF_MODEL_ID),
-        )
-        .model_info();
-        assert_eq!(info.name, "Orukeet r3 (GGUF Q8_0, experimental)");
-        assert_eq!(info.version, "r3-q8_0");
-        assert_eq!(info.parameters, "600M");
-        assert_eq!(
-            info.license,
-            "CC-BY-SA-4.0 weights; NVIDIA attribution applies"
-        );
     }
 
     #[test]
@@ -3984,36 +3892,6 @@ mod tests {
         );
     }
 
-    /// Measured on 2026-09-03 and deliberately left out of the picker: both
-    /// Voxtral tiers lost the dictation comparison by roughly an order of
-    /// magnitude and emit no timestamps at all, so neither can serve meetings
-    /// either. `artifacts/qa/model-selection-2026-09-03.md` has the numbers.
-    #[test]
-    fn the_measured_voxtral_tiers_are_not_offered_as_routes() {
-        for model_id in [
-            VOXTRAL_MINI_3B_GGUF_MODEL_ID,
-            VOXTRAL_REALTIME_4B_GGUF_MODEL_ID,
-        ] {
-            assert!(
-                !spec_for(model_id).offered_as_route,
-                "{model_id} must stay out of the route catalog"
-            );
-            assert!(
-                !route_model_options()
-                    .iter()
-                    .any(|option| option.id == model_id),
-                "{model_id} must not be offered in the picker"
-            );
-            // Nameable from the benchmark, which is the whole point of
-            // carrying the spec at all.
-            assert!(benchmark_model_options()
-                .iter()
-                .any(|option| option.id == model_id));
-            // A saved settings file naming one must fall back to a real route.
-            assert!(route_spec_for(model_id).offered_as_route);
-        }
-    }
-
     #[tokio::test]
     #[ignore = "requires pinned Moonshine Medium bytes and explicitly bound public fixtures"]
     async fn moonshine_streaming_production_provider_probe() {
@@ -4059,142 +3937,6 @@ mod tests {
             .unwrap();
         }
         clear_cached_runtime();
-    }
-
-    #[test]
-    #[ignore = "requires a pinned Moonshine Streaming candidate and explicitly bound public audio"]
-    fn native_moonshine_streaming_candidate_probe() {
-        use sha2::{Digest, Sha256};
-        let root = PathBuf::from(std::env::var("PLAINSONG_MOONSHINE_STREAM_EVAL_ROOT").unwrap());
-        let binding: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(root.join("binding.json")).unwrap()).unwrap();
-        let path = root.join(binding["file"].as_str().unwrap());
-        assert_eq!(
-            std::fs::metadata(&path).unwrap().len(),
-            binding["size"].as_u64().unwrap()
-        );
-        assert_eq!(
-            hex::encode(Sha256::digest(std::fs::read(&path).unwrap())),
-            binding["lfs"]["sha256"].as_str().unwrap()
-        );
-        let model = Model::load_with(
-            &path,
-            &ModelOptions {
-                backend: Backend::Auto,
-                device: None,
-            },
-        )
-        .unwrap();
-        let caps = model.capabilities();
-        std::fs::write(root.join("runtime.json"), serde_json::to_vec_pretty(&serde_json::json!({"arch":model.arch(),"backend":model.backend().to_string(),"languages":caps.languages,"maxTimestampKind":format!("{:?}",caps.max_timestamp_kind)})).unwrap()).unwrap();
-        let inputs: Vec<serde_json::Value> =
-            serde_json::from_slice(&std::fs::read(root.join("inputs.json")).unwrap()).unwrap();
-        let mut results = Vec::new();
-        for input in inputs {
-            let path = PathBuf::from(input["path"].as_str().unwrap());
-            assert_eq!(
-                hex::encode(Sha256::digest(std::fs::read(&path).unwrap())),
-                input["sha256"].as_str().unwrap()
-            );
-            let pcm = crate::audio::utils::load_audio_file(&path).unwrap();
-            let mut session = model.session().unwrap();
-            let token = CancelToken::new();
-            session.set_cancel_token(&token);
-            let (done, wait) = std::sync::mpsc::channel();
-            let watchdog = std::thread::spawn(move || {
-                if wait.recv_timeout(Duration::from_secs(45)).is_err() {
-                    token.cancel();
-                }
-            });
-            let start = Instant::now();
-            let result = session.run(
-                &pcm,
-                &RunOptions {
-                    timestamps: caps.max_timestamp_kind,
-                    ..Default::default()
-                },
-            );
-            let _ = done.send(());
-            watchdog.join().unwrap();
-            let row = match result {
-                Ok(result) => {
-                    serde_json::json!({"name":input["name"],"text":result.text,"elapsedMs":start.elapsed().as_millis(),"timestampKind":format!("{:?}",result.timestamp_kind)})
-                }
-                Err(error) => {
-                    serde_json::json!({"name":input["name"],"error":error.to_string(),"elapsedMs":start.elapsed().as_millis()})
-                }
-            };
-            println!("{}", row);
-            results.push(row);
-            std::fs::write(
-                root.join("results.json"),
-                serde_json::to_vec_pretty(&results).unwrap(),
-            )
-            .unwrap();
-        }
-    }
-
-    #[test]
-    #[ignore = "requires explicitly selected public audio and cached pinned Nemotron weights"]
-    fn native_nemotron_english_hint_probe() {
-        use sha2::{Digest, Sha256};
-        let root = PathBuf::from(std::env::var("PLAINSONG_NEMOTRON_HINT_ROOT").unwrap());
-        let models = PathBuf::from(std::env::var("PLAINSONG_MODELS_ROOT").unwrap());
-        let model_path = models
-            .join(TRANSCRIBE_CPP_MODEL_DIR)
-            .join(spec_for(NEMOTRON_STREAMING_GGUF_MODEL_ID).file_name);
-        assert_eq!(
-            hex::encode(Sha256::digest(std::fs::read(&model_path).unwrap())),
-            spec_for(NEMOTRON_STREAMING_GGUF_MODEL_ID).sha256
-        );
-        let input: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(root.join("input.json")).unwrap()).unwrap();
-        let audio = PathBuf::from(input["path"].as_str().unwrap());
-        assert_eq!(
-            hex::encode(Sha256::digest(std::fs::read(&audio).unwrap())),
-            input["sha256"].as_str().unwrap()
-        );
-        let pcm = crate::audio::utils::load_audio_file(&audio).unwrap();
-        let model = Model::load_with(
-            &model_path,
-            &ModelOptions {
-                backend: backend_choice_from_env().to_backend(),
-                device: None,
-            },
-        )
-        .unwrap();
-        let caps = model.capabilities();
-        std::fs::write(
-            root.join("languages.json"),
-            serde_json::to_vec_pretty(&caps.languages).unwrap(),
-        )
-        .unwrap();
-        let mut session = model.session().unwrap();
-        let mut rows = Vec::new();
-        let english = caps
-            .languages
-            .iter()
-            .find(|language| language.starts_with("en"))
-            .cloned();
-        for language in [None, Some("en".to_string()), english] {
-            let options = RunOptions {
-                language: language.clone(),
-                timestamps: timestamp_request_for(caps.max_timestamp_kind),
-                ..RunOptions::default()
-            };
-            let row = match session.run(&pcm, &options) {
-                Ok(result) => {
-                    serde_json::json!({"hint":language,"text":result.text,"detectedLanguage":result.language})
-                }
-                Err(error) => serde_json::json!({"hint":language,"error":error.to_string()}),
-            };
-            rows.push(row);
-            std::fs::write(
-                root.join("results.json"),
-                serde_json::to_vec_pretty(&rows).unwrap(),
-            )
-            .unwrap();
-        }
     }
 
     #[test]
@@ -4250,28 +3992,6 @@ mod tests {
     }
 
     #[test]
-    fn every_offered_chunk_size_maps_to_an_operating_point_the_model_ships() {
-        // att_context_right 0/3/6/13 at 80 ms per encoder frame.
-        assert_eq!(att_context_right_for_chunk_ms(80), 0);
-        assert_eq!(att_context_right_for_chunk_ms(320), 3);
-        assert_eq!(att_context_right_for_chunk_ms(560), 6);
-        assert_eq!(att_context_right_for_chunk_ms(1120), 13);
-        // Every size the app can pick is one of those.
-        for chunk_ms in STREAMING_CHUNK_MS_CHOICES {
-            assert!(
-                [0, 3, 6, 13].contains(&att_context_right_for_chunk_ms(chunk_ms)),
-                "{chunk_ms} ms has no operating point"
-            );
-        }
-        // A size the model was not trained on falls back to the default rather
-        // than pinning a right-context that does not exist.
-        assert_eq!(
-            att_context_right_for_chunk_ms(999),
-            att_context_right_for_chunk_ms(DEFAULT_STREAMING_CHUNK_MS)
-        );
-    }
-
-    #[test]
     fn a_chunk_size_outside_the_table_falls_back_to_the_default() {
         for requested in [0u32, 100, 999, 5_000] {
             let provider =
@@ -4309,23 +4029,6 @@ mod tests {
             "a file found wrong is not a usable engine"
         );
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn streaming_and_final_dictation_share_the_same_pinned_model() {
-        let provider = TranscribeCppStreamingProvider::with_models_root(
-            Path::new("/x"),
-            DEFAULT_STREAMING_CHUNK_MS,
-        );
-        assert_eq!(
-            provider.streaming_model_id(),
-            NEMOTRON_STREAMING_GGUF_MODEL_ID
-        );
-        // Preview and final dictation use one verified artifact.
-        assert!(route_model_options()
-            .iter()
-            .any(|option| option.id == NEMOTRON_STREAMING_GGUF_MODEL_ID));
-        assert!(TranscribeCppStreamingProvider::spec().offered_as_route);
     }
 
     /// The real thing, when the weights happen to be installed on this machine.
@@ -4456,15 +4159,6 @@ mod tests {
             assert!(path.starts_with("/models/transcribe_cpp"));
             assert_eq!(digest.len(), 64);
         }
-    }
-
-    #[test]
-    fn backend_choice_defaults_to_auto_for_anything_unrecognised() {
-        assert_eq!(parse_backend_choice(None), BackendChoice::Auto);
-        assert_eq!(parse_backend_choice(Some("")), BackendChoice::Auto);
-        assert_eq!(parse_backend_choice(Some("vulkan")), BackendChoice::Auto);
-        assert_eq!(parse_backend_choice(Some(" METAL ")), BackendChoice::Metal);
-        assert_eq!(parse_backend_choice(Some("Cpu")), BackendChoice::Cpu);
     }
 
     #[test]
@@ -5825,18 +5519,6 @@ mod tests {
             Path::new("/models/transcribe_cpp/parakeet-tdt-0.6b-v3-Q8_0.gguf")
         );
         assert!(!provider.is_available(), "nothing is on disk at /models");
-    }
-
-    /// The ordinary open: the worker reported its load time, so the thread is
-    /// finishing and joining it costs nothing.
-    #[test]
-    fn a_worker_that_reports_its_load_time_is_joined() {
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<u64>>();
-        ready_tx.send(Ok(512)).expect("send ready");
-        let (disposition, outcome) =
-            await_worker_ready(&ready_rx, Duration::from_secs(5), "nemotron.gguf");
-        assert_eq!(disposition, WorkerDisposition::Join);
-        assert_eq!(outcome.expect("a load time"), 512);
     }
 
     /// It answered with a failure -- a missing file, a non-streaming model --

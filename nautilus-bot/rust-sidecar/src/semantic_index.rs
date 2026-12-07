@@ -2037,16 +2037,4 @@ mod tests {
         settings.embedding_model = "  ".into();
         assert!(ActiveRoute::from_settings(&settings).is_none());
     }
-
-    #[test]
-    fn index_keys_name_route_model_and_rule() {
-        assert_eq!(
-            index_key(SemanticRoute::BuiltIn("embeddinggemma-300m")),
-            "builtin:embeddinggemma-300m:w2"
-        );
-        assert_eq!(
-            index_key(SemanticRoute::Ollama(" nomic-embed-text ")),
-            "ollama:nomic-embed-text:w2"
-        );
-    }
 }

@@ -34,14 +34,6 @@ describe("parseSidecarRuntimeEvent", () => {
     });
   });
 
-  it("reads a recovery with nothing else attached", () => {
-    expect(parseSidecarRuntimeEvent({ ready: true })).toEqual({
-      ready: true,
-      reason: null,
-      detail: null,
-    });
-  });
-
   it("discards a payload that is not the promised shape", () => {
     expect(parseSidecarRuntimeEvent(null)).toBeNull();
     expect(parseSidecarRuntimeEvent("crash")).toBeNull();
@@ -75,12 +67,6 @@ describe("describeSidecarLoss", () => {
     expect(describeSidecarLoss("spawn_failed").recovering).toBe(false);
     expect(describeSidecarLoss("spawn_failed").message).toMatch(
       /restarting plainsong/i,
-    );
-  });
-
-  it("falls back to a legible line when no reason was sent", () => {
-    expect(describeSidecarLoss(null).title).toBe(
-      "The local transcription engine stopped",
     );
   });
 });

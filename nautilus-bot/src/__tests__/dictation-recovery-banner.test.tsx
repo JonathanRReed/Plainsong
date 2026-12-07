@@ -21,14 +21,6 @@ describe("Recover last dictation", () => {
     Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => undefined) } });
   });
 
-  it("shows nothing when no dictation was left unfinished", async () => {
-    mocks.invoke.mockResolvedValue(null);
-    await act(async () => {
-      render(<DictationRecoveryBanner />);
-    });
-    expect(screen.queryByText("Recover last dictation")).not.toBeInTheDocument();
-  });
-
   it("offers a failed live dictation immediately without restarting", async () => {
     mocks.invoke.mockResolvedValue(null);
     await act(async () => { render(<DictationRecoveryBanner />); });

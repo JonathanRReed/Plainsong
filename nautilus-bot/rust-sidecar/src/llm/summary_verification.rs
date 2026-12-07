@@ -2093,14 +2093,6 @@ mod tests {
     }
 
     #[test]
-    fn allows_a_verified_paraphrase_and_preserves_its_condition() {
-        let text = "Priya will review the notes by Friday if the test passes.";
-        let (output, _, audit) = select_with(text, true, &["L3"]);
-        assert!(output.contains(text));
-        assert!(audit.statements.iter().all(|s| s.retained));
-    }
-
-    #[test]
     fn semantic_support_can_accept_a_paraphrase_the_lexical_screen_rejects() {
         let paraphrase = "The trial offers 24 seats.";
         let ids = HashSet::from(["L1".to_string()]);

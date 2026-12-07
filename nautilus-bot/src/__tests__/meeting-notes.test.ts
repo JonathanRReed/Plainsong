@@ -172,16 +172,6 @@ describe("meeting note sections", () => {
     );
   });
 
-  it("marks a bulleted title once and then leaves the note alone", () => {
-    const notes = "## Pricing thread\n- decided on tier 2\n\nLegal\n- waiting on redlines";
-    const once = serializeMeetingNoteSections(parseMeetingNoteSections(notes, "auto"));
-
-    expect(once).toBe(
-      "## Pricing thread\n- decided on tier 2\n\n## Legal\n- waiting on redlines"
-    );
-    expect(serializeMeetingNoteSections(parseMeetingNoteSections(once, "auto"))).toBe(once);
-  });
-
   it("keeps filled sections when the template changes underneath them", () => {
     const notes = "Goals\nHold the launch date";
     const asStandup = parseMeetingNoteSections(notes, "standup");

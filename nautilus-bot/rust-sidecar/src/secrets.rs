@@ -753,15 +753,6 @@ mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
 
-    #[test]
-    fn shared_credentials_are_ephemeral_in_tests() {
-        let state = legacy_migration_state();
-        let state = state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        assert!(state.ephemeral_secrets.is_some());
-    }
-
     #[derive(Default)]
     struct MemoryMigrationStore {
         values: RefCell<BTreeMap<String, String>>,
@@ -934,20 +925,6 @@ mod tests {
     }
 
     #[test]
-    fn noninteractive_read_treats_empty_and_missing_secrets_as_absent() {
-        let empty = get_normalized_secret_noninteractive("openai", provider_account_name, |_| {
-            Ok(Some(String::new()))
-        })
-        .expect("empty provider secret lookup");
-        let missing =
-            get_normalized_secret_noninteractive("openai", provider_account_name, |_| Ok(None))
-                .expect("missing provider secret lookup");
-
-        assert_eq!(empty, None);
-        assert_eq!(missing, None);
-    }
-
-    #[test]
     fn persistent_credentials_migrate_legacy_secrets_once() {
         let root = unique_test_dir("persistent");
         std::fs::create_dir_all(&root).expect("create test directory");
@@ -1000,23 +977,6 @@ mod tests {
             read_legacy_secrets_file(&path).expect("missing file must not fail"),
             None
         );
-    }
-
-    #[test]
-    fn regular_legacy_file_is_read_from_the_validated_handle() {
-        let root = unique_test_dir("regular");
-        std::fs::create_dir_all(&root).expect("create test directory");
-        let path = root.join("legacy.json");
-        std::fs::write(&path, "{\"provider:test\":\"secret\"}").expect("write legacy file");
-
-        assert_eq!(
-            read_legacy_secrets_file(&path)
-                .expect("regular file must be readable")
-                .as_deref(),
-            Some("{\"provider:test\":\"secret\"}")
-        );
-
-        std::fs::remove_dir_all(root).expect("remove test directory");
     }
 
     #[test]

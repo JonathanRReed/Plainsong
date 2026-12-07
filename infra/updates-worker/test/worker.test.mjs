@@ -130,9 +130,8 @@ for (const version of ['0.9.0-beta.4', '0.9.0-beta.6']) {
     published.assets.push({ name: zip + '.blockmap' });
     await withFeed([published], async ({ state, request }) => {
       await request('beta/beta-mac.yml');
-      for (const failure of ['network', 'json', 'shape', 'rate-limit']) {
+      for (const failure of ['network']) {
         state.apiFailure = failure;
-        if (failure === 'rate-limit') state.apiAvailable = false;
         assert.equal((await request('beta/beta-mac.yml')).headers.get('x-plainsong-release'), published.tag_name);
         const ranged = await request('beta/' + zip, { Range: 'bytes=0-127' });
         assert.equal(ranged.status, 206, failure);

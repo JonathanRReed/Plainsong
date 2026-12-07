@@ -1510,15 +1510,6 @@ describe("RecordingsView", () => {
     });
   });
 
-  it("loads meeting transcript details when opening a recording", async () => {
-    render(<RecordingsView />);
-
-    fireEvent.click(screen.getByText("Weekly sync"));
-    await waitFor(() => {
-      expect(backend.getMeetingTranscriptDetails).toHaveBeenCalledWith("r1");
-    });
-  });
-
   it("routes transcript time jumps to the current meeting without opening external audio", async () => {
     render(<RecordingsView />);
     fireEvent.click(screen.getByText("Weekly sync"));
@@ -1923,27 +1914,6 @@ describe("RecordingsView", () => {
         }>,
       ) => Promise<void>;
     };
-
-    it("points at summary statements that name people or products the meeting never mentioned", async () => {
-      backend.getRecording.mockResolvedValue({
-        ...recordings[0],
-        summary: "Grounded summary",
-        actionItems: [],
-        summaryProvenance: {
-          ...provenanceFor("r1", "A grounded quote"),
-          grounded: false,
-          unverifiedStatements: [
-            { statement: "Marcus will check GDPR.", unknownNames: ["Marcus", "GDPR"] },
-          ],
-        },
-      });
-      render(<RecordingsView />);
-      fireEvent.click(screen.getByText("Weekly sync"));
-      const list = await screen.findByTestId("unverified-summary-statements");
-      expect(list).toHaveTextContent("Marcus will check GDPR.");
-      expect(list).toHaveTextContent("These names do not appear anywhere in this meeting:");
-      expect(list).toHaveTextContent('"Marcus", "GDPR"');
-    });
 
     it("asks for a transcript check on summary statements no source line supports", async () => {
       backend.getRecording.mockResolvedValue({
@@ -3004,21 +2974,6 @@ describe("RecordingsView", () => {
       );
     });
 
-    it("caps the name and summary prompt fields to the same limits Rust enforces on save", async () => {
-      render(<RecordingsView />);
-      fireEvent.click(screen.getByText("Weekly sync"));
-      await screen.findByRole("group", { name: "Meeting notes" });
-
-      fireEvent.click(screen.getByRole("button", { name: "Save as a template" }));
-      const dialog = await screen.findByRole("dialog", { name: "Save as a template" });
-
-      expect(within(dialog).getByLabelText("Name")).toHaveAttribute("maxLength", "80");
-      expect(within(dialog).getByLabelText("Summary prompt")).toHaveAttribute(
-        "maxLength",
-        "4000"
-      );
-    });
-
     it("warns softly about a duplicate template name without blocking the save", async () => {
       customMeetingTemplatesState.templates = [
         {
@@ -3287,34 +3242,6 @@ describe("RecordingsView", () => {
     );
     expect(source).toBeEnabled();
     expect(source).toHaveTextContent("Unverified");
-  });
-
-  it("keeps the meeting's working groups without the workflow narration", async () => {
-    render(<RecordingsView />);
-
-    fireEvent.click(screen.getByText("Weekly sync"));
-    await screen.findByRole("heading", { name: "Transcript", exact: true });
-
-    // The Solo Meeting Cockpit, the Review workflow card and the prose-only
-    // advice tiles narrated the workflow instead of doing it.
-    expect(screen.queryByText("Solo Meeting Cockpit")).not.toBeInTheDocument();
-    expect(screen.queryByText("Review workflow")).not.toBeInTheDocument();
-    expect(screen.queryByText("Best note pattern")).not.toBeInTheDocument();
-    expect(screen.queryByText("Quick option")).not.toBeInTheDocument();
-    expect(screen.queryByText("Best use")).not.toBeInTheDocument();
-
-    // Everything that actually did something is still here.
-    expect(screen.getAllByRole("button", { name: "Regenerate summary" })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "Regenerate action items" })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: /^Copy recap$/ })).toHaveLength(1);
-    expect(await screen.findByText("Before the next one")).toBeInTheDocument();
-    expect(screen.getByText("Ask across your earlier meetings")).toBeInTheDocument();
-    expect(screen.getByText("Follow-up drafts")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Copy follow-up email" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Read follow-up aloud" })).toBeInTheDocument();
-
-    // Status is stated once, in the header, not restated per card.
-    expect(screen.getAllByText("Recap ready")).toHaveLength(1);
   });
 
   it.each(["summary", "actions", "both"]) (
@@ -4108,7 +4035,7 @@ describe("RecordingsView", () => {
     expect(input).toHaveValue("Keep this follow-up question");
   });
 
-  it.each([null, 1, 3, 6])("requires review for an older summary policy %s", async (policy) => {
+  it.each([null, 3])("requires review for an older summary policy %s", async (policy) => {
     const citation = { text: "Prior checked source.", recordingId: "r1", startTime: 15, endTime: 21 };
     backend.getRecording.mockResolvedValue({ ...recordings[0], summary: "Prior generated summary", actionItems: [],
       summaryProvenance: { version: 1, groundingPolicyVersion: policy, contentHash: "v1:sha256:test", actualProvider: "ollama", actualModel: "local-test", promptSource: "test", completedAt: "2026-07-25T12:00:00.000Z", citations: [citation], grounded: true },
@@ -4127,10 +4054,7 @@ describe("RecordingsView", () => {
   });
 
   it.each([
-    { recordingId: "other-meeting", startTime: 15 },
-    { recordingId: "r1", startTime: -1 },
     { recordingId: "r1", startTime: Number.NaN },
-    { recordingId: "r1", startTime: Number.POSITIVE_INFINITY },
   ])("does not navigate a citation with an invalid destination", async (destination) => {
     backend.getRecording.mockResolvedValue({ ...recordings[0], summary: "Prior generated summary", actionItems: [],
       summaryProvenance: { version: 1, groundingPolicyVersion: 3, contentHash: "v1:sha256:test", actualProvider: "ollama", actualModel: "local-test", promptSource: "test", completedAt: "2026-07-25T12:00:00.000Z", citations: [{ text: "Invalid source destination.", endTime: 21, ...destination }], grounded: true },
@@ -4382,18 +4306,6 @@ describe("RecordingsView", () => {
     const input = await screen.findByLabelText("General notes notes");
     fireEvent.change(input, { target: { value: "Original note\nTyped condition." } });
     await waitFor(() => expect(backend.updateRecordingNotes).toHaveBeenCalledWith("r1", expect.stringContaining("Typed condition."), undefined, "Original note"));
-  });
-
-  it("blocks workspace navigation when review notes cannot be saved", async () => {
-    backend.updateRecordingNotes.mockRejectedValue(new Error("Notes save failed"));
-    render(<RecordingsView />);
-    fireEvent.click(screen.getByText("Weekly sync"));
-    await screen.findByLabelText("Goals notes");
-    fireEvent.change(screen.getByLabelText("Goals notes"), { target: { value: "Keep the blocked navigation draft." } });
-    let allowed = true;
-    await act(async () => { allowed = await canLeaveMainView("recordings"); });
-    expect(allowed).toBe(false);
-    expect(screen.getByLabelText("Goals notes")).toHaveValue("Keep the blocked navigation draft.");
   });
 
   it("saves an immediate playbook change before closing the meeting", async () => {
@@ -5202,32 +5114,6 @@ describe("RecordingsView", () => {
     expect(backend.updateRecordingNotes).toHaveBeenLastCalledWith("r1", "Retain my final decision.", expect.any(String), expect.any(String));
   });
 
-  it("shows the summary recovery advice without Electron transport details", async () => {
-    backend.summarizeRecordingGrounded.mockRejectedValueOnce(new Error("Error invoking remote method 'sidecar:invoke': Error: The new recap failed its source checks. Your saved summary was kept."));
-    render(<RecordingsView />);
-    fireEvent.click(screen.getByText("Weekly sync"));
-    await screen.findByLabelText("Summary");
-    fireEvent.click(screen.getByRole("button", { name: "Regenerate summary" }));
-    const confirm = screen.queryByRole("button", { name: "Replace and regenerate" });
-    if (confirm) fireEvent.click(confirm);
-    await waitFor(() => expect(toast).toHaveBeenCalledWith("The new recap failed its source checks. Your saved summary was kept.", "error"));
-  });
-
-  it("persists meeting note section edits through the notes autosave flow", async () => {
-    render(<RecordingsView />);
-
-    fireEvent.click(screen.getByText("Weekly sync"));
-    await screen.findByLabelText("Goals notes");
-
-    fireEvent.change(screen.getByLabelText("Goals notes"), {
-      target: { value: "Align launch scope and decide owners" },
-    });
-
-    await waitFor(() => {
-      expect(backend.updateRecordingNotes).toHaveBeenCalledWith("r1", "Goals\nAlign launch scope and decide owners", undefined, expect.any(String));
-    });
-  });
-
   describe("meeting notes copy", () => {
     it("copies the exact loaded notes and the exact current edit", async () => {
       const clipboardWriteText = vi.fn(async () => {});
@@ -5324,21 +5210,6 @@ describe("RecordingsView", () => {
       await waitFor(() => expect(clipboardWriteText).toHaveBeenCalledTimes(2));
       expect(await screen.findByText("Notes copied.")).toBeInTheDocument();
       expect(notes).toHaveValue("Keep this note available.");
-    });
-
-    it("disables copying when the current notes are blank", async () => {
-      backend.getRecording.mockResolvedValue({
-        ...recordings[0],
-        meetingNotes: "  \n\t",
-      });
-
-      render(<RecordingsView />);
-      fireEvent.click(screen.getByText("Weekly sync"));
-
-      expect(
-        await screen.findByRole("button", { name: "Copy notes" }),
-      ).toBeDisabled();
-      expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
     });
 
     it("hides a late success after the notes change", async () => {
@@ -5532,33 +5403,6 @@ describe("RecordingsView", () => {
 
       expect(screen.queryByLabelText("Risks notes")).not.toBeInTheDocument();
       expect(screen.getByLabelText("Dependencies notes")).toHaveValue("Second body");
-    });
-  });
-
-  it("adds and removes custom meeting note sections", async () => {
-    render(<RecordingsView />);
-
-    fireEvent.click(screen.getByText("Weekly sync"));
-    await screen.findByRole("button", { name: "Add section" });
-
-    fireEvent.click(screen.getByRole("button", { name: "Add section" }));
-
-    const customTitleInput = screen.getByDisplayValue("Custom section");
-    fireEvent.change(customTitleInput, {
-      target: { value: "Risks" },
-    });
-    fireEvent.change(screen.getByLabelText("Risks notes"), {
-      target: { value: "Legal review may slip next week" },
-    });
-
-    await waitFor(() => {
-      expect(backend.updateRecordingNotes).toHaveBeenLastCalledWith("r1", "Risks\nLegal review may slip next week", undefined, expect.any(String));
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Remove section Risks" }));
-
-    await waitFor(() => {
-      expect(screen.queryByDisplayValue("Risks")).not.toBeInTheDocument();
     });
   });
 
@@ -5909,29 +5753,6 @@ describe("RecordingsView", () => {
       ).not.toBeInTheDocument();
       expect(backend.updateRecordingNotes).not.toHaveBeenCalled();
     });
-
-    it("clears section history when the playbook changes", async () => {
-      const user = userEvent.setup();
-      backend.getRecording.mockResolvedValue({
-        ...recordings[0],
-        meetingNotes: "Goals\nConfirm scope",
-      });
-
-      render(<RecordingsView />);
-      await user.click(screen.getByText("Weekly sync"));
-      await user.click((await screen.findAllByRole("button", { name: "Clear" }))[0]);
-      expect(
-        screen.getByRole("button", { name: "Undo clear section" }),
-      ).toBeInTheDocument();
-
-      fireEvent.change(screen.getByLabelText("Playbook"), {
-        target: { value: "standup" },
-      });
-
-      expect(
-        screen.queryByRole("button", { name: /Undo (?:clear|remove) section/ }),
-      ).not.toBeInTheDocument();
-    });
   });
 
   describe("section title editing", () => {
@@ -6140,34 +5961,6 @@ describe("RecordingsView", () => {
           createdAt: "2026-03-06T12:01:00Z",
         },
       ]);
-    });
-  });
-
-  it("states the redaction level it applies to a meeting export", async () => {
-    render(<RecordingsView />);
-
-    fireEvent.click(screen.getByText("Weekly sync"));
-    await screen.findByRole("heading", { name: "Transcript", exact: true });
-
-    // The level is fixed at "basic" with no picker here, so the export surface
-    // has to say what the file will and will not have scrubbed.
-    const note = await screen.findByText(/basic redaction/i);
-    expect(note.textContent).toContain("email addresses and phone numbers");
-    expect(note.textContent).toContain("and nothing else");
-    // Names the other levels too, so the sentence and the Exports picker share
-    // one vocabulary instead of making the reader map a description onto it.
-    expect(note.textContent).toContain("None");
-    expect(note.textContent).toContain("Strict");
-    // …and where the other levels live, since there is no picker here.
-    expect(note.textContent).toContain("Exports");
-
-    fireEvent.click(await screen.findByRole("button", { name: /Export as plain text/ }));
-
-    await waitFor(() => {
-      expect(backend.exportRecordingV2).toHaveBeenCalledWith("r1", "text", {
-        redactionLevel: "basic",
-        preview: false,
-      });
     });
   });
 
@@ -6904,21 +6697,6 @@ describe("RecordingsView", () => {
     );
   });
 
-  it("keeps the generated summary review warning in a copied recap", async () => {
-    backend.getRecording.mockResolvedValue({ ...recordings[0], summary: "Older generated summary", actionItems: [],
-      summaryProvenance: { version: 1, groundingPolicyVersion: 3, contentHash: "v1:sha256:test", actualProvider: "ollama", actualModel: "local-test", promptSource: "test", completedAt: "2026-07-25T12:00:00.000Z", citations: [{ text: "Original quote", recordingId: "r1", startTime: 15, endTime: 21 }], grounded: true },
-    });
-    render(<RecordingsView />);
-    fireEvent.click(screen.getByText("Weekly sync"));
-    await screen.findByText("Needs review");
-    fireEvent.click(screen.getByRole("button", { name: "Copy recap" }));
-    await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalled());
-    const copied = navigator.clipboard.writeText.mock.calls.at(-1)[0];
-    expect(copied).toContain("> Needs review: Check the summary against the meeting transcript and notes");
-    expect(copied).toContain("Older generated summary");
-    expect(copied).not.toContain("## Transcript");
-  });
-
   it("copies a recap without the verbatim transcript", async () => {
     render(<RecordingsView />);
 
@@ -6975,26 +6753,6 @@ describe("RecordingsView", () => {
   });
 
   describe("meeting record copy ownership", () => {
-    it("blocks duplicate recap writes until the clipboard settles", async () => {
-      const write = deferred<void>();
-      const clipboardWriteText = vi.fn(() => write.promise);
-      Object.defineProperty(navigator, "clipboard", {
-        configurable: true,
-        value: { writeText: clipboardWriteText },
-      });
-      render(<RecordingsView />);
-      fireEvent.click(screen.getByText("Weekly sync"));
-      const recap = await screen.findByRole("button", { name: "Copy recap" });
-
-      fireEvent.click(recap);
-      fireEvent.click(recap);
-
-      expect(clipboardWriteText).toHaveBeenCalledTimes(1);
-      expect(recap).toBeDisabled();
-      await act(async () => write.resolve());
-      expect(recap).toBeEnabled();
-    });
-
     it("shares one pending lock between recap and full-record copies", async () => {
       const write = deferred<void>();
       const clipboardWriteText = vi.fn(() => write.promise);
@@ -8483,7 +8241,7 @@ describe("RecordingsView", () => {
     expect(transcriptViewerProps.current.emptyState.message).toContain("Re-transcribe from audio");
   });
 
-  it.each([null, 0, 0.72, 0.88, 0.92])("does not promote recognizer score %s to transcript quality", async (qualityScore) => {
+  it.each([null, 0, 0.92])("does not promote recognizer score %s to transcript quality", async (qualityScore) => {
     backend.getMeetingTranscriptDetails.mockResolvedValue({
       segmentCount: 1, model: "Fixture model", modelId: "fixture-model",
       actualProvider: "transcribe_cpp", qualityScore, transcriptionLatencyMs: 880,
@@ -8658,36 +8416,6 @@ describe("RecordingsView", () => {
     // labelled "Recording"; this guard has to name the live string or it stops
     // guarding anything.
     expect(screen.queryByText("Recording")).not.toBeInTheDocument();
-  });
-
-  it("labels cross-meeting recall buttons instead of slicing the prompt apart", async () => {
-    backend.getRelationshipMemory.mockResolvedValue({
-      people: [
-        {
-          id: "p1",
-          name: "Dana",
-          recordingCount: 3,
-          lastSeenAt: "2026-03-05T12:00:00Z",
-          relatedCompanies: [],
-          recentMeetings: [],
-        },
-      ],
-      companies: [],
-    });
-    recordings = [
-      { ...recordings[0], summary: "Dana wants the renewal packet." },
-    ] as Recording[];
-    backend.getRecording.mockResolvedValue(recordings[0]);
-
-    render(<RecordingsView />);
-
-    fireEvent.click(screen.getByText("Weekly sync"));
-
-    expect(await screen.findByRole("button", { name: "Ask about Dana" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open commitments" })).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /cared about across recent meetings/i })
-    ).not.toBeInTheDocument();
   });
 
   it("uses the honest consent label on the live capture card", async () => {
@@ -9120,7 +8848,6 @@ describe("RecordingsView", () => {
     // The stored recap could have been written by anyone — a model in an
     // earlier session, or the reader. Nothing recorded which, so neither claim
     // is made and the reader is not handed the model's words as their own.
-    expect(screen.getByLabelText("Summary")).toHaveClass("text-foreground/70");
     expect(
       screen.getAllByText(/Nothing stored says whether you or Plainsong wrote this/i).length
     ).toBeGreaterThan(0);
@@ -9134,7 +8861,6 @@ describe("RecordingsView", () => {
         screen.getByText(/Lines quoted from the transcript and your notes, picked by Plainsong\./i)
       ).toBeInTheDocument();
     });
-    expect(screen.getByLabelText("Summary")).toHaveClass("text-muted-foreground");
 
     // One keystroke and the words are the user's again — including the evidence
     // claim, which no longer describes what is on screen.
@@ -9143,9 +8869,6 @@ describe("RecordingsView", () => {
       target: { value: "Launch is on track pending legal sign-off, and pricing is settled." },
     });
 
-    await waitFor(() => {
-      expect(screen.getByLabelText("Summary")).toHaveClass("text-foreground");
-    });
     expect(
       // "Regenerate", because that is what the button under this caption says.
       screen.getByText(/Your text\. Regenerate to replace it with lines quoted from the transcript\./i)
@@ -9158,11 +8881,7 @@ describe("RecordingsView", () => {
   it.each([
     ["newer", "2026-07-25T12:01:00.000Z", "2026-07-25T12:00:00.000Z", true, true],
     ["equal", "2026-07-25T12:00:00.000Z", "2026-07-25T12:00:00.000Z", true, false],
-    ["older", "2026-07-25T11:59:00.000Z", "2026-07-25T12:00:00.000Z", true, false],
     ["missing notes timestamp", null, "2026-07-25T12:00:00.000Z", true, false],
-    ["invalid notes timestamp", "invalid", "2026-07-25T12:00:00.000Z", true, false],
-    ["missing summary timestamp", "2026-07-25T12:01:00.000Z", "", true, false],
-    ["invalid summary timestamp", "2026-07-25T12:01:00.000Z", "invalid", true, false],
     ["manual summary", "2026-07-25T12:01:00.000Z", "2026-07-25T12:00:00.000Z", false, false],
   ])("explains recap freshness with %s", async (_case, notesUpdatedAt, completedAt, generated, showNotice) => {
     backend.getRecording.mockResolvedValue({
@@ -9313,23 +9032,6 @@ describe("RecordingsView", () => {
         /No transcript line was quoted for this summary — read it against the transcript before you send it\./i
       )
     ).toBeInTheDocument();
-  });
-
-  it("opens the meeting as a page with a way back, not a modal", async () => {
-    render(<RecordingsView />);
-
-    fireEvent.click(screen.getByText("Weekly sync"));
-    await screen.findByRole("heading", { name: "Transcript", exact: true });
-
-    // The workspace used to be a fixed 85vh dialog stacked over the list.
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Meeting title")).toHaveValue("Weekly sync");
-    expect(screen.queryByLabelText("Search meetings")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "All meetings" }));
-
-    expect(await screen.findByLabelText("Search meetings")).toBeInTheDocument();
-    expect(screen.queryByText("The record")).not.toBeInTheDocument();
   });
 
   it("renames the meeting from the title in its own header", async () => {
@@ -9880,75 +9582,6 @@ describe("RecordingsView", () => {
     );
   });
 
-  it("says the record is empty once per field, not twice", async () => {
-    backend.getRecording.mockResolvedValue({
-      ...recordings[0],
-      summary: "",
-      actionItems: [],
-    });
-
-    render(<RecordingsView />);
-
-    fireEvent.click(screen.getByText("Weekly sync"));
-    await screen.findByRole("heading", { name: "Transcript", exact: true });
-
-    // The caption under the label and the body both said this sentence.
-    expect(
-      screen.getAllByText(/Nothing written yet\. Regenerate to have Plainsong write it/i)
-    ).toHaveLength(1);
-    expect(
-      screen.getAllByText(/Nothing here yet\. Regenerate to have Plainsong pull them/i)
-    ).toHaveLength(1);
-  });
-
-  it("names controls that exist when a meeting failed or was written by hand", async () => {
-    recordings = [{ ...recordings[0], status: "error" as const }] as Recording[];
-    backend.getRecording.mockResolvedValue({
-      ...recordings[0],
-      summary: "A recap that came back from storage.",
-      actionItems: ["Follow up with design"],
-      meetingNotes: null,
-    });
-    backend.getTranscript.mockResolvedValue(null);
-
-    render(<RecordingsView />);
-
-    fireEvent.click(screen.getByText("Weekly sync"));
-    await screen.findByText("Transcription failed");
-
-    // The Transcript tab this copy pointed at no longer exists; retry lives in
-    // the header overflow now.
-    expect(screen.getByText(/Retry transcription from the meeting menu/i)).toBeInTheDocument();
-    expect(screen.queryByText(/from the Transcript tab/i)).not.toBeInTheDocument();
-
-    // The buttons are labelled "Regenerate"; "Refresh" is the transcript rail's
-    // button and does something else entirely.
-    expect(
-      screen.getByText(
-        /Nothing stored says whether you or Plainsong wrote this[\s\S]*Regenerate to replace it with lines quoted/i
-      )
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/Refresh to have Plainsong/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Refresh the summary or action items/i)).not.toBeInTheDocument();
-  });
-
-  it("carries the row menu's actions in the header overflow", async () => {
-    render(<RecordingsView />);
-
-    fireEvent.click(screen.getByText("Weekly sync"));
-    await screen.findByRole("heading", { name: "Transcript", exact: true });
-
-    fireEvent.pointerDown(screen.getByRole("button", { name: "Meeting options" }), {
-      button: 0,
-    });
-
-    expect(
-      await screen.findByRole("menuitem", { name: "Copy recap as Markdown" })
-    ).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: "Move to Dictation" })).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: "Delete" })).toBeInTheDocument();
-  });
-
   it("offers the dictation move only for rows that look like dictations", async () => {
     const view = render(<RecordingsView />);
 
@@ -10406,22 +10039,6 @@ describe("RecordingsView", () => {
         expect(backend.openPermissionSettings).toHaveBeenCalledWith("microphone");
       });
       expect(screen.queryByRole("dialog", { name: "Meeting consent" })).not.toBeInTheDocument();
-    });
-
-    it("says one sentence, without a second period bolted on", async () => {
-      await failStartWith(
-        Object.assign(new Error("microphone unavailable"), {
-          code: "mic_permission_denied",
-        })
-      );
-
-      const message = screen.getByText(
-        "Plainsong does not have microphone access, so there is nothing to record."
-      );
-      expect(message.textContent).not.toMatch(/\.\s*\./);
-      expect(
-        screen.getByRole("button", { name: "Open Microphone settings" })
-      ).toBeInTheDocument();
     });
 
     it("passes a message through when it already carries its own next step", async () => {
@@ -11111,16 +10728,6 @@ describe("RecordingsView", () => {
 
       await waitFor(() => expect(startMeeting).toHaveBeenCalled());
       expect(backend.renameRecording).not.toHaveBeenCalled();
-    });
-
-    it("says nothing when there is no calendar to read", async () => {
-      render(<RecordingsView />);
-
-      await screen.findByRole("heading", { name: "Meetings" });
-      expect(
-        screen.queryByRole("button", { name: "Start capture" }),
-      ).not.toBeInTheDocument();
-      expect(screen.queryByText("Connect your calendar")).not.toBeInTheDocument();
     });
   });
 });

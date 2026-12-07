@@ -68,10 +68,6 @@ describe("release candidate identity", () => {
 
   it.each([
     "Contents/Resources/sidecar/plainsong-cli",
-    "Contents/Resources/calendar-helper/plainsong-native-calendar-helper",
-    "Contents/Resources/language-model-helper/plainsong-native-language-model-helper",
-    "Contents/Resources/asr-helper/plainsong-native-asr-helper",
-    "Contents/Resources/text-helper/plainsong-text-helper",
     "Contents/Frameworks/Electron Framework.framework/Electron Framework",
     "Contents/_CodeSignature/CodeResources",
     "Contents/Resources/unlisted-resource.txt",

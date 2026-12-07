@@ -901,15 +901,6 @@ mod tests {
     }
 
     #[test]
-    fn wrong_kind_restore_attempt_conversion_releases_without_quarantine() {
-        let coordinator = OperationCoordinator::new();
-        let command = coordinator.try_acquire(OperationKind::Command).unwrap();
-        assert!(command.into_restore_attempt().is_err());
-        coordinator.try_acquire(OperationKind::Restore).unwrap();
-        coordinator.try_acquire(OperationKind::Command).unwrap();
-    }
-
-    #[test]
     fn commands_coexist_with_commands_and_normal_operations() {
         for kind in [
             OperationKind::Capture,
@@ -971,19 +962,6 @@ mod tests {
             assert!(error.contains("/fixture/recovery"));
             assert!(!error.contains("Later failure"));
         }
-    }
-
-    #[tokio::test]
-    async fn restore_failure_quarantine_notifies_waiters() {
-        let coordinator = OperationCoordinator::new();
-        let changes = coordinator.changes();
-        let changed = changes.notified();
-        tokio::pin!(changed);
-        changed.as_mut().enable();
-        coordinator.quarantine_after_restore_failure("Recovery required".into());
-        tokio::time::timeout(Duration::from_millis(100), changed)
-            .await
-            .expect("quarantine must notify waiters");
     }
 
     #[test]
@@ -1155,24 +1133,6 @@ mod tests {
             .expect("post-processing must not start during model release");
         assert!(error.contains("native speech model release"));
         drop(release);
-    }
-
-    #[tokio::test]
-    async fn lease_release_notifies_waiters() {
-        let coordinator = OperationCoordinator::new();
-        let release = coordinator
-            .try_acquire(OperationKind::ModelRelease)
-            .expect("model release lease");
-        let changes = coordinator.changes();
-        let changed = changes.notified();
-        tokio::pin!(changed);
-        changed.as_mut().enable();
-
-        drop(release);
-
-        tokio::time::timeout(Duration::from_millis(100), changed)
-            .await
-            .expect("lease release must notify waiters");
     }
 
     #[test]

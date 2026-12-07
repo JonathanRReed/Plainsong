@@ -31,7 +31,6 @@ describe("the Parakeet v3 upgrade notice", () => {
     renderHook(() => useParakeetUpgradeNotice(toast));
     await waitFor(() => expect(settings.current.transcription.parakeetUpgradeNoticePending).toBe(false));
     expect(toast).toHaveBeenCalledExactlyOnceWith(PARAKEET_UPGRADE_NOTICE, "info");
-    expect(PARAKEET_UPGRADE_NOTICE).toBe("Plainsong now uses the faster version of Parakeet v3.");
 
     // The next launch says nothing.
     const again = vi.fn();

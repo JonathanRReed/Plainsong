@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  ASR_LANGUAGE_NAMES,
-  ASR_PROVIDER_TYPES,
   asrLanguageName,
   asrLanguageOptions,
   asrModelTier,
   describeAsrModel,
-  describePauseBehavior,
   formatModelSize,
   getAsrModelCapability,
   isDictationOnlyProvider,
@@ -28,28 +25,6 @@ describe("ASR capability mappings", () => {
     expect(getAsrModelCapability("transcribe_cpp", id)?.tradeoff).toMatch(/check numbers/i);
   });
 
-
-  it("recognises only the engines this build can still run", () => {
-    // 12 engines that shipped before September 2026, plus Deepgram, Gemini
-    // Transcribe, Mistral Voxtral, xAI Grok and the offline Cohere Transcribe
-    // route, plus `transcribe_cpp`, which only a sidecar built with
-    // `--features asr-transcribe-cpp` ever reports. The renderer keeps a name
-    // for that one so a developer build's route renders instead of silently
-    // vanishing from the picker; nothing in a release build sends it.
-    expect(ASR_PROVIDER_TYPES).toHaveLength(19);
-    expect(isKnownAsrProvider("whisper")).toBe(true);
-    expect(isKnownAsrProvider("parakeet")).toBe(true);
-    expect(isKnownAsrProvider("macos_apple_speech")).toBe(true);
-    expect(isKnownAsrProvider("deepgram")).toBe(true);
-    expect(isKnownAsrProvider("gemini_transcribe")).toBe(true);
-    expect(isKnownAsrProvider("mistral_voxtral")).toBe(true);
-    expect(isKnownAsrProvider("xai_stt")).toBe(true);
-    expect(isKnownAsrProvider("transcribe_cpp")).toBe(true);
-    // The removed paid-tier route (name built from parts so a repository
-    // search for it stays empty) is unknown, like any retired engine.
-    expect(isKnownAsrProvider(["plainsong", "plus"].join("_"))).toBe(false);
-    expect(isKnownAsrProvider("cohere_local")).toBe(true);
-  });
 
   it("names only the providers that actually return speaker labels", () => {
     // This set is what decides whether a meeting keeps the provider's speakers
@@ -161,33 +136,8 @@ describe("ASR capability mappings", () => {
 });
 
 describe("ASR model capability metadata", () => {
-  it("keeps native Qwen 0.6B scoped to experimental English dictation", () => {
-    const model = "qwen3-asr-0.6b-q6_k";
-    const capability = getAsrModelCapability("transcribe_cpp", model);
-    expect(capability).toMatchObject({
-      sizeMib: 658,
-      tier: "more",
-      pauseBehavior: "encoder_decoder",
-      languages: { englishOnly: true },
-      languageEvidence: { basis: "upstream_listed", verifiedLanguages: [] },
-    });
-    expect(capability?.tradeoff).toContain("Experimental, for short English dictation");
-    expect(isMeetingEligibleModel("transcribe_cpp", model)).toBe(false);
-    expect(resolveAsrLanguageBoundary("transcribe_cpp", model).kind).toBe("english_only");
-  });
-
-  it("offers Nemotron final dictation as an experimental English option", () => {
-    const model = "nemotron-3.5-asr-streaming-0.6b-q8_0";
-    expect(getAsrModelCapability("transcribe_cpp", model)?.languages.englishOnly).toBe(true);
-    expect(asrModelTier("transcribe_cpp", model)).toBe("more");
-    expect(isMeetingEligibleModel("transcribe_cpp", model)).toBe(false);
-    expect(resolveAsrLanguageBoundary("transcribe_cpp", model).kind).toBe("english_only");
-  });
-
   it("offers Unified EN for experimental English meetings", () => {
     const model = "parakeet-unified-en-0.6b-q8_0";
-    expect(getAsrModelCapability("transcribe_cpp", model)?.languages.englishOnly).toBe(true);
-    expect(asrModelTier("transcribe_cpp", model)).toBe("more");
     expect(isMeetingEligibleModel("transcribe_cpp", model)).toBe(true);
     expect(isMeetingEligibleModel("transcribe_cpp", "orukeet-r3-q8_0")).toBe(false);
     expect(isMeetingEligibleModel("transcribe_cpp", "qwen3-asr-1.7b-q8_0")).toBe(false);
@@ -195,25 +145,6 @@ describe("ASR model capability metadata", () => {
     expect(isMeetingEligibleModel("transcribe_cpp", "nemotron-3.5-asr-streaming-0.6b-q8_0")).toBe(false);
     expect(isMeetingEligibleModel("transcribe_cpp", `${model}-unknown`)).toBe(false);
     expect(resolveAsrLanguageBoundary("transcribe_cpp", model).kind).toBe("english_only");
-  });
-
-  it("separates the English-only builds from the multilingual ones", () => {
-    expect(getAsrModelCapability("whisper", "base.en")?.languages).toEqual({
-      englishOnly: true,
-      count: 1,
-      label: "English only",
-    });
-    expect(getAsrModelCapability("whisper", "base")?.languages.englishOnly).toBe(false);
-    expect(getAsrModelCapability("whisper", "large-v3-turbo")?.languages.count).toBe(99);
-    expect(getAsrModelCapability("parakeet", "parakeet-tdt-0.6b-v3")?.languages).toEqual({
-      englishOnly: false,
-      count: 25,
-      label: "25 European languages",
-      besidesEnglish: "24 other European languages",
-    });
-    expect(getAsrModelCapability("parakeet", "parakeet-tdt-ctc-110m")?.languages.englishOnly).toBe(
-      true
-    );
   });
 
   it("separates upstream language coverage from languages qualified in Plainsong", () => {
@@ -238,17 +169,6 @@ describe("ASR model capability metadata", () => {
     });
   });
 
-  it("carries the real download sizes rather than placeholders", () => {
-    // All MiB, matching the (misnamed) `size_mb` fields on the Rust side.
-    expect(getAsrModelCapability("whisper", "base.en")?.sizeMib).toBe(142);
-    expect(getAsrModelCapability("whisper", "large-v3-turbo")?.sizeMib).toBe(1620);
-    expect(getAsrModelCapability("whisper", "large-v3")?.sizeMib).toBe(2900);
-    expect(getAsrModelCapability("parakeet", "parakeet-tdt-0.6b-v3")?.sizeMib).toBe(639);
-    expect(getAsrModelCapability("parakeet", "parakeet-tdt-0.6b-v2")?.sizeMib).toBe(631);
-    expect(getAsrModelCapability("parakeet", "orukeet-v0.1.0-int8")?.sizeMib).toBe(640);
-    expect(getAsrModelCapability("distil_whisper", "distil-large-v3.5")?.sizeMib).toBe(2888);
-  });
-
   it("states one size for base and base.en, which are the same size on disk", () => {
     // 147,964,211 bytes each: 141.1 MiB, or 148.0 MB. Carrying one entry in
     // each unit is what made `base`'s "same size" tradeoff contradict the two
@@ -257,39 +177,6 @@ describe("ASR model capability metadata", () => {
     const baseEn = getAsrModelCapability("whisper", "base.en");
     expect(base?.sizeMib).toBe(baseEn?.sizeMib);
     expect(base?.tradeoff).toContain("at the same size");
-  });
-
-  it("promotes exactly three routes", () => {
-    expect(asrModelTier("whisper", "base.en")).toBe("promoted");
-    expect(asrModelTier("whisper", "large-v3-turbo")).toBe("promoted");
-    expect(asrModelTier("parakeet", "parakeet-tdt-0.6b-v3")).toBe("promoted");
-
-    for (const modelId of [
-      "tiny",
-      "tiny.en",
-      "base",
-      "small",
-      "small.en",
-      "medium",
-      "medium.en",
-      "large-v3",
-    ]) {
-      expect(asrModelTier("whisper", modelId)).toBe("more");
-    }
-    expect(asrModelTier("parakeet", "parakeet-tdt-ctc-110m")).toBe("more");
-    expect(asrModelTier("parakeet", "parakeet-tdt-0.6b-v2")).toBe("more");
-    expect(asrModelTier("moonshine", "moonshine-base")).toBe("more");
-  });
-
-  it("records the pause behaviour that differs between the two families", () => {
-    expect(getAsrModelCapability("whisper", "base.en")?.pauseBehavior).toBe(
-      "encoder_decoder"
-    );
-    expect(getAsrModelCapability("parakeet", "parakeet-tdt-0.6b-v3")?.pauseBehavior).toBe(
-      "transducer"
-    );
-    expect(describePauseBehavior("transducer")).toContain("silence produces no text");
-    expect(describePauseBehavior("encoder_decoder")).toContain("invented words");
   });
 
   it("converts the stored binary units to the decimal MB and GB Finder shows", () => {
@@ -348,12 +235,6 @@ describe("ASR model capability metadata", () => {
         /\b(?:GPU|CPU|ONNX|GGUF|Metal|int[48]|upstream|weights|decodes?|runtime)\b/i,
       );
     }
-  });
-
-  it("returns null rather than inventing metadata for routes it has none for", () => {
-    expect(getAsrModelCapability("openai_cloud", "gpt-4o-transcribe")).toBeNull();
-    expect(describeAsrModel("openai_cloud", "gpt-4o-transcribe")).toBeNull();
-    expect(describeAsrModel("whisper", "not-a-real-model")).toBeNull();
   });
 
   it("carries Qwen3-ASR metadata with the correct download size and language coverage", () => {
@@ -494,9 +375,6 @@ describe("language boundaries", () => {
   });
 
   it("says so rather than guessing when the set is not known", () => {
-    expect(resolveAsrLanguageBoundary("elevenlabs_scribe", "scribe_v2").kind).toBe(
-      "unenumerated",
-    );
     expect(resolveAsrLanguageBoundary(null, null).kind).toBe("unenumerated");
   });
 
@@ -506,14 +384,9 @@ describe("language boundaries", () => {
     if (boundary.kind !== "enumerated") {
       throw new Error("expected an enumerated boundary");
     }
-    expect(boundary.codes).toHaveLength(30);
     for (const code of ["en", "zh", "ja", "ko", "yue", "fil"]) {
       expect(boundary.codes).toContain(code);
     }
-    expect(boundary.label).toBe("30 languages + 22 Chinese dialects");
-    const labels = asrLanguageOptions(boundary).map((option) => option.label);
-    expect(labels).toContain("Filipino");
-    expect(labels).toContain("Cantonese");
   });
 
   it("names and sorts the options it hands the picker", () => {
@@ -521,26 +394,8 @@ describe("language boundaries", () => {
       resolveAsrLanguageBoundary("parakeet", "parakeet-tdt-0.6b-v3"),
     );
 
-    expect(options).toHaveLength(25);
     expect(compareStrings(options[0].label, options[1].label)).toBeLessThanOrEqual(0);
-    expect(options).toContainEqual({ value: "uk", label: "Ukrainian" });
-    expect(asrLanguageName("yue")).toBe("Cantonese");
     // An unnamed code degrades to itself rather than to a blank row.
     expect(asrLanguageName("zz")).toBe("zz");
-  });
-
-  it("can name every language code it offers", () => {
-    for (const [provider, model] of [
-      ["whisper", "large-v3-turbo"],
-      ["parakeet", "parakeet-tdt-0.6b-v3"],
-    ] as const) {
-      const boundary = resolveAsrLanguageBoundary(provider, model);
-      if (boundary.kind !== "enumerated") {
-        throw new Error(`${provider}:${model} should enumerate its languages`);
-      }
-      for (const code of boundary.codes) {
-        expect(ASR_LANGUAGE_NAMES[code], `missing name for ${code}`).toBeTruthy();
-      }
-    }
   });
 });

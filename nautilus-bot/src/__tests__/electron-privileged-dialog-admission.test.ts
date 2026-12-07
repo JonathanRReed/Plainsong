@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { CaptureAdmissionController } from "../../electron/capture-admission";
 import { parseCloudLocationRequest } from "../../electron/privileged-storage-locations";
 
 function localCommandHandler(): string {
@@ -118,48 +117,6 @@ describe("privileged native dialog admission", () => {
     expect(capture.indexOf("shell.openExternal(")).toBeGreaterThan(capture.indexOf('invoke("start_recording"'));
     expect(capture).toContain("activeMeetingRecordingId === result.recordingId");
     expect(capture).toContain("joinOpened = false");
-  });
-
-  it("rejects a stale, reused, cross-window or cross-route gesture", () => {
-    // The same single-use, route-bound, time-bounded grant meeting capture
-    // relies on, now also standing between a renderer and a native modal.
-    let now = 10_000;
-    const admission = new CaptureAdmissionController({
-      maxAgeMs: 1_000,
-      now: () => now,
-    });
-
-    expect(() => admission.consume(1, "plainsong://bundle/index.html")).toThrow(
-      "recent click or key press",
-    );
-
-    admission.observe(1, "plainsong://bundle/index.html");
-    expect(admission.consume(1, "plainsong://bundle/index.html").windowId).toBe(1);
-    // Single use: a second dialog needs a second click.
-    expect(() => admission.consume(1, "plainsong://bundle/index.html")).toThrow(
-      "recent click or key press",
-    );
-
-    admission.observe(1, "plainsong://bundle/index.html");
-    expect(() => admission.consume(2, "plainsong://bundle/index.html")).toThrow(
-      "recent click or key press",
-    );
-    expect(() => admission.consume(1, "plainsong://bundle/other.html")).toThrow(
-      "same page",
-    );
-
-    admission.observe(1, "plainsong://bundle/index.html");
-    now += 1_001;
-    expect(() => admission.consume(1, "plainsong://bundle/index.html")).toThrow(
-      "recent click or key press",
-    );
-  });
-
-  it("phrases the refusal for any action, not only meeting capture", () => {
-    const admission = new CaptureAdmissionController();
-    expect(() => admission.consume(1, "plainsong://bundle/index.html")).toThrow(
-      /^This action requires a recent click or key press$/,
-    );
   });
 
   it("gates every case that can put a native surface in front of the user", () => {

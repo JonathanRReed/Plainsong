@@ -132,8 +132,6 @@ describe("one-off dictation capture readiness", () => {
   it("rejects Moonshine even when saved route evidence claims ready", () => {
     expect(assess({ providers: [provider("moonshine")], requestedProvider: null }))
       .toMatchObject({ state: "blocked" });
-    expect(assess({ providers: [provider("moonshine")], requestedProvider: "moonshine" }))
-      .toMatchObject({ state: "blocked" });
     expect(assess({
       providers: [provider("moonshine")],
       requestedProvider: "moonshine",

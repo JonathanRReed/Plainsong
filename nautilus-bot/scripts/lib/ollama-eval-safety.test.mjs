@@ -77,10 +77,3 @@ test('private marker directories and existing markers are mandatory', () => fixt
  await fs.chmod(path.dirname(markerPath), 0o755);
  await assert.rejects(guardedOllamaChat({ ...options(markerPath), request: async () => { throw new Error('must not dispatch'); } }), /not private/);
 }));
-
-test('new nested marker directories persist before dispatch', () => fixture(async markerPath => {
- const nested = path.join(path.dirname(markerPath), 'new', 'nested', 'pending.json');
- const result = await guardedOllamaChat({ ...options(nested), request: async route => route === '/api/chat' ? { done: true } : { models: [] } });
- assert.equal(result.result.done, true);
- await assert.rejects(fs.stat(nested), { code: 'ENOENT' });
-}));

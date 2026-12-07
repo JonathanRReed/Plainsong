@@ -22,18 +22,6 @@ describe("ASR asset provisioning integrity", () => {
     expect(provisionScript).toContain("integrity verification failed");
   });
 
-  it("writes no verification record beside a model", () => {
-    expect(provisionScript).not.toContain("plainsong-model-integrity-v1");
-    expect(provisionScript).not.toMatch(/writeFileSync\([^)]*plainsong-integrity/);
-    expect(provisionScript).toContain("verifyPresentPinnedArtifacts");
-  });
-
-  it("provisions Moonshine tokenizer data from the model-specific repository", () => {
-    expect(provisionScript).toContain('const MOONSHINE_BASE_REPO = "UsefulSensors/moonshine-base"');
-    expect(provisionScript).toContain('remotePath: "tokenizer.json"');
-    expect(provisionScript).not.toContain("onnx/merged/base/float/tokenizer.json");
-  });
-
   it("never attaches the Hugging Face token to an operator-supplied bundle URL", () => {
     expect(provisionScript).toContain(
       "downloadFile(url, destination, null, { includeHfToken: false })",

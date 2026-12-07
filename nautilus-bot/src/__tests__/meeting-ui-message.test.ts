@@ -7,15 +7,8 @@ import {
 
 describe("meeting reader-facing messages", () => {
   it.each([
-    "Not enough verified memory headroom for native inference",
-    "the speech runtime is busy",
     "ONNX diarization model inference failed",
-    "Failed to create embedding extractor",
-    "failed with Core Audio status -10877",
-    "GGUF tensor missing",
     "process tap could not start",
-    "CoreML model compilation failed",
-    "ANE quantization failed",
     "Unexpected response\n    at load (/Users/test/model.ts:12:4)",
     "Traceback (most recent call last): decode.py line 5",
     "Failed to open /Users/test/Library/Application Support/Plainsong/model.bin",

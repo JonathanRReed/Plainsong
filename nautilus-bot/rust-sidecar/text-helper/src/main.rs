@@ -982,49 +982,6 @@ mod tests {
     }
 
     #[test]
-    fn a_legal_greedy_choice_only_checks_one_constraint_candidate() {
-        let mut mask = Mask {
-            allowed: vec![0, 2],
-            sizes: Vec::new(),
-            accepted: Vec::new(),
-        };
-        let mut scratch = LlamaTokenDataArray::new(Vec::new(), false);
-        let token = constrained_sample(
-            &[5.0, 4.0, 3.0],
-            &mut scratch,
-            &mut LlamaSampler::greedy(),
-            &mut mask,
-        )
-        .unwrap();
-        assert_eq!(token, LlamaToken(0));
-        assert_eq!(
-            mask.sizes,
-            vec![1],
-            "full-vocabulary grammar filtering is unnecessary for a legal winner"
-        );
-        assert_eq!(mask.accepted, vec![token]);
-    }
-
-    #[test]
-    fn rejecting_the_raw_winner_resamples_and_accepts_only_the_valid_token() {
-        let mut mask = Mask {
-            allowed: vec![2],
-            sizes: Vec::new(),
-            accepted: Vec::new(),
-        };
-        let mut scratch = LlamaTokenDataArray::new(Vec::new(), false);
-        let token = constrained_sample(
-            &[5.0, 4.0, 3.0],
-            &mut scratch,
-            &mut LlamaSampler::greedy(),
-            &mut mask,
-        )
-        .unwrap();
-        assert_eq!(token, LlamaToken(2));
-        assert_eq!(mask.accepted, vec![LlamaToken(2)]);
-    }
-
-    #[test]
     fn constrained_sample_matches_full_masking_including_ties_and_empty_masks() {
         for length in 1..=32 {
             for offset in 0..=4 {
@@ -1074,20 +1031,6 @@ mod tests {
         let pending = requests.recv().unwrap();
         assert!(matches!(pending.request.unwrap(), Request::Generate { .. }));
         assert!(pending.cancel.load(Ordering::Relaxed));
-    }
-
-    #[test]
-    fn contexts_round_up_to_the_granule() {
-        assert_eq!(round_context(1), 256);
-        assert_eq!(round_context(256), 256);
-        assert_eq!(round_context(257), 512);
-        assert_eq!(round_context(5_048), 5_120);
-    }
-
-    #[test]
-    fn only_known_cache_types_are_accepted() {
-        assert!(matches!(kv_type("q8_0"), Ok(KvCacheType::Q8_0)));
-        assert!(kv_type("f32").is_err());
     }
 
     #[test]

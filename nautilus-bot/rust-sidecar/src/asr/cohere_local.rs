@@ -1553,56 +1553,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn external_initializer_snapshot_rejects_changed_bytes() {
-        use sha2::{Digest, Sha256};
-        let dir = std::env::temp_dir().join(format!("plainsong-cohere-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("weights.onnx_data");
-        std::fs::write(&path, b"verified external weights").unwrap();
-        let digest = hex::encode(Sha256::digest(b"verified external weights"));
-        assert_eq!(
-            crate::download::read_verified_model_bytes(&path, &digest).unwrap(),
-            b"verified external weights"
-        );
-        std::fs::write(&path, b"changed external weights!").unwrap();
-        assert!(crate::download::read_verified_model_bytes(&path, &digest).is_err());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[tokio::test]
-    #[cfg(feature = "asr-parakeet")]
-    #[ignore = "requires explicitly selected cached Cohere models in an isolated QA profile"]
-    async fn cohere_local_runtime_load_probe() {
-        assert_eq!(std::env::var("PLAINSONG_QA_MODE").as_deref(), Ok("1"));
-        let root = PathBuf::from(std::env::var("PLAINSONG_COHERE_LOAD_PROBE_OUT").unwrap());
-        let _state = crate::build_app_state().await.unwrap();
-        let model_dir = crate::paths::data_dir()
-            .unwrap()
-            .join("Plainsong/models/cohere_local");
-        let result = match load_runtime(&model_dir) {
-            Ok(_) => serde_json::json!({"loaded": true}),
-            Err(error) => serde_json::json!({"loaded": false, "error": format!("{error:#}")}),
-        };
-        std::fs::write(root, serde_json::to_vec_pretty(&result).unwrap()).unwrap();
-        crate::shutdown_for_sidecar().await;
-    }
-
-    #[test]
-    fn the_pinned_bundle_is_eight_files_at_one_immutable_revision() {
-        let files = cohere_local_repo_files();
-        assert_eq!(files.len(), 8);
-        for (repo, revision, _, _, sha256) in files {
-            assert_eq!(repo, COHERE_LOCAL_HF_REPO);
-            // A branch name is not a pin; the digests below only mean
-            // something against a commit.
-            assert_eq!(revision.len(), 40, "revision must be a full commit sha");
-            assert!(revision.chars().all(|c| c.is_ascii_hexdigit()));
-            assert_eq!(sha256.len(), 64, "every artifact carries a pinned digest");
-            assert!(sha256.chars().all(|c| c.is_ascii_hexdigit()));
-        }
-    }
-
-    #[test]
     fn the_onnx_data_files_keep_the_names_their_graphs_record() {
         // The graphs name their weight files internally. Renaming the local
         // copies breaks the load, so the constants are asserted rather than

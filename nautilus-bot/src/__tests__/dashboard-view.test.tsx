@@ -704,24 +704,6 @@ describe("DashboardView memory chat", () => {
     expect(screen.getByText("ACME")).toBeInTheDocument();
   });
 
-  it("runs targeted memory prompts from relationship cards", async () => {
-    askMemory.mockResolvedValue({
-      response: "ACME cares about holding pricing flat while support packaging remains open.",
-      citations: [],
-    });
-
-    render(<DashboardView />);
-
-    await screen.findByText("Relationship Memory");
-    fireEvent.click(screen.getAllByRole("button", { name: "Ask" })[1]);
-
-    await waitFor(() => {
-      expect(askMemory).toHaveBeenCalledTimes(1);
-    });
-
-    expect((askMemory.mock.calls[0][0] as string)).toContain("What have we learned about ACME across recent meetings?");
-  });
-
   it("explains empty transcript search results and disabled analysis", async () => {
     searchTranscripts.mockResolvedValue([]);
 

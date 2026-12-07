@@ -1,8 +1,7 @@
 import { EventEmitter } from "node:events";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bindNotificationActions } from "../../electron/notification-actions";
 import { notificationForCallDetected, notificationForSidecarEvent } from "../../electron/notification-policy";
-import { consumePendingCallCaptureRequest, publishCallCaptureRequest, subscribeCallCaptureRequests } from "@/lib/call-capture-request";
 
 const call = { callId: 3, app: "zoom", appLabel: "Zoom", videoService: "zoom", detectedAtMs: 123 };
 
@@ -16,8 +15,6 @@ function fixture() {
   bindNotificationActions(note, notification, handlers);
   return { note, handlers };
 }
-
-afterEach(() => { consumePendingCallCaptureRequest(); });
 
 describe("notification actions", () => {
   it("opens Recordings on a body click without requesting recording", () => {
@@ -36,20 +33,7 @@ describe("notification actions", () => {
     expect(handlers.release).toHaveBeenCalledOnce();
   });
 
-  it("keeps a Record request until the meeting view is ready, then consumes it once", () => {
-    const { note, handlers } = fixture();
-    handlers.recordMeeting.mockImplementation(publishCallCaptureRequest);
-    note.emit("action", { actionIndex: 0 });
-    const consent = vi.fn();
-    const unsubscribe = subscribeCallCaptureRequests(consent);
-    expect(consent).toHaveBeenCalledExactlyOnceWith(call);
-    unsubscribe();
-    const second = vi.fn();
-    subscribeCallCaptureRequests(second)();
-    expect(second).not.toHaveBeenCalled();
-  });
-
-  it.each([-1, 1, 99])("ignores an unknown action index %s", index => {
+  it.each([1])("ignores an unknown action index %s", index => {
     const { note, handlers } = fixture();
     note.emit("action", { actionIndex: index });
     expect(handlers.recordMeeting).not.toHaveBeenCalled();

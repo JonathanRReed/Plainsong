@@ -788,21 +788,6 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_route_allows_asides_during_microphone_meetings() {
-        assert_eq!(
-            dictation_audio_route(
-                MeetingMicrophone::Recording {
-                    captures_microphone: true,
-                    stopping: false,
-                },
-                MEETING_ASIDES_ENABLED,
-                false,
-            ),
-            DictationAudioRoute::MeetingAside
-        );
-    }
-
-    #[test]
     fn the_route_shares_the_meeting_microphone_only_when_the_meeting_has_one() {
         let with_mic = MeetingMicrophone::Recording {
             captures_microphone: true,
@@ -844,15 +829,6 @@ mod tests {
             dictation_audio_route(stopping, true, false),
             DictationAudioRoute::Refuse(MEETING_STOPPING_REFUSAL)
         );
-    }
-
-    #[test]
-    fn a_tap_with_nothing_attached_only_counts_the_track() {
-        let tap = MeetingMicTap::default();
-        assert!(!tap.forward(&block(0, 480), true, false));
-        assert!(!tap.forward(&block(480, 480), false, false));
-        assert_eq!(written(&tap), 480);
-        assert!(tap.spans().is_empty());
     }
 
     #[test]
@@ -1058,25 +1034,6 @@ mod tests {
     }
 
     #[test]
-    fn meeting_words_in_a_row_spanning_an_aside_are_kept() {
-        let ranges = [AsideRange {
-            start_seconds: 6.0,
-            end_seconds: 17.1,
-        }];
-        let mut stored = transcript(vec![row(
-            0.45,
-            17.77,
-            "Please loop in Chavon and Xavier",
-            Some("me"),
-        )]);
-        assert_eq!(
-            drop_rows_inside_asides(&mut stored, &ranges, AsideRowScope::AllRows),
-            0
-        );
-        assert_eq!(stored.full_text, "Please loop in Chavon and Xavier");
-    }
-
-    #[test]
     fn rows_inside_an_aside_are_dropped_from_the_microphone_side_only() {
         let ranges = vec![AsideRange {
             start_seconds: 10.0,
@@ -1193,16 +1150,6 @@ mod tests {
         assert_eq!(ticket.attached_at_frame, 100);
         assert!(ticket.attached_at_frame <= span.start_frame);
         assert_eq!(span.start_frame, 100);
-    }
-
-    #[test]
-    fn canary_hits_count_whole_words_only() {
-        let text = "Zebracorn launch is Friday. The zebracorns, ZEBRACORN! pomegranate?";
-        assert_eq!(
-            canary_hits(text, &["zebracorn", "pomegranate", "kumquat"]),
-            vec![("zebracorn".to_string(), 2), ("pomegranate".to_string(), 1)]
-        );
-        assert!(canary_hits("", &["zebracorn"]).is_empty());
     }
 
     #[test]

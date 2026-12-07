@@ -127,19 +127,6 @@ describe("createMacosCalendarRuntime", () => {
     expect(snapshot.events.map((event) => event.title)).toEqual(["Design review"]);
   });
 
-  it("serves a second caller from the cache instead of spawning again", async () => {
-    const { runtime, exec } = runtimeWith({
-      "--probe": AUTHORIZED_PROBE,
-      "--events": EVENTS_PAYLOAD,
-    });
-
-    await runtime.readSnapshot();
-    const before = exec.mock.calls.length;
-    await runtime.readSnapshot();
-
-    expect(exec.mock.calls.length).toBe(before);
-  });
-
   it("shares one subprocess between concurrent callers", async () => {
     // The Meetings header and the Settings row can mount at the same moment;
     // that must not fork two helpers.

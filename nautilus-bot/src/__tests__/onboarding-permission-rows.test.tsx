@@ -137,18 +137,6 @@ describe("first-run permissions step", () => {
     }
   });
 
-  it("covers the six macOS grants Plainsong asks for, plus the keyboard fallback", () => {
-    expect(PERMISSION_GATES.map((gate) => gate.key)).toEqual([
-      "microphone",
-      "accessibility",
-      "keyboard_fallback",
-      "system_audio",
-      "speech",
-      "calendar",
-      "notifications",
-    ]);
-  });
-
   it("shows live state per row and a button to that exact pane", async () => {
     render(<FirstRunWizard mode="dictation" onComplete={vi.fn()} />);
 

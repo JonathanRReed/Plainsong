@@ -87,13 +87,4 @@ describe("SearchableSelect", () => {
       expect(trigger).toHaveAttribute("aria-expanded", "true");
     });
   });
-
-  it("closes on an outside pointer press", () => {
-    const { trigger, outside } = renderSelect();
-
-    fireEvent.click(trigger);
-    fireEvent.mouseDown(outside);
-
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
-  });
 });

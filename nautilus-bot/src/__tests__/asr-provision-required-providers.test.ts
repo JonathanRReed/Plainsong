@@ -48,16 +48,4 @@ describe("ASR provisioner required-provider selection", () => {
       rmSync(tempRoot, { recursive: true, force: true });
     }
   });
-
-  it("keeps the packaged launch preflight local and route-specific", () => {
-    const packageJson = JSON.parse(
-      readFileSync(path.join(repoRoot, "package.json"), "utf8"),
-    ) as { scripts: Record<string, string> };
-    const command = packageJson.scripts["qa:asr:preflight"];
-
-    expect(command).toContain("--allow-missing-secrets");
-    expect(command).toContain(
-      "--required-providers whisper,parakeet_tdt_v3,distil_whisper",
-    );
-  });
 });

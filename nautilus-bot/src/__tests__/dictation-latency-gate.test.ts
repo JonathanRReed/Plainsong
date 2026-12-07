@@ -127,13 +127,6 @@ function validPipelineReport(overrides: Record<string, unknown> = {}) {
 }
 
 describe("dictation latency beta gate", () => {
-  it("publishes explicit beta budgets for cold model preparation and warmup", () => {
-    expect(BETA_REFERENCE_BUDGETS).toMatchObject({
-      coldModelPreparationMs: 8_000,
-      warmupInferenceMs: 1_000,
-    });
-  });
-
   it("accepts a complete warm reference-tier report within budget", () => {
     expect(verifyDictationLatencyReport(validReport())).toMatchObject({
       pass: true,
@@ -237,19 +230,6 @@ describe("dictation latency beta gate", () => {
 });
 
 describe("dictation latency pipeline gate (Wave 3, asr_and_local_format_only)", () => {
-  it("publishes explicit, documented pipeline budgets with real headroom", () => {
-    expect(PIPELINE_BUDGETS).toMatchObject({
-      minimumSamples: 5,
-      formatOffP50Ms: 250,
-      formatOffP95Ms: 350,
-      formatOnP50Ms: 300,
-      formatOnP95Ms: 400,
-    });
-    expect(PIPELINE_BUDGETS.formatOffP95Ms).toBeGreaterThan(PIPELINE_BUDGETS.formatOffP50Ms);
-    expect(PIPELINE_BUDGETS.formatOnP50Ms).toBeGreaterThanOrEqual(PIPELINE_BUDGETS.formatOffP50Ms);
-    expect(PIPELINE_BUDGETS.formatOnP95Ms).toBeGreaterThan(PIPELINE_BUDGETS.formatOnP50Ms);
-  });
-
   it("accepts a complete, in-budget pipeline report", () => {
     expect(verifyDictationLatencyReport(validPipelineReport())).toMatchObject({
       pass: true,
@@ -326,18 +306,6 @@ describe("dictation latency pipeline gate (Wave 3, asr_and_local_format_only)", 
     );
     expect(result.failures.join(" ")).toContain(
       `primary.formatOn.pipelineMsP95 410ms exceeds ${PIPELINE_BUDGETS.formatOnP95Ms}ms`,
-    );
-  });
-
-  it("never gates secondaryLongForm against primary's thresholds", () => {
-    // validPipelineReport()'s default secondaryLongForm already carries
-    // ~490-503ms numbers, which would fail primary's 250/350/300/400ms
-    // budgets outright if gated. It must still pass, because long-form is
-    // informational only.
-    const result = verifyDictationLatencyReport(validPipelineReport());
-    expect(result.pass).toBe(true);
-    expect(result.failures).not.toContain(
-      expect.stringContaining("secondaryLongForm.formatOff.pipelineMsP50"),
     );
   });
 

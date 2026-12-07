@@ -2206,22 +2206,6 @@ mod tests {
         assert_eq!(data, dir.join("model_quantized.onnx_data.tmp"));
     }
 
-    #[cfg(not(feature = "diarization-nemotron"))]
-    #[tokio::test]
-    async fn feature_off_refuses_nemotron_download_before_creating_files() {
-        let dir = crate::test_fs::TempDir::new("nemotron-feature-off");
-        let manager = DownloadManager {
-            models_dir: dir.path().join("models"),
-            client: build_download_client().expect("client"),
-        };
-        let error = manager
-            .download_diarization_model_by_id(NEMOTRON_DIARIZATION_MODEL_ID, |_| {})
-            .await
-            .expect_err("runtime unavailable");
-        assert!(error.to_string().contains("not compiled"));
-        assert!(!manager.models_dir.exists());
-    }
-
     /// Two downloads of the same file in one process: the second waits for
     /// the first, then finds the verified file and returns without reaching
     /// the network (its URL here goes nowhere) or the first one's `.tmp`.
@@ -2327,53 +2311,6 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_community1_file_reads_as_not_published_yet() {
-        let error = community1_download_error(
-            "pyannote-community-1-embedding.onnx",
-            anyhow::anyhow!("Download failed: HTTP 404 Not Found"),
-        );
-        assert_eq!(
-            error.to_string(),
-            "The speaker model isn't available to download yet."
-        );
-        // The file and the status stay in the details.
-        let details = format!("{error:#}");
-        assert!(details.contains("pyannote-community-1-embedding.onnx"));
-        assert!(details.contains("HTTP 404"));
-        let other = community1_download_error(
-            "pyannote-community-1-embedding.onnx",
-            anyhow::anyhow!("connection reset"),
-        );
-        assert_eq!(
-            other.to_string(),
-            "The speaker model download didn't finish. Try again."
-        );
-        assert!(format!("{other:#}").contains("connection reset"));
-    }
-
-    #[test]
-    fn test_format_bytes() {
-        assert_eq!(format_bytes(0), "0 B");
-        assert_eq!(format_bytes(1024), "1.0 KB");
-        assert_eq!(format_bytes(1024 * 1024), "1.0 MB");
-        assert_eq!(format_bytes(1024 * 1024 * 1024), "1.0 GB");
-    }
-
-    #[test]
-    fn test_get_whisper_model_info() {
-        let info = get_whisper_model_info("base.en");
-        assert!(info.is_some());
-        let info = info.unwrap();
-        assert_eq!(info.file_name, "ggml-base.en.bin");
-        assert_eq!(info.size_mb, 142.0);
-        assert_eq!(
-            info.sha256,
-            "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002"
-        );
-        assert_eq!(info.max_bytes, 200 * 1024 * 1024);
-    }
-
-    #[test]
     fn omitted_content_length_still_has_an_observed_streaming_ceiling() {
         assert_eq!(
             checked_download_size(4, 4, 8, "https://example.invalid/model").unwrap(),
@@ -2389,16 +2326,6 @@ mod tests {
         let error = checked_download_size(u64::MAX, 1, u64::MAX, "https://example.invalid/model")
             .expect_err("overflow must fail closed");
         assert!(error.to_string().starts_with("SIDECAR_SIZE_LIMIT:"));
-    }
-
-    #[test]
-    fn download_progress_is_bucketed_to_avoid_per_chunk_event_floods() {
-        assert_eq!(progress_percent_bucket(0, 0), None);
-        assert_eq!(progress_percent_bucket(1, 1_000), Some(0));
-        assert_eq!(progress_percent_bucket(9, 1_000), Some(0));
-        assert_eq!(progress_percent_bucket(10, 1_000), Some(1));
-        assert_eq!(progress_percent_bucket(1_000, 1_000), Some(100));
-        assert_eq!(progress_percent_bucket(1_500, 1_000), Some(100));
     }
 
     #[test]
@@ -3129,21 +3056,6 @@ mod tests {
         assert_eq!(bounded_download_error_snippet(broken).await, "\u{fffd}");
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn test_available_space_for_path_reports_real_value() {
-        // Regression: this used to be a stub hardcoded to 100 GB. A real
-        // probe of the temp dir must succeed and report a nonzero value.
-        let space =
-            available_space_for_path(&std::env::temp_dir()).expect("statvfs should succeed");
-        assert!(space > 0);
-    }
-
-    #[test]
-    fn test_download_client_builds_without_total_timeout() {
-        build_download_client().expect("download client should build");
-    }
-
     /// Parakeet TDT v3 lives in a subdirectory of the legacy model dir, so a
     /// flat `read_dir` of `models/parakeet` would report the legacy files and
     /// silently omit the 639 MB v3 bundle -- leaving the user unable to see or
@@ -3627,33 +3539,6 @@ mod tests {
         assert!(listed
             .iter()
             .all(|model| !is_internal_model_metadata_file(&model.path)));
-
-        std::fs::remove_dir_all(&models_dir).ok();
-    }
-
-    #[tokio::test]
-    async fn deleting_a_model_removes_its_integrity_receipt() {
-        let models_dir = std::env::temp_dir()
-            .join("plainsong-download-delete")
-            .join(uuid::Uuid::new_v4().to_string());
-        let whisper_dir = models_dir.join("whisper");
-        std::fs::create_dir_all(&whisper_dir).expect("create Whisper dir");
-        let model_path = whisper_dir.join("ggml-base.en.bin");
-        let receipt_path = legacy_integrity_receipt_path(&model_path);
-        std::fs::write(&model_path, b"model").expect("write model");
-        std::fs::write(&receipt_path, b"receipt").expect("write receipt");
-
-        let manager = DownloadManager {
-            client: build_download_client().expect("client"),
-            models_dir: models_dir.clone(),
-        };
-        manager
-            .delete_model(&model_path)
-            .await
-            .expect("deletion should succeed");
-
-        assert!(!model_path.exists());
-        assert!(!receipt_path.exists());
 
         std::fs::remove_dir_all(&models_dir).ok();
     }

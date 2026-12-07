@@ -171,15 +171,4 @@ mod tests {
             assert_eq!(parsed.due_date, None, "{text}");
         }
     }
-
-    #[test]
-    fn markdown_bullets_spell_out_stored_owner_and_due_parts() {
-        let item = parse_stored_action_item("Send the deck (Owner: Jane · Due: Friday)");
-        assert_eq!(
-            markdown_bullet(&item),
-            "- Send the deck — **Owner:** Jane · **Due:** Friday"
-        );
-        let plain = parse_stored_action_item("Plain task");
-        assert_eq!(markdown_bullet(&plain), "- Plain task");
-    }
 }

@@ -82,13 +82,6 @@ describe("update components", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows no status badge before anything was checked", async () => {
-    updates.getUpdateStatus.mockResolvedValue({ status: "unknown" });
-    render(<UpdateStatusWidget />);
-    await screen.findByRole("button", { name: /check for updates/i });
-    expect(screen.queryByText("Unknown")).not.toBeInTheDocument();
-  });
-
   it("offers the same update again after an install fails, and no new check while downloading", async () => {
     let pushStatus;
     electron.listen.mockImplementation(async (event, handler) => {

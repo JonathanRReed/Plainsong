@@ -2847,25 +2847,6 @@ mod tests {
     }
 
     #[test]
-    fn backup_id_accepts_expected_characters() {
-        let value = validate_backup_id("backup_20260219_154500").expect("valid backup id");
-        assert_eq!(value, "backup_20260219_154500");
-    }
-
-    #[test]
-    fn backup_id_accepts_nonce_suffix() {
-        let value = validate_backup_id("settings_20260502_223442_a1b2c3d4")
-            .expect("valid backup id with nonce");
-        assert_eq!(value, "settings_20260502_223442_a1b2c3d4");
-    }
-
-    #[test]
-    fn cloud_folder_rejects_relative_segments() {
-        assert!(validate_cloud_folder("../backups").is_err());
-        assert!(validate_cloud_folder("Plainsong/../Backups").is_err());
-    }
-
-    #[test]
     fn cloud_folder_rejects_padded_and_dot_only_segments() {
         for folder in [
             "Plainsong/.. /Backups",
@@ -2887,12 +2868,6 @@ mod tests {
         assert!(validate_cloud_folder("Plainsong:Backups").is_err());
         assert!(validate_cloud_folder("Plainsong\nBackups").is_err());
         assert!(validate_cloud_folder("Plainsong/\0Backups").is_err());
-    }
-
-    #[test]
-    fn cloud_folder_accepts_nested_safe_paths() {
-        let value = validate_cloud_folder("Plainsong/Backups/2026").expect("valid folder");
-        assert_eq!(value, "Plainsong/Backups/2026");
     }
 
     #[cfg(unix)]

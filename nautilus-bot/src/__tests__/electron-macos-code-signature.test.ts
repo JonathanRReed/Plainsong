@@ -132,14 +132,4 @@ describe("main-process signature gate", () => {
     expect(source).not.toContain('output.includes("Signature=adhoc")');
     expect(source).not.toContain('"--verbose=2"');
   });
-
-  it("pins the release team the packaged trust gate also checks", () => {
-    // docs/APPLE_DEVELOPER_SETUP.md and scripts/verify-macos-release-trust.ts
-    // check the packaged artifact against the same value.
-    const docs = readFileSync(
-      path.resolve(process.cwd(), "docs/APPLE_DEVELOPER_SETUP.md"),
-      "utf8",
-    );
-    expect(docs).toContain(PLAINSONG_RELEASE_TEAM_ID);
-  });
 });

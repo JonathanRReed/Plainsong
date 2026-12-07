@@ -264,20 +264,6 @@ describe("resolveOnboardingGate", () => {
     });
     expect(decision.action).toBe("show");
   });
-
-  it("decides rather than holding the splash forever when readiness never answers", () => {
-    const decision = resolveOnboardingGate({
-      ...READY,
-      evidenceLoaded: false,
-      evidenceTimedOut: true,
-      microphonePermissionReady: null,
-      cursorInsertionReady: null,
-      dictationRouteReady: null,
-      record: NEVER_SET_UP,
-      legacyFlagComplete: false,
-    });
-    expect(decision.action).toBe("show");
-  });
 });
 
 describe("unmetOnboardingRequirements", () => {

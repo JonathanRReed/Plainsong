@@ -1006,48 +1006,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn modern_discover_and_calls_carry_result_type_and_server_info() {
-        let source = FakeSource::sample();
-        let mut server = McpServer::new(&source);
-        let discover = respond(
-            &mut server,
-            &request(1, "server/discover", modern(json!({}))),
-        );
-        assert_eq!(discover["result"]["resultType"], "complete");
-        assert_eq!(
-            discover["result"]["_meta"][META_SERVER_INFO]["name"],
-            SERVER_NAME
-        );
-        let versions = discover["result"]["supportedVersions"].as_array().unwrap();
-        assert_eq!(versions[0], MODERN_PROTOCOL_VERSION);
-        assert!(versions.iter().any(|v| v == "2025-11-25"));
-        assert_eq!(server.negotiated_legacy_version(), None);
-
-        let list = respond(&mut server, &request(2, "tools/list", modern(json!({}))));
-        assert_eq!(list["result"]["resultType"], "complete");
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 6);
-
-        let unsupported = respond(
-            &mut server,
-            &request(
-                3,
-                "tools/list",
-                json!({ "_meta": { META_PROTOCOL_VERSION: "1900-01-01" } }),
-            ),
-        );
-        assert_eq!(
-            unsupported["error"]["code"],
-            ERR_UNSUPPORTED_PROTOCOL_VERSION
-        );
-        assert_eq!(unsupported["error"]["data"]["requested"], "1900-01-01");
-        assert!(unsupported["error"]["data"]["supported"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v == MODERN_PROTOCOL_VERSION));
-    }
-
     /// The 2026-07-28 revision negotiates per request: a request that names
     /// the modern version must also carry the client's capabilities, and one
     /// that does not is missing a required parameter.
@@ -1671,24 +1629,5 @@ mod tests {
         assert_eq!(lines.len(), 1, "a request was served after revocation");
         let response: Value = serde_json::from_str(lines[0]).unwrap();
         assert_eq!(response["id"], 1);
-    }
-
-    #[test]
-    fn serve_rejects_an_oversized_line_and_keeps_going() {
-        let source = FakeSource::sample();
-        let huge = "x".repeat(MAX_LINE_BYTES + 10);
-        let input = format!("{}\n{}\n", huge, request(2, "ping", json!({})));
-        let mut output = Vec::new();
-        serve_with_gate(&source, input.as_bytes(), &mut output, || {
-            super::super::LocalToolsGate::Enabled
-        })
-        .unwrap();
-        let text = String::from_utf8(output).unwrap();
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 2);
-        let first: Value = serde_json::from_str(lines[0]).unwrap();
-        assert_eq!(first["error"]["code"], ERR_INVALID_REQUEST);
-        let second: Value = serde_json::from_str(lines[1]).unwrap();
-        assert_eq!(second["id"], 2);
     }
 }

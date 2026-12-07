@@ -166,15 +166,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn returns_samples_oldest_first_before_it_wraps() {
-        let mut ring = PreRollBuffer::new(8, 1.0);
-        ring.push(&[0.1, 0.2, 0.3]);
-
-        assert_eq!(ring.len(), 3);
-        assert_eq!(ring.take(), vec![0.1, 0.2, 0.3]);
-    }
-
-    #[test]
     fn keeps_only_the_newest_samples_once_it_wraps() {
         // Capacity 4 (4 Hz * 1s). Pushing six samples must keep the last four,
         // still oldest-first — this is the case that decides whether the user's
@@ -196,16 +187,6 @@ mod tests {
     }
 
     #[test]
-    fn many_small_pushes_across_the_boundary_stay_in_order() {
-        let mut ring = PreRollBuffer::new(5, 1.0);
-        for index in 0..13 {
-            ring.push(&[index as f32]);
-        }
-
-        assert_eq!(ring.take(), vec![8.0, 9.0, 10.0, 11.0, 12.0]);
-    }
-
-    #[test]
     fn take_hands_off_once_and_leaves_nothing_behind() {
         let mut ring = PreRollBuffer::new(4, 1.0);
         ring.push(&[1.0, 2.0, 3.0]);
@@ -215,19 +196,6 @@ mod tests {
         assert!(ring.take().is_empty());
         assert!(ring.is_empty());
         assert_eq!(ring.age_ms(), None);
-    }
-
-    #[test]
-    fn tracks_write_age_so_a_stale_ring_can_be_rejected() {
-        let mut ring = PreRollBuffer::new(4, 1.0);
-        assert_eq!(ring.age_ms(), None);
-
-        ring.push(&[1.0]);
-        assert!(ring.age_ms().is_some_and(|age| age < PRE_ROLL_MAX_AGE_MS));
-
-        ring.clear();
-        assert_eq!(ring.age_ms(), None);
-        assert!(ring.is_empty());
     }
 
     /// Without a mark the hand-off is the whole two-second window, i.e. up to

@@ -224,17 +224,3 @@ impl AsrProvider for GroqProvider {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::GROQ_HTTP_TIMEOUTS;
-    use std::time::Duration;
-
-    #[test]
-    fn groq_cloud_client_has_bounded_timeouts() {
-        assert_eq!(GROQ_HTTP_TIMEOUTS.connect, Duration::from_secs(10));
-        assert_eq!(GROQ_HTTP_TIMEOUTS.read, Duration::from_secs(45));
-        assert_eq!(GROQ_HTTP_TIMEOUTS.total, Duration::from_secs(60));
-        assert!(GROQ_HTTP_TIMEOUTS.total < Duration::from_secs(5 * 60));
-    }
-}

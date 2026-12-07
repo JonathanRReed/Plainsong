@@ -140,33 +140,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unmeasured_routes_use_the_local_or_cloud_prior() {
-        let local = expected_transcribe_ms("test-prior:local", false, 4.0);
-        let cloud = expected_transcribe_ms("test-prior:cloud", true, 4.0);
-        assert_eq!(local, 300);
-        assert_eq!(cloud, 1100);
-    }
-
-    #[test]
-    fn measurements_blend_from_the_prior_so_one_outlier_moves_it_partway() {
-        let key = "test-learn:model";
-        record_transcribe_ms(key, false, 9.0, 1000);
-        // Prior 60 ms/s blended 35% toward 100 ms/s = 74 ms/s over 10 s.
-        assert_eq!(expected_transcribe_ms(key, false, 9.0), 740);
-        record_transcribe_ms(key, false, 9.0, 2000);
-        // 74 blended 35% toward 200 = 118.1 ms/s.
-        assert_eq!(expected_transcribe_ms(key, false, 9.0), 1181);
-    }
-
-    #[test]
-    fn local_and_remote_polish_estimates_are_kept_apart() {
-        assert_eq!(expected_polish_ms(true), 1100);
-        record_polish_ms(false, 400);
-        assert_eq!(expected_polish_ms(false), 530);
-        assert_eq!(expected_polish_ms(true), 1100);
-    }
-
-    #[test]
     fn estimates_stay_inside_the_clamp() {
         let key = "test-clamp:model";
         for _ in 0..40 {

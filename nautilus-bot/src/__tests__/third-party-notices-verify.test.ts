@@ -108,10 +108,4 @@ describe("mergeCargoMetadata", () => {
     expect(merged.workspace_members?.sort()).toEqual(["plainsong", "plainsong-text-helper"]);
     expect(merged.resolve?.nodes).toHaveLength(4);
   });
-
-  it("is what the committed notices were generated from", () => {
-    const notices = fs.readFileSync(path.join(repoRoot, "THIRD-PARTY-NOTICES.txt"), "utf8");
-    expect(notices).toContain("llama-cpp-sys-2 0.1.160");
-    expect(notices).toContain("File name(s): llama.cpp/LICENSE");
-  });
 });

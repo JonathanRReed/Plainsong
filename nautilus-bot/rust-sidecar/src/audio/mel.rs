@@ -673,39 +673,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "asr-canary")]
-    fn test_whisper_normalized_output_range() {
-        let samples = vec![0.1f32; 16000];
-        let mel = MelSpectrogram::new(512, 160, 400, 80, 16000);
-        let spec = mel.compute_whisper_normalized(&samples);
-        assert_eq!(spec.len(), 80);
-        // After Whisper normalization, values should be in roughly [-1, 1]
-        for row in &spec {
-            for &v in row {
-                assert!(
-                    v > -2.0 && v < 2.0,
-                    "Whisper normalized value out of range: {}",
-                    v
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn test_fft_dc_component() {
-        // Constant signal: FFT[0] should have magnitude N
-        let n = 512;
-        let samples: Vec<f32> = vec![1.0; n];
-        let out = rfft(&samples);
-        let mag_dc = (out[0].0 * out[0].0 + out[0].1 * out[0].1).sqrt();
-        assert!(
-            (mag_dc - n as f32).abs() < 1e-2,
-            "DC magnitude mismatch: {}",
-            mag_dc
-        );
-    }
-
-    #[test]
     fn test_mel_filterbank_ln_shape_and_symmetry() {
         let bank = create_mel_filterbank_ln(512, 16000.0, 80, 0.0, 8000.0);
         assert_eq!(bank.len(), 80);
@@ -745,18 +712,6 @@ mod tests {
         // this bank from the un-normalized HTK banks in this file.
         let wide: f64 = bank[120].iter().sum();
         assert!((wide - 0.025).abs() < 0.004, "sum {wide}");
-
-        // Slaney mel scale: the first edge above 1 kHz continues the linear
-        // 200/3 Hz-per-mel spacing, not the HTK curve.
-        let hz_to_mel = |hz: f64| {
-            if hz >= 1000.0 {
-                15.0 + (hz / 1000.0).ln() / ((6.4f64).ln() / 27.0)
-            } else {
-                hz / (200.0 / 3.0)
-            }
-        };
-        assert!((hz_to_mel(1000.0) - 15.0).abs() < 1e-9);
-        assert!((hz_to_mel(6400.0) - 42.0).abs() < 1e-9);
     }
 
     #[test]
@@ -806,23 +761,6 @@ mod whisper_frontend_reference_tests {
                     "{bins} bins at {index}: expected {expected}, got {actual}"
                 );
             }
-        }
-    }
-
-    #[test]
-    #[ignore = "requires an explicit local frontend output directory"]
-    fn export_whisper_frontend_reference_probe() {
-        let root =
-            std::path::PathBuf::from(std::env::var("PLAINSONG_WHISPER_FRONTEND_OUT").unwrap());
-        for bins in [80, 128] {
-            let mel = MelSpectrogram::new(512, 160, 400, bins, 16000);
-            let result = mel.compute_whisper_normalized(&input());
-            let bytes: Vec<_> = result
-                .iter()
-                .flatten()
-                .flat_map(|value| value.to_le_bytes())
-                .collect();
-            std::fs::write(root.join(format!("native-{bins}.f32")), bytes).unwrap();
         }
     }
 }

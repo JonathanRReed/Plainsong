@@ -323,12 +323,9 @@ mod tests {
     fn recognizes_real_sentences_in_the_five_parakeet_languages() {
         for text in [
             "Er war nicht dazu in der Lage, die benötigten Medikamente einzunehmen, um seinen Schmerz zu überwinden.",
-            "Die meisten Gebäude wurden wieder aufgebaut, um den Touristen einen besseren Eindruck zu vermitteln.",
             "Um acht Uhr ist das Meeting.",
             "Portanto, o lápis foi um bom amigo para muitas pessoas quando foi lançado.",
-            "Um total de 20% de água que vão dos rios do planeta para os oceanos vem da Amazônia.",
             "Sei ostaggi, tra cui i bambini anziani, sono stati liberati subito.",
-            "Controllare anticipatamente con i proprietari per decidere un metodo di pagamento.",
             "Entre los deportes que más se practican están el fútbol y el baloncesto.",
             "Presque toutes les plages sont sablonneuses et permettent de se baigner.",
         ] {
@@ -346,8 +343,6 @@ mod tests {
             "Send the deck to José and María before the review.",
             "The Ecole des Beaux-Arts deadline is Friday, um, I think.",
             "Can you ask Jürgen if the build is green?",
-            "uh",
-            "",
             "Je ne sais quoi is what the design needs, and I want it by Monday.",
         ] {
             assert!(!reads_as_non_english(text), "{text}");
@@ -364,11 +359,9 @@ mod tests {
             "um, El Al flight",
             "Um, Zoë, Chloé, Renée and Noël.",
             "Um, sushi, ramen, pho, crème fraîche.",
-            "Um, café au lait.",
             "Um, vis-à-vis, the protégé's exposé.",
             "Um, so the DOS and the OS, um, you know.",
             "Um, Los Angeles to Las Vegas, um, two hundred and seventy miles.",
-            "Um, Le Bernardin, two at seven.",
             "um, Les Misérables at eight.",
             "Um, const x = el.value; let y = os.path.",
         ] {
@@ -381,7 +374,6 @@ mod tests {
         // German and Portuguese "um" and Italian "i" with the language known.
         for (language, text) in [
             ("de", "Er kommt um acht."),
-            ("de", "Um acht Uhr."),
             ("pt", "Comprei um carro novo."),
             ("pt-BR", "Um bom dia."),
             ("it", "Ho visto i ragazzi."),

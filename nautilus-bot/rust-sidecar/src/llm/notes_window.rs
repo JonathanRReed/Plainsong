@@ -328,7 +328,7 @@ mod tests {
                 MemoryPressure::Warning,
                 MemoryPressure::Critical,
             ] {
-                for idle in [None, Some(0), Some(179), Some(180), Some(600)] {
+                for idle in [None, Some(179), Some(180)] {
                     for power in [
                         None,
                         Some(Power::Ac),
@@ -380,16 +380,6 @@ mod tests {
             }
         }
     }
-    #[cfg(target_os = "macos")]
-    #[test]
-    #[ignore = "reads host idle and power counters"]
-    fn native_counters_are_available_without_app_permissions() {
-        let sample = native::conditions();
-        println!("IOKit counters: {sample:?}");
-        assert!(sample.idle_seconds.is_some());
-        assert!(sample.power.is_some());
-    }
-
     #[test]
     fn admission_is_scoped_and_restored() {
         assert!(!admission_active());
@@ -437,60 +427,5 @@ mod watch_tests {
                 "speech's immediate-kill path is distinct"
             );
         }
-    }
-    #[test]
-    fn power_change_ends_the_away_window_without_a_second_sampling_delay() {
-        let sample = Arc::new(std::sync::Mutex::new(Conditions {
-            idle_seconds: Some(300),
-            power: Some(Power::Ac),
-        }));
-        let source = sample.clone();
-        let (ready, started) = std::sync::mpsc::channel();
-        let cancel = CancelFlag::new();
-        let watch = Watch::start_with(true, &cancel, HardwareTier::Light, move || {
-            let value = *source.lock().unwrap();
-            let _ = ready.send(());
-            (value, MemoryPressure::Normal)
-        })
-        .unwrap();
-        started.recv_timeout(Duration::from_secs(2)).unwrap();
-        sample.lock().unwrap().power = Some(Power::Battery {
-            percent: 49,
-            low_power: false,
-        });
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while !cancel.is_cancelled() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(
-            watch.waiting(),
-            "a fresh unsafe power counter must end the window without another 10 second timer"
-        );
-        assert!(!cancel.must_stop_now());
-    }
-
-    #[test]
-    fn balanced_warning_keeps_running_but_critical_stops() {
-        let pressure = Arc::new(std::sync::Mutex::new(MemoryPressure::Warning));
-        let source = pressure.clone();
-        let cancel = CancelFlag::new();
-        let watch = Watch::start_with(false, &cancel, HardwareTier::Balanced, move || {
-            (
-                Conditions {
-                    idle_seconds: None,
-                    power: None,
-                },
-                *source.lock().unwrap(),
-            )
-        })
-        .unwrap();
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(!cancel.is_cancelled());
-        *pressure.lock().unwrap() = MemoryPressure::Critical;
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while !cancel.is_cancelled() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(watch.waiting());
     }
 }

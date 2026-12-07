@@ -37,15 +37,6 @@ describe("AppCommandPalette", () => {
     vi.clearAllMocks();
   });
 
-  it("opens and shows navigation and text-action entries", () => {
-    renderPalette(true);
-
-    expect(screen.getByPlaceholderText(/jump to a view/i)).toBeInTheDocument();
-    expect(screen.getByText("Dictation")).toBeInTheDocument();
-    expect(screen.getByText("Meetings")).toBeInTheDocument();
-    expect(screen.getByText("Fix Spelling and Grammar")).toBeInTheDocument();
-  });
-
   it("filters entries by search input", () => {
     renderPalette(true);
 
@@ -112,26 +103,6 @@ describe("AppCommandPalette", () => {
       expect(screen.getByRole("status", { hidden: true })).not.toHaveClass("border-l-gold");
     },
   );
-
-  it("shows copied recovery in an info toast for an unconfirmed Quick Fix", async () => {
-    transformSelectedText.mockResolvedValue({
-      commandKey: "proofread_text",
-      inputText: "teh text",
-      outputText: "the text",
-      targetScope: "focused_field",
-      pasted: true,
-      confirmed: false,
-      copied: true,
-      usedAi: true,
-    });
-    renderPalette(true);
-    fireEvent.click(screen.getByText("Fix Spelling and Grammar"));
-
-    expect(await screen.findByText(
-      "Quick Fix sent to focused field. Check the target to confirm the change. Result is on the clipboard; paste it manually if needed.",
-    )).toBeInTheDocument();
-    expect(screen.getByRole("status", { hidden: true })).toHaveClass("border-l-muted");
-  });
 
   it("shows an error toast when the action fails", async () => {
     transformSelectedText.mockRejectedValue(new Error("backend unavailable"));

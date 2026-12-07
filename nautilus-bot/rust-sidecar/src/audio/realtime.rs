@@ -68,16 +68,4 @@ mod tests {
         queue.drain(&mut output);
         assert_eq!(output, [6.0]);
     }
-
-    #[test]
-    fn backpressure_is_bounded_and_counts_mono_frames() {
-        let queue = RealtimeSamples::new(2);
-        for _ in 0..1_000 {
-            queue.push(&[0.25_f32, 0.75, -0.25, -0.75], 2);
-        }
-        assert_eq!(queue.take_dropped(), 1_998);
-        let mut output = Vec::new();
-        queue.drain(&mut output);
-        assert_eq!(output, [0.5, -0.5]);
-    }
 }

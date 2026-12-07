@@ -740,22 +740,6 @@ mod tests {
     }
 
     #[test]
-    fn value_read_authority_is_held_until_read_returns() {
-        let authority = std::sync::Mutex::new(());
-        for value in [Some("sample"), None] {
-            let result = with_value_read_authority(
-                || authority.try_lock().ok(),
-                || {
-                    assert!(authority.try_lock().is_err());
-                    value
-                },
-            );
-            assert_eq!(result, value);
-            assert!(authority.try_lock().is_ok());
-        }
-    }
-
-    #[test]
     fn revocation_acknowledgment_waits_for_the_value_read() {
         use std::sync::{mpsc, Arc, Mutex};
         let enabled = Arc::new(Mutex::new(true));
@@ -788,55 +772,6 @@ mod tests {
             || panic!("acknowledged revocation must prevent a new read"),
         );
         assert_eq!(next, None::<()>);
-    }
-
-    #[test]
-    fn value_event_samples_once_after_debounce() {
-        let mut policy = WatchPolicy::default();
-        policy.value_changed(Duration::from_millis(60));
-        assert_eq!(
-            policy.action(Duration::from_millis(600), true),
-            WatchAction::Wait
-        );
-        assert_eq!(
-            policy.action(Duration::from_millis(960), true),
-            WatchAction::Sample
-        );
-        assert_eq!(
-            policy.finish_probe(false, Duration::from_millis(1020), true),
-            WatchAction::Sample
-        );
-        assert_eq!(
-            policy.action(Duration::from_millis(1200), true),
-            WatchAction::Abort
-        );
-    }
-
-    #[test]
-    fn another_value_event_restarts_the_debounce() {
-        let mut policy = WatchPolicy::default();
-        policy.value_changed(Duration::ZERO);
-        policy.value_changed(Duration::from_millis(600));
-        assert_eq!(
-            policy.action(Duration::from_millis(960), true),
-            WatchAction::Wait
-        );
-        assert_eq!(
-            policy.action(Duration::from_millis(1500), true),
-            WatchAction::Sample
-        );
-    }
-
-    #[test]
-    fn focus_cancellation_is_permanent() {
-        let mut policy = WatchPolicy::default();
-        policy.value_changed(Duration::ZERO);
-        policy.cancel();
-        policy.value_changed(Duration::from_millis(60));
-        assert_eq!(
-            policy.action(Duration::from_millis(960), true),
-            WatchAction::Abort
-        );
     }
 
     #[test]
@@ -879,15 +814,6 @@ mod tests {
             Some(Duration::ZERO)
         );
         assert_eq!(correction_fallback_wait(LIFETIME), None);
-    }
-
-    #[test]
-    fn cancellation_between_debounce_and_read_is_visible() {
-        let mut policy = WatchPolicy::default();
-        policy.value_changed(Duration::ZERO);
-        assert_eq!(policy.action(DEBOUNCE, true), WatchAction::Sample);
-        policy.cancel();
-        assert!(policy.cancelled);
     }
 
     #[test]

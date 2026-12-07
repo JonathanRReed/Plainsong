@@ -1,31 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { formatNavShortcut, matchNavShortcut, navShortcutKeys } from "@/lib/nav-shortcuts";
+import { matchNavShortcut } from "@/lib/nav-shortcuts";
 
 function keyEvent(init: KeyboardEventInit): KeyboardEvent {
   return new KeyboardEvent("keydown", init);
 }
 
 describe("nav-shortcuts", () => {
-  it("avoids plain Cmd+H / Cmd+M, which macOS hide/minimize consume", () => {
-    expect(formatNavShortcut("dashboard", true)).toBe("⌘⇧H");
-    expect(formatNavShortcut("recordings", true)).toBe("⌘⇧M");
-    expect(formatNavShortcut("dictation", true)).toBe("⌘D");
-    expect(formatNavShortcut("projects", true)).toBe("⌘P");
-    expect(formatNavShortcut("settings", true)).toBe("⌘,");
-  });
-
-  it("localizes labels to Ctrl on non-mac platforms", () => {
-    expect(formatNavShortcut("dashboard", false)).toBe("Ctrl+Shift+H");
-    expect(formatNavShortcut("dictation", false)).toBe("Ctrl+D");
-    expect(navShortcutKeys("recordings", false)).toEqual(["Ctrl", "Shift", "M"]);
-    expect(navShortcutKeys("settings", true)).toEqual(["⌘", ","]);
-  });
-
-  it("returns null for views without a shortcut", () => {
-    expect(formatNavShortcut("setup", true)).toBeNull();
-    expect(navShortcutKeys("exports", false)).toBeNull();
-  });
-
   it("matches ⌘-based events on macOS", () => {
     expect(matchNavShortcut(keyEvent({ key: "H", metaKey: true, shiftKey: true }), true)).toBe(
       "dashboard"

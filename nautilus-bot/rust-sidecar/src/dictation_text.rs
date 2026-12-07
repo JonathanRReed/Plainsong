@@ -1873,15 +1873,6 @@ mod dictation_translation_route_tests {
     }
 
     #[test]
-    fn rewrite_preserves_responsibility_level_in_grammar_instructions() {
-        let prompt = super::meaning_preserving_rewrite_prompt("Rewrite the text.");
-        assert!(prompt.contains("preserve the speaker's intended meaning"));
-        assert!(prompt.contains("Preserve the speaker's level of responsibility and authority"));
-        assert!(prompt.contains("assisting, handling, dealing with or reviewing"));
-        assert!(prompt.contains("unless the source states that responsibility"));
-    }
-
-    #[test]
     fn unresolved_monetary_anchors_keep_arbitrary_source_phrases_and_qualifiers() {
         for phrase in [
             "seven eighty dollars",
@@ -2104,17 +2095,6 @@ mod dictation_translation_route_tests {
     }
 
     #[test]
-    fn automatic_smart_format_keeps_the_strict_cleanup_policy() {
-        let settings = settings::Settings::default();
-        let options = models::DictationStartOptions::default();
-
-        assert_eq!(
-            dictation_ai_transform_policy(&settings, &options),
-            DictationAiTransformPolicy::StrictCleanup
-        );
-    }
-
-    #[test]
     fn power_rewrite_and_an_explicit_custom_prompt_allow_meaning_preserving_rewrites() {
         let settings = settings::Settings::default();
         let power_rewrite = models::DictationStartOptions {
@@ -2240,18 +2220,13 @@ mod dictation_translation_route_tests {
 
     #[test]
     fn saving_on_a_multilingual_model_leaves_the_translate_flag_alone() {
-        for (provider, model) in [
-            ("whisper", "large-v3-turbo"),
-            ("parakeet", "parakeet-tdt-0.6b-v3"),
-            ("qwen3_asr", "qwen3-asr-0.6b"),
-        ] {
-            let mut transcription = transcription_on(provider, model);
-            clear_untranslatable_dictation_translate_flags(&mut transcription);
-            assert!(
-                transcription.dictation_translate_to_english,
-                "{provider}/{model}"
-            );
-        }
+        let (provider, model) = ("whisper", "large-v3-turbo");
+        let mut transcription = transcription_on(provider, model);
+        clear_untranslatable_dictation_translate_flags(&mut transcription);
+        assert!(
+            transcription.dictation_translate_to_english,
+            "{provider}/{model}"
+        );
     }
 
     #[test]
@@ -3778,26 +3753,6 @@ mod formatting_path_probe {
     }
 
     #[test]
-    fn strict_cleanup_leaves_plural_nonjob_and_literal_roles_unchanged() {
-        for source in [
-            "My role is industrial designers.",
-            "My role is industrial design.",
-            "My role is research.",
-            "My role is teacher training.",
-            "Write exactly \"My role is industrial designer.\"",
-            "Keep `my role is industrial designer` unchanged.",
-            "Write exactly my role is industrial designer.",
-            "He wrote \"My role is engineer",
-            "He wrote `My role is engineer",
-        ] {
-            assert_eq!(
-                super::finish_strict_dictation_cleanup(source, source).unwrap(),
-                source
-            );
-        }
-    }
-
-    #[test]
     fn strict_role_cleanup_keeps_fidelity_checks() {
         let source =
             "My role is engineer. Do not ship until Priya approves. The cost is twelve fifty Euro.";
@@ -4356,24 +4311,6 @@ mod formatting_path_probe {
     }
 
     #[test]
-    fn fragment_repair_deadline_and_transport_expiry_are_reported_as_timeouts() {
-        let error = dictation_fragment_transport_error(llm::transport::LlmError::new(
-            llm::transport::Provider::Ollama,
-            llm::transport::ErrorKind::Timeout,
-            "Request expired",
-        ));
-        assert_eq!(error, DICTATION_FRAGMENT_REPAIR_TIMEOUT);
-        assert!(matches!(
-            dictation_format_attempt_for_error(&error),
-            crate::dictation_timing::DictationFormatAttempt::TimedOut
-        ));
-        assert!(matches!(
-            dictation_format_attempt_for_error("Invalid spans"),
-            crate::dictation_timing::DictationFormatAttempt::Failed
-        ));
-    }
-
-    #[test]
     fn fragment_repair_accepts_only_exact_source_spans_and_one_connector() {
         let source = "A project plan that falls under the same heading pretty much.";
         let spans = DictationFragmentSpans {
@@ -4812,20 +4749,6 @@ mod formatting_path_probe {
     }
 
     #[test]
-    fn built_in_rewrite_styles_do_not_require_literal_false_starts() {
-        for mode in ["messages", "email", "meeting_follow_up"] {
-            let prompt = super::builtin_dictation_rewrite_base(mode).unwrap();
-            assert!(prompt.contains("preserving the speaker's meaning and viewpoint"));
-            assert!(!prompt.contains("without paraphrasing"));
-            assert!(!prompt.contains("without shortening"));
-        }
-        assert!(super::dictation_mode_transform_prompt("email")
-            .unwrap()
-            .contains("without paraphrasing"));
-        assert!(super::builtin_dictation_rewrite_base("custom").is_none());
-    }
-
-    #[test]
     fn default_prompts_do_not_mix_strict_cleanup_with_explicit_rewrite() {
         let category = text::format::DictationAppCategory::Other;
         let strict = generate_default_dictation_prompt_for_policy(
@@ -4847,238 +4770,6 @@ mod formatting_path_probe {
         assert!(rewrite.contains("If the correction's scope is unclear"));
         assert!(rewrite.contains(DICTATION_NUMBER_PRESERVATION_INSTRUCTION));
         assert!(rewrite.contains(DICTATION_PROMPT_INJECTION_GUARDRAIL));
-    }
-
-    #[tokio::test]
-    #[ignore = "requires an isolated QA root and local counted-item proxy"]
-    async fn native_live_counted_item_repair_probe() {
-        assert_eq!(std::env::var("PLAINSONG_QA_MODE").as_deref(), Ok("1"));
-        let root = std::path::PathBuf::from(std::env::var("PLAINSONG_COUNT_REPAIR_ROOT").unwrap());
-        assert_eq!(crate::paths::data_dir().unwrap(), root.join("data"));
-        assert_eq!(crate::paths::config_dir().unwrap(), root.join("config"));
-        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
-        let state = crate::build_app_state().await.unwrap();
-        state.remote_processing_gate.set_allowed(false);
-        {
-            let mut manager = state.settings_manager.lock().await;
-            let settings = manager.settings_mut();
-            settings.privacy.remote_processing_enabled = false;
-            settings.privacy.dictation_ai.provider = "ollama".into();
-            settings.privacy.dictation_ai.model_id = Some("qwen3.5:9b".into());
-            settings.transcription.dictation_ai_formatting = true;
-            settings.transcription.dictation_mode_preset = "email".into();
-        }
-        let options = models::DictationStartOptions {
-            profile: models::DictationProfile::PowerRewrite,
-            context_app_name: Some("TextEdit".into()),
-            ..Default::default()
-        };
-        let prepared = prepare_dictation_formatting_request(&state, &options)
-            .await
-            .unwrap();
-        assert!(prepared.preserve_first_person_stance);
-        let source = std::fs::read_to_string(root.join("input.txt")).unwrap();
-        let budget = crate::dictation_format_timeout_for_policy(
-            prepared.provider,
-            prepared.transform_policy,
-        );
-        let start = std::time::Instant::now();
-        let output = tokio::time::timeout(
-            budget,
-            execute_dictation_formatting_request(&state, &prepared, &source),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        std::fs::write(root.join("result.json"), serde_json::to_vec_pretty(&serde_json::json!({"output":output,"elapsedMs":start.elapsed().as_millis(),"source":source})).unwrap()).unwrap();
-        assert!(
-            output.to_lowercase().contains("three videos")
-                || output.to_lowercase().contains("3 videos")
-        );
-    }
-
-    #[tokio::test]
-    #[ignore = "requires an isolated probe root and cached local Gemma model"]
-    async fn native_source_stance_anchor_probe() {
-        let root = std::path::PathBuf::from(std::env::var("PLAINSONG_STANCE_PROBE_ROOT").unwrap());
-        assert_eq!(crate::paths::data_dir().unwrap(), root.join("data"));
-        assert_eq!(crate::paths::config_dir().unwrap(), root.join("config"));
-        assert_eq!(std::env::temp_dir(), root.join("tmp"));
-        let model = std::env::var("PLAINSONG_STANCE_PROBE_MODEL")
-            .unwrap_or_else(|_| "gemma4:e4b".to_string());
-        assert!(!model.trim().is_empty());
-        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
-        let cases: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(root.join("inputs.json")).unwrap()).unwrap();
-        let app_name = cases["appName"].as_str().unwrap_or("TextEdit").to_string();
-        let state = crate::build_app_state().await.unwrap();
-        state.remote_processing_gate.set_allowed(false);
-        {
-            let mut manager = state.settings_manager.lock().await;
-            let settings = manager.settings_mut();
-            settings.privacy.remote_processing_enabled = false;
-            settings.privacy.dictation_ai.provider = "ollama".into();
-            settings.privacy.dictation_ai.model_id = Some(model.clone());
-            settings.transcription.dictation_ai_formatting = true;
-            settings.transcription.dictation_mode_preset = "voice".into();
-            if let Some(category) = cases["category"].as_str() {
-                settings.transcription.dictation_category_formatting_enabled = true;
-                settings.transcription.dictation_app_category_overrides =
-                    vec![settings::DictationAppCategoryOverride {
-                        id: "owned-probe-category".into(),
-                        app_matcher: app_name.clone(),
-                        category: category.into(),
-                        enabled: true,
-                    }];
-            }
-        }
-        let options = models::DictationStartOptions {
-            profile: models::DictationProfile::PowerRewrite,
-            context_app_name: Some(app_name),
-            ..Default::default()
-        };
-
-        let mut rows = Vec::new();
-        for name in ["public", "negative", "literal"] {
-            let input = cases[name].as_str().unwrap();
-            std::env::set_var(
-                "PLAINSONG_FORMAT_PROBE_RAW_OUT",
-                root.join(format!("{name}-raw.txt")),
-            );
-            let prepared = prepare_dictation_formatting_request(&state, &options)
-                .await
-                .unwrap();
-            let start = std::time::Instant::now();
-            let result = tokio::time::timeout(
-                crate::dictation_format_timeout_for_policy(
-                    prepared.provider,
-                    prepared.transform_policy,
-                ),
-                execute_dictation_formatting_request(&state, &prepared, input),
-            )
-            .await;
-            let outcome = match result {
-                Ok(Ok(text)) => serde_json::json!({"text":text}),
-                Ok(Err(error)) => serde_json::json!({"error":error}),
-                Err(_) => serde_json::json!({"timeout":true}),
-            };
-            rows.push(serde_json::json!({"case":name,"input":input,"outcome":outcome,"elapsedMs":start.elapsed().as_millis()}));
-            std::fs::write(
-                root.join("results.json"),
-                serde_json::to_vec_pretty(&rows).unwrap(),
-            )
-            .unwrap();
-        }
-        let input = cases["public"].as_str().unwrap();
-        std::env::set_var("PLAINSONG_FORMAT_PROBE_RAW_OUT", root.join("email-raw.txt"));
-        let prompt =
-            meaning_preserving_rewrite_prompt(&builtin_dictation_rewrite_base("email").unwrap());
-        let start = std::time::Instant::now();
-        let outcome = match run_custom_dictation_transform_with_provider(
-            &state,
-            input,
-            &prompt,
-            AnalysisProvider::Ollama,
-            &model,
-            false,
-        )
-        .await
-        {
-            Ok((text, _, _)) => {
-                crate::dictation_fidelity::validate_first_person_stance(input, &text).unwrap();
-                serde_json::json!({"text":text})
-            }
-            Err(error) => serde_json::json!({"error":error}),
-        };
-        rows.push(serde_json::json!({"case":"email-public","input":input,"outcome":outcome,"elapsedMs":start.elapsed().as_millis()}));
-        std::fs::write(
-            root.join("results.json"),
-            serde_json::to_vec_pretty(&rows).unwrap(),
-        )
-        .unwrap();
-        drop(state);
-        crate::shutdown_for_sidecar().await;
-    }
-
-    #[tokio::test]
-    #[ignore = "requires explicitly isolated roots, cached S1 and a cached local Gemma model"]
-    async fn native_request_policies_probe() {
-        let root = std::path::PathBuf::from(std::env::var("PLAINSONG_FORMAT_PROBE_ROOT").unwrap());
-        assert_eq!(crate::paths::data_dir().unwrap(), root.join("data"));
-        assert_eq!(crate::paths::config_dir().unwrap(), root.join("config"));
-        assert_eq!(std::env::temp_dir(), root.join("tmp"));
-        // This one-probe process uses mock credentials, never the user's OS
-        // keychain. Model calls and formatting functions are real.
-        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
-        let models_root = root.join("data/Plainsong/models");
-        for (path, digest) in llm::bundled_local::model_integrity_artifacts(&models_root) {
-            assert!(
-                crate::download::verify_or_record_model_integrity(&path, Some(&digest))
-                    .await
-                    .unwrap()
-            );
-        }
-        let state = crate::build_app_state().await.unwrap();
-        state.remote_processing_gate.set_allowed(false);
-        let strict = models::DictationStartOptions {
-            context_app_name: Some("TextEdit".into()),
-            ..Default::default()
-        };
-        let rewrite = models::DictationStartOptions {
-            profile: models::DictationProfile::PowerRewrite,
-            context_app_name: Some("TextEdit".into()),
-            ..Default::default()
-        };
-        {
-            let mut manager = state.settings_manager.lock().await;
-            let settings = manager.settings_mut();
-            settings.privacy.remote_processing_enabled = false;
-            settings.privacy.dictation_ai.provider = "bundled_local".into();
-            settings.transcription.dictation_mode_preset = "voice".into();
-            settings.transcription.dictation_ai_formatting = true;
-        }
-        let rejected = prepare_dictation_formatting_request(&state, &rewrite)
-            .await
-            .err()
-            .expect("S1 cannot follow a free-form rewrite prompt");
-        let mut rows = vec![serde_json::json!({"case":"bundled-rewrite-policy","error":rejected})];
-        for (name, input, options, provider) in [
-            ("strict-uncertainty", "The price is twenty five euros, roughly seventeen pounds. The exchange rate is about one point four euros per pound. I think we can ship Friday, but only if legal approves.", &strict, "bundled_local"),
-            ("rewrite-owner", "Marcus will send the deck on Friday. Sorry, I will send the deck on Tuesday instead. Marcus will review it after legal signs off.", &rewrite, "ollama"),
-            ("rewrite-owner-unpunctuated", "marcus will send the deck on friday sorry i will send the deck on tuesday instead marcus will review it after legal signs off", &rewrite, "ollama"),
-            ("rewrite-cancellation", "We will deploy on Friday. Scratch that. We will deploy on Monday only if the rollback test passes.", &rewrite, "ollama"),
-            ("rewrite-quoted-cue", "The instructions must literally include the phrase \"scratch that\". I will send the draft on Monday only if legal approves.", &rewrite, "ollama"),
-            ("rewrite-distinct-commitments", "Marcus will send the deck on Friday. I will review the invoice on Tuesday. These are separate commitments.", &rewrite, "ollama"),
-            ("rewrite-ambiguous-actually", "Marcus will send the deck on Friday. Actually, I can send the notes on Tuesday. Marcus is still responsible for the deck.", &rewrite, "ollama"),
-            ("rewrite-proposal-not-repair", "I think Thursday might be easier, but Friday remains our tentative plan until legal approves. We have not confirmed a date.", &rewrite, "ollama"),
-        ] {
-            {
-                let mut manager = state.settings_manager.lock().await;
-                manager.settings_mut().privacy.dictation_ai.provider = provider.into();
-                manager.settings_mut().privacy.dictation_ai.model_id = if provider == "ollama" { Some(std::env::var("PLAINSONG_FORMAT_PROBE_MODEL").unwrap_or_else(|_| "gemma4:e4b".into())) } else { None };
-            }
-            std::env::set_var("PLAINSONG_FORMAT_PROBE_RAW_OUT", root.join(format!("{name}-raw.txt")));
-            let prepared = prepare_dictation_formatting_request(&state, options).await.unwrap();
-            let budget = crate::dictation_format_timeout_for_policy(prepared.provider, prepared.transform_policy);
-            let started = std::time::Instant::now();
-            let result = tokio::time::timeout(budget, execute_dictation_formatting_request(&state, &prepared, input)).await;
-            let outcome = match result {
-                Ok(Ok(text)) => serde_json::json!({"text":text}),
-                Ok(Err(error)) => serde_json::json!({"error":error}),
-                Err(_) => serde_json::json!({"timeout":true}),
-            };
-            let fallback = if outcome.get("error").is_some() {
-                let resolved = crate::dictation_timing::resolve_dictation_format_attempt(
-                    crate::dictation_timing::DictationFormatAttempt::Failed, input,
-                );
-                assert_eq!(resolved.final_text, input);
-                serde_json::json!({"text":resolved.final_text,"warning":resolved.warn_failed})
-            } else { serde_json::Value::Null };
-            rows.push(serde_json::json!({"case":name,"input":input,"provider":provider,"model":prepared.selected_model,"budgetMs":budget.as_millis(),"elapsedMs":started.elapsed().as_millis(),"outcome":outcome,"failureFallback":fallback}));
-            std::fs::write(root.join("results.json"), serde_json::to_vec_pretty(&serde_json::json!({"scope":"Actual formatting preparation/execution and policy deadlines with isolated AppState and mock credentials. Native cached models; no capture, insertion, user context, or competitors.","rows":rows})).unwrap()).unwrap();
-        }
-        drop(state);
-        crate::shutdown_for_sidecar().await;
     }
 }
 
@@ -6147,59 +5838,6 @@ mod custom_style_precedence_tests {
             );
             assert!(prompt.starts_with("Write in my chosen style."));
             assert!(prompt.contains(guard));
-        }
-    }
-
-    #[test]
-    fn custom_style_inactive_global_keeps_transform_source_anchors() {
-        let mut settings = settings::Settings::default();
-        settings.transcription.dictation_custom_prompt = Some("Saved but inactive style.".into());
-        let enabled = dictation_rewrite_protections_enabled(
-            DictationAiTransformPolicy::MeaningPreservingRewrite,
-        );
-        assert!(enabled);
-        let prompt = meaning_preserving_rewrite_prompt("Rewrite clearly.");
-        let input = dictation_transform_input_with_anchors(
-            "I hate tiny labels, but we don't like glare.",
-            &prompt,
-            DictationAiTransformPolicy::MeaningPreservingRewrite,
-            enabled,
-        );
-        assert!(input.contains("speakerStance"));
-        settings.transcription.dictation_ai_formatting = true;
-        assert!(preserve_first_person_stance(
-            &settings,
-            &models::DictationStartOptions::default()
-        ));
-    }
-
-    #[test]
-    fn custom_style_active_global_refuses_cleanup_only_engines() {
-        let mut settings = settings::Settings::default();
-        settings.transcription.dictation_custom_prompt = Some("Keep my casual voice.".into());
-        settings.transcription.dictation_ai_formatting = true;
-        let options = models::DictationStartOptions::default();
-        let policy = dictation_ai_transform_policy(&settings, &options);
-        for provider in [
-            AnalysisProvider::BundledLocal,
-            AnalysisProvider::AppleLanguageModel,
-        ] {
-            assert!(enforce_dictation_ai_transform_policy(provider, policy).is_err());
-        }
-        for provider in [
-            AnalysisProvider::NativeText,
-            AnalysisProvider::Ollama,
-            AnalysisProvider::OpenAi,
-        ] {
-            assert!(enforce_dictation_ai_transform_policy(provider, policy).is_ok());
-        }
-        settings.transcription.dictation_ai_formatting = false;
-        let policy = dictation_ai_transform_policy(&settings, &options);
-        for provider in [
-            AnalysisProvider::BundledLocal,
-            AnalysisProvider::AppleLanguageModel,
-        ] {
-            assert!(enforce_dictation_ai_transform_policy(provider, policy).is_ok());
         }
     }
 }

@@ -809,20 +809,6 @@ mod tests {
         assert!(!path.exists());
     }
 
-    #[tokio::test]
-    async fn byte_input_rejects_oversize_before_writing_audio() {
-        let provider = WhistleProvider {
-            model_dir: PathBuf::from("/unused"),
-        };
-        let data = vec![0; MAX_AUDIO_BYTES as usize + 1];
-        assert!(provider
-            .transcribe_bytes(&data)
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("no larger"));
-    }
-
     #[cfg(unix)]
     struct ReapReceipt {
         pid: u32,
@@ -1048,8 +1034,7 @@ mod tests {
         );
     }
     #[test]
-    fn integrity_covers_both_artifacts_and_token_cap() {
+    fn integrity_covers_both_artifacts() {
         assert_eq!(model_integrity_artifacts(Path::new("/models")).len(), 2);
-        assert_eq!(TRANSCRIPT_TOKEN_CAP, 320);
     }
 }

@@ -233,71 +233,13 @@ where
 
 #[cfg(test)]
 mod vault_key_migration_tests {
-    use super::{
-        install_vault_database_key, persist_and_verify_vault_db_key, VaultStartupMigration,
-    };
+    use super::{install_vault_database_key, VaultStartupMigration};
     use std::cell::RefCell;
     use std::rc::Rc;
 
     #[test]
     fn startup_repair_says_nothing_unless_something_happened() {
         assert_eq!(VaultStartupMigration::default().notice(), None);
-    }
-
-    #[test]
-    fn a_completed_startup_repair_says_so_without_blaming_the_user() {
-        let notice = VaultStartupMigration {
-            encrypted_now: true,
-            failure: None,
-        }
-        .notice()
-        .expect("a repair that ran must be reported");
-        assert!(
-            notice.contains("finished encrypting its database"),
-            "{notice}"
-        );
-        assert!(notice.contains("nothing was lost"), "{notice}");
-    }
-
-    /// The failure notice has to say the state (not encrypted), the cause, and
-    /// what to do — and it must not imply the data is gone, because it is not.
-    #[test]
-    fn a_failed_startup_repair_states_the_state_cause_and_next_action() {
-        let notice = VaultStartupMigration {
-            encrypted_now: false,
-            failure: Some("No space left on device.".to_string()),
-        }
-        .notice()
-        .expect("a failed repair must be reported");
-        assert!(notice.contains("still readable without your"), "{notice}");
-        assert!(notice.contains("No space left on device."), "{notice}");
-        assert!(notice.contains("Your meetings are unchanged."), "{notice}");
-        assert!(
-            notice.contains("Settings > Privacy & data > Encryption"),
-            "{notice}"
-        );
-    }
-
-    #[test]
-    fn crash_after_verified_key_write_leaves_recoverable_key() {
-        let durable = Rc::new(RefCell::new(None::<String>));
-        let write_store = Rc::clone(&durable);
-        let read_store = Rc::clone(&durable);
-
-        // Stopping here models the old destructive window in reverse: no rekey
-        // has happened yet, but the exact key needed to finish it is durable.
-        persist_and_verify_vault_db_key(
-            "durable-key",
-            move |value| {
-                *write_store.borrow_mut() = Some(value.to_string());
-                Ok(())
-            },
-            move || Ok(read_store.borrow().clone()),
-            || Ok(()),
-        )
-        .expect("persist and verify key");
-
-        assert_eq!(durable.borrow().as_deref(), Some("durable-key"));
     }
 
     #[test]

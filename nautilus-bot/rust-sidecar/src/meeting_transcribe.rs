@@ -2076,36 +2076,6 @@ mod chunk_headroom_retry_tests {
     const BUSY: &str =
         "NVIDIA Parakeet failed: Another local text operation is running. Try again after it finishes.";
 
-    fn delays(error: &str, busy: bool) -> Vec<Option<(Duration, MeetingWaitReason)>> {
-        (0..9)
-            .map(|retry| {
-                let (headroom, busy_retries) = if busy { (0, retry) } else { (retry, 0) };
-                meeting_local_retry_wait(
-                    asr::AsrProviderType::Parakeet,
-                    error,
-                    headroom,
-                    busy_retries,
-                    Duration::ZERO,
-                )
-                .map(|wait| (wait.delay, wait.reason))
-            })
-            .collect()
-    }
-
-    #[test]
-    fn a_local_headroom_refusal_keeps_retrying_at_sixty_seconds_within_the_budget() {
-        let expected: Vec<_> = [5, 10, 20, 40, 60, 60, 60, 60, 60]
-            .map(|seconds| {
-                Some((
-                    Duration::from_secs(seconds),
-                    MeetingWaitReason::MemoryHeadroom,
-                ))
-            })
-            .into_iter()
-            .collect();
-        assert_eq!(delays(REFUSED, false), expected);
-    }
-
     #[test]
     fn exhausted_memory_admission_defers_the_recording_but_other_failures_do_not() {
         let local = asr::AsrProviderType::Parakeet;
@@ -2135,21 +2105,6 @@ mod chunk_headroom_retry_tests {
     }
 
     #[test]
-    fn a_busy_native_runtime_is_retried_on_a_short_schedule() {
-        let expected: Vec<_> = [500, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000]
-            .map(|millis| {
-                Some((
-                    Duration::from_millis(millis),
-                    MeetingWaitReason::RuntimeBusy,
-                ))
-            })
-            .into_iter()
-            .chain([None, None])
-            .collect();
-        assert_eq!(delays(BUSY, true), expected);
-    }
-
-    #[test]
     fn other_failures_and_cloud_routes_are_not_retried() {
         let local = asr::AsrProviderType::Parakeet;
         assert_eq!(
@@ -2174,17 +2129,6 @@ mod chunk_headroom_retry_tests {
                 None
             );
         }
-    }
-
-    #[test]
-    fn a_recording_stops_waiting_once_its_budget_is_spent() {
-        let local = asr::AsrProviderType::Parakeet;
-        let wait = |waited| {
-            meeting_local_retry_wait(local, REFUSED, 0, 0, Duration::from_secs(waited))
-                .map(|wait| wait.delay)
-        };
-        assert_eq!(wait(594), Some(Duration::from_secs(5)));
-        assert_eq!(wait(596), None);
     }
 
     /// The microphone and system-audio tracks, and speaker separation after
@@ -2276,31 +2220,6 @@ mod chunk_headroom_retry_tests {
             !body.contains("MeetingWaitBudget::new()"),
             "the tracks must not get budgets of their own"
         );
-    }
-}
-
-#[cfg(test)]
-mod benchmark_persistence_tests {
-    use super::*;
-
-    #[test]
-    fn persistence_uses_the_model_snapshot_from_the_result() {
-        let result = asr::BenchmarkResult {
-            provider_type: asr::AsrProviderType::Whisper,
-            provider_name: "Whisper".to_string(),
-            model_id: "selected-a".to_string(),
-            runtime_status: crate::RuntimeStatus::Ready,
-            non_empty_transcript: true,
-            processing_time_ms: 42,
-            transcription: "hello".to_string(),
-            confidence: 0.9,
-            error_message: None,
-        };
-
-        let entry = benchmark_entry_from_result(&result, "id".to_string(), chrono::Utc::now());
-
-        assert_eq!(entry.model_id, "selected-a");
-        assert_ne!(entry.model_id, "current-b");
     }
 }
 

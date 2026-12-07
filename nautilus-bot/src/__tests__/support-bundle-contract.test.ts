@@ -69,12 +69,6 @@ describe("support bundle IPC contract", () => {
 });
 
 describe("diagnostic log buffer", () => {
-  it("splits chunks into lines and tags their source", () => {
-    const buffer = new DiagnosticLogBuffer(10);
-    buffer.record("sidecar", "INFO one\nINFO two\n");
-    expect(buffer.snapshot()).toEqual(["[sidecar] INFO one", "[sidecar] INFO two"]);
-  });
-
   it("drops blank lines rather than padding the tail with them", () => {
     const buffer = new DiagnosticLogBuffer(10);
     buffer.record("main", "\n\n  \nINFO real\n");

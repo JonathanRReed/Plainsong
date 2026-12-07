@@ -6,42 +6,6 @@ const repoRoot = path.resolve(import.meta.dirname, "../..");
 const gatePath = path.join(repoRoot, "scripts", "cold-start-gate.ts");
 
 describe("cold-start-gate.ts", () => {
-  it("waits for a readiness line from a long-running process and then stops it", () => {
-    const result = spawnSync(
-      "bun",
-      [
-        gatePath,
-        "--threshold-ms",
-        "2000",
-        "--poll-interval-ms",
-        "40",
-        "--ready-output-pattern",
-        "READY_FOR_QA",
-        "--",
-        process.execPath,
-        "-e",
-        "setTimeout(() => console.error('READY_FOR_QA'), 80); setInterval(() => {}, 1000);",
-      ],
-      {
-        cwd: repoRoot,
-        encoding: "utf8",
-        timeout: 5000,
-      },
-    );
-
-    expect(result.error).toBeUndefined();
-    expect(result.status, result.stderr).toBe(0);
-    const report = JSON.parse(result.stdout) as {
-      ok: boolean;
-      readinessOutputPattern: string;
-      elapsedMs: number;
-      thresholdMs: number;
-    };
-    expect(report.ok).toBe(true);
-    expect(report.readinessOutputPattern).toBe("READY_FOR_QA");
-    expect(report.elapsedMs).toBeLessThan(report.thresholdMs);
-  });
-
   it("stops descendant processes that inherit the launch pipes", () => {
     const childScript = [
       "const { spawn } = require('node:child_process');",

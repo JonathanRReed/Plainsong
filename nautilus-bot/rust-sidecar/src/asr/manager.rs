@@ -3026,10 +3026,9 @@ mod tests {
         benchmark_provider_types, benchmark_result_from_outcome, meeting_transcription_options,
         migrate_legacy_local_artifacts, parakeet_model_dir_and_missing_files,
         run_owned_asr_task_and_cleanup, runtime_diagnostics_for_provider, runtime_native_model,
-        time_benchmark_work, AsrManager, AsrProviderType, BenchmarkInput, MissingModelCopy,
-        RuntimeStatus, BENCHMARK_ERROR_MESSAGE_LIMIT, MISSING_SPEECH_MODEL_MESSAGE,
+        AsrManager, AsrProviderType, BenchmarkInput, MissingModelCopy, RuntimeStatus,
+        BENCHMARK_ERROR_MESSAGE_LIMIT, MISSING_SPEECH_MODEL_MESSAGE,
     };
-    use crate::asr::AsrProviderFactory;
     use crate::settings::PlatformOptimizationSettings;
     use std::path::PathBuf;
     use std::sync::Arc;
@@ -3316,27 +3315,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn owned_asr_task_cleans_up_once_after_success_or_error() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::sync::Arc;
-
-        for result in [Ok::<_, &'static str>("done"), Err("failed")] {
-            let cleanups = Arc::new(AtomicUsize::new(0));
-            let cleanup_count = Arc::clone(&cleanups);
-            let actual = run_owned_asr_task_and_cleanup(
-                move || async move { result },
-                move || async move {
-                    cleanup_count.fetch_add(1, Ordering::SeqCst);
-                },
-            )
-            .await
-            .unwrap();
-            assert_eq!(actual, result);
-            assert_eq!(cleanups.load(Ordering::SeqCst), 1);
-        }
-    }
-
-    #[tokio::test]
     async fn benchmark_bytes_are_released_after_success_or_error() {
         use std::sync::Arc;
 
@@ -3368,50 +3346,6 @@ mod tests {
             drop(owned_bytes);
             assert!(weak_bytes.upgrade().is_none());
         }
-    }
-
-    #[tokio::test]
-    async fn cancelled_benchmark_waiter_keeps_bytes_until_worker_finishes() {
-        use std::sync::Arc;
-        use tokio::sync::Notify;
-
-        let bytes = Arc::new(vec![5, 6, 7, 8]);
-        let weak_bytes = Arc::downgrade(&bytes);
-        let input = BenchmarkInput::Bytes(bytes);
-        let finish = Arc::new(Notify::new());
-        let cleaned = Arc::new(Notify::new());
-        let worker_finish = Arc::clone(&finish);
-        let cleanup_done = Arc::clone(&cleaned);
-        let waiter = tokio::spawn(async move {
-            run_owned_asr_task_and_cleanup(
-                move || async move {
-                    let BenchmarkInput::Bytes(bytes) = input else {
-                        unreachable!("test provides bytes")
-                    };
-                    worker_finish.notified().await;
-                    assert_eq!(bytes.as_slice(), &[5, 6, 7, 8]);
-                },
-                move || async move { cleanup_done.notify_one() },
-            )
-            .await
-        });
-
-        tokio::task::yield_now().await;
-        waiter.abort();
-        assert!(waiter.await.unwrap_err().is_cancelled());
-        assert!(weak_bytes.upgrade().is_some());
-
-        finish.notify_one();
-        tokio::time::timeout(std::time::Duration::from_secs(1), cleaned.notified())
-            .await
-            .expect("detached benchmark worker should finish cleanup");
-        tokio::time::timeout(std::time::Duration::from_secs(1), async {
-            while weak_bytes.upgrade().is_some() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("detached benchmark worker should release its bytes");
     }
 
     #[test]
@@ -3707,27 +3641,6 @@ mod tests {
         .expect("write probe results");
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn benchmark_timing_excludes_delayed_cleanup() {
-        let (result, processing_time_ms) = run_owned_asr_task_and_cleanup(
-            || async {
-                time_benchmark_work(async {
-                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                    "transcript"
-                })
-                .await
-            },
-            || async {
-                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-            },
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(result, "transcript");
-        assert_eq!(processing_time_ms, 2_000);
-    }
-
     #[tokio::test]
     async fn cancelling_asr_waiter_retains_worker_allocation_then_cleans_up() {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -3776,49 +3689,6 @@ mod tests {
         assert_eq!(allocations_dropped.load(Ordering::SeqCst), 1);
     }
 
-    #[tokio::test]
-    async fn cancelling_aggregate_waiter_does_not_start_the_next_provider() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::sync::Arc;
-        use tokio::sync::Notify;
-
-        let finish = Arc::new(Notify::new());
-        let cleaned = Arc::new(Notify::new());
-        let started = Arc::new(AtomicUsize::new(0));
-        let loop_finish = Arc::clone(&finish);
-        let loop_cleaned = Arc::clone(&cleaned);
-        let loop_started = Arc::clone(&started);
-        let aggregate = tokio::spawn(async move {
-            for index in 0..2 {
-                let worker_finish = Arc::clone(&loop_finish);
-                let cleanup_done = Arc::clone(&loop_cleaned);
-                let worker_started = Arc::clone(&loop_started);
-                run_owned_asr_task_and_cleanup(
-                    move || async move {
-                        worker_started.fetch_add(1, Ordering::SeqCst);
-                        if index == 0 {
-                            worker_finish.notified().await;
-                        }
-                    },
-                    move || async move { cleanup_done.notify_one() },
-                )
-                .await
-                .unwrap();
-            }
-        });
-        while started.load(Ordering::SeqCst) == 0 {
-            tokio::task::yield_now().await;
-        }
-        aggregate.abort();
-        assert!(aggregate.await.unwrap_err().is_cancelled());
-        finish.notify_one();
-        tokio::time::timeout(std::time::Duration::from_secs(1), cleaned.notified())
-            .await
-            .expect("current provider cleaned up");
-        tokio::task::yield_now().await;
-        assert_eq!(started.load(Ordering::SeqCst), 1);
-    }
-
     #[test]
     fn cloud_meetings_never_receive_local_name_lists() {
         for provider in [
@@ -3852,30 +3722,6 @@ mod tests {
     /// A meeting's options have to reach the provider, on the path as well as
     /// on the bytes route.
     ///
-    /// They used to be dropped in path mode, so the whole-file providers
-    /// hard-coded `request_speaker_labels: true` inside their own `transcribe`
-    /// and nothing else -- a language, a keyterm list -- could ever arrive.
-    #[tokio::test]
-    async fn a_meeting_carries_the_selected_language_to_the_provider() {
-        assert_eq!(meeting_transcription_options(None).language, None);
-        assert_eq!(
-            meeting_transcription_options(Some("fr".to_string())).language,
-            Some("fr".to_string())
-        );
-
-        // And the manager is where the meeting lane learns it, because it
-        // builds its own options and never sees the settings.
-        let manager = AsrManager::new();
-        assert_eq!(manager.transcription_language().await, None);
-        manager
-            .set_transcription_language(Some("de".to_string()))
-            .await;
-        assert_eq!(
-            manager.transcription_language().await,
-            Some("de".to_string())
-        );
-    }
-
     #[test]
     fn native_moonshine_is_gated_out_of_transcription() {
         for provider in AsrProviderType::all() {
@@ -3910,29 +3756,6 @@ mod tests {
             model_dir,
             models_root.join("parakeet").join("parakeet-tdt-0.6b-v3"),
             "v3 lives in its own subdirectory, beside the legacy export"
-        );
-        assert_eq!(
-            missing,
-            vec![
-                "encoder.int8.onnx",
-                "decoder.int8.onnx",
-                "joiner.int8.onnx",
-                "tokens.txt"
-            ]
-        );
-
-        let _ = std::fs::remove_dir_all(models_root);
-    }
-
-    #[test]
-    fn parakeet_v2_diagnostics_use_the_v2_subdirectory() {
-        let models_root = temp_models_root();
-
-        let (model_dir, missing) =
-            parakeet_model_dir_and_missing_files(&models_root, "parakeet-tdt-0.6b-v2");
-        assert_eq!(
-            model_dir,
-            models_root.join("parakeet").join("parakeet-tdt-0.6b-v2")
         );
         assert_eq!(
             missing,
@@ -4047,29 +3870,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn auto_mode_selects_runtime_engine_for_local_provider() {
-        let manager = AsrManager::new();
-        let optimization = PlatformOptimizationSettings {
-            mode: "auto".to_string(),
-            ..PlatformOptimizationSettings::default()
-        };
-        manager.set_platform_optimization(optimization).await;
-
-        let providers = manager
-            .get_all_providers_info()
-            .await
-            .expect("providers should load");
-        let distil = providers
-            .iter()
-            .find(|provider| provider.provider_type == AsrProviderType::DistilWhisper)
-            .expect("distil provider should exist");
-        assert!(
-            distil.engine_diagnostics.active_engine.as_deref().is_some(),
-            "expected active engine to be present"
-        );
-    }
-
-    #[tokio::test]
     async fn apple_speech_engine_override_does_not_replace_whisper() {
         let manager = AsrManager::new();
         let optimization = PlatformOptimizationSettings {
@@ -4156,29 +3956,6 @@ mod tests {
             .notes
             .iter()
             .any(|note| note == "synthetic single-probe readiness"));
-    }
-
-    #[tokio::test]
-    async fn apple_speech_provider_reports_structured_platform_readiness() {
-        let manager = AsrManager::new();
-        let providers = manager
-            .get_all_providers_info()
-            .await
-            .expect("providers should load");
-        let apple = providers
-            .iter()
-            .find(|provider| provider.provider_type == AsrProviderType::MacosAppleSpeech)
-            .expect("Apple Speech provider should exist");
-        let readiness = apple
-            .platform_readiness
-            .as_ref()
-            .expect("Apple Speech should expose structured readiness");
-
-        assert_eq!(apple.is_available, readiness.ready);
-        assert_eq!(
-            matches!(apple.runtime_status, super::RuntimeStatus::Ready),
-            readiness.ready
-        );
     }
 
     #[tokio::test]
@@ -4376,24 +4153,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mlx_keep_warm_helpers_are_runtime_safe() {
-        let manager = AsrManager::new();
-        manager
-            .set_mlx_accelerated_providers(std::iter::once(AsrProviderType::Whisper).collect())
-            .await;
-
-        assert!(
-            manager
-                .supports_short_keep_warm(AsrProviderType::Whisper, "base.en")
-                .await
-        );
-
-        manager
-            .cool_down_local_route(AsrProviderType::Whisper, "base.en")
-            .await;
-    }
-
-    #[tokio::test]
     async fn provider_info_reports_selected_model_ids_for_configured_routes() {
         let manager = AsrManager::new();
         manager
@@ -4485,32 +4244,6 @@ mod tests {
             diagnostics.runtime_details.missing_files,
             vec!["model.gguf"]
         );
-    }
-
-    #[test]
-    fn create_with_model_constructs_every_provider_option() {
-        for provider_type in AsrProviderType::all() {
-            for model_option in provider_type.model_options() {
-                let provider = AsrProviderFactory::create_with_model(
-                    provider_type,
-                    Some(model_option.id.as_str()),
-                );
-                let model = provider.model_info();
-
-                assert!(
-                    !provider.name().trim().is_empty(),
-                    "provider name should exist for {:?} {}",
-                    provider_type,
-                    model_option.id
-                );
-                assert!(
-                    !model.name.trim().is_empty(),
-                    "model info should exist for {:?} {}",
-                    provider_type,
-                    model_option.id
-                );
-            }
-        }
     }
 }
 

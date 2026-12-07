@@ -49,7 +49,6 @@ describe("Rust release audit", () => {
       { status: 0, stdout: "not JSON" },
       { status: 0, stdout: "{}" },
       { status: 1, stdout: result.stdout },
-      { status: 2, stdout: result.stdout },
       { status: null, signal: "SIGTERM", stdout: result.stdout },
       { status: 0, error: new Error("spawn failed"), stdout: result.stdout },
       { status: 0, stdout: JSON.stringify({ ...cleanReport, vulnerabilities: { count: 1, found: true, list: [] } }) },

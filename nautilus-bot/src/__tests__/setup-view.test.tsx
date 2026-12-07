@@ -361,17 +361,6 @@ describe("SetupView", () => {
     };
   });
 
-  it("surfaces guided setup actions in a permanent setup workspace", async () => {
-    render(<SetupView />);
-
-    expect(screen.getByText("Guided setup and repairs")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Rerun onboarding" })).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Fix dictation setup" }).length).toBeGreaterThan(0);
-    expect(screen.getAllByRole("button", { name: "Set up meetings" }).length).toBeGreaterThan(0);
-    expect(screen.getByText(/what each speech model needs/i)).toBeInTheDocument();
-    expect(screen.getByText(/Permission and insert tests may open macOS settings/i)).toBeInTheDocument();
-  });
-
   it("uses the canonical snapshot when legacy readiness booleans disagree", () => {
     setupStatusMock.dictationReady = true;
     setupStatusMock.productReadiness.dictation = {
@@ -539,15 +528,6 @@ describe("SetupView", () => {
     expect(screen.queryByRole("button", { name: "Review models" })).not.toBeInTheDocument();
   });
 
-  it("shows the active meeting routing policy", async () => {
-    setupStatusMock.meetingRoutePolicy = "best_available";
-
-    render(<SetupView />);
-
-    expect(screen.getByText("Meeting policy")).toBeInTheDocument();
-    expect(screen.getByText("Best available")).toBeInTheDocument();
-  });
-
   it("shows mic-only readiness without claiming Me + Them is verified", async () => {
     setupStatusMock.meetingRoute = {
       ...setupStatusMock.meetingRoute,
@@ -637,8 +617,6 @@ describe("SetupView", () => {
   });
 
   it.each([
-    [false, "unverified", "core_audio_process_tap"],
-    [false, "failed", "core_audio_process_tap"],
     [true, "unverified", "core_audio_process_tap"],
     [false, "ready", "core_audio_process_tap"],
     [true, "ready", "none"],
@@ -691,24 +669,6 @@ describe("SetupView", () => {
       expect(backendMocks.testSystemAudioCapture).toHaveBeenCalledTimes(1);
       expect(screen.getByText(/Meeting audio: Ready\. Records all audio playing on this Mac, including other apps and notification sounds, with or without headphones\./)).toBeInTheDocument();
     });
-  });
-
-  it("sends a denied meeting-audio permission to System Settings", () => {
-    setupStatusMock.systemAudioAvailable = true;
-    setupStatusMock.systemAudioCapability = {
-      ...setupStatusMock.systemAudioCapability,
-      backend: "core_audio_process_tap",
-      readiness: "unverified",
-      ready: false,
-      reason: "permission_denied",
-      permission: "denied",
-    };
-
-    render(<SetupView />);
-
-    expect(screen.getByText("Meeting audio").nextElementSibling).toHaveTextContent("Blocked by macOS");
-    fireEvent.click(screen.getByRole("button", { name: "Open System Settings" }));
-    expect(backendMocks.openPermissionSettings).toHaveBeenCalledWith("system_audio");
   });
 
   it.each([

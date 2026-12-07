@@ -121,7 +121,7 @@ function cloneTree(source: string, destination: string): void {
   copyPackagedQaFixtureFile(source, destination);
 }
 
-export function copyPackagedQaFixtureFile(
+function copyPackagedQaFixtureFile(
   source: string,
   destination: string,
   copyFileSync: CopyFileSync = fs.copyFileSync,

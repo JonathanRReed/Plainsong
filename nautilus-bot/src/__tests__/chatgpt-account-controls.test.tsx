@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatGptAccountControls } from "@/components/models/chatgpt-account-controls";
-import { listen } from "@/lib/electron";
 
 const api = vi.hoisted(() => ({
   getStatus: vi.fn(),
@@ -162,22 +161,5 @@ describe("ChatGptAccountControls", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Add another account" }));
     await waitFor(() => expect(api.connect).toHaveBeenCalledWith());
-  });
-
-  it("disposes a listener that finishes subscribing after unmount", async () => {
-    const stop = vi.fn();
-    let finishSubscription: ((value: () => void) => void) | undefined;
-    vi.mocked(listen).mockReturnValueOnce(
-      new Promise((resolve) => {
-        finishSubscription = resolve;
-      }),
-    );
-    const view = render(
-      <ChatGptAccountControls remoteProcessingEnabled onStatusChange={vi.fn()} />,
-    );
-
-    view.unmount();
-    finishSubscription?.(stop);
-    await waitFor(() => expect(stop).toHaveBeenCalledOnce());
   });
 });

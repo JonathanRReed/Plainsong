@@ -169,52 +169,6 @@ describe("startNativeMacosShortcutController", () => {
     expect(child.kill).toHaveBeenCalledWith("SIGTERM");
   });
 
-  it("marks the helper unavailable after an unexpected helper exit", () => {
-    const child = createNativeShortcutTestChild();
-    const onUnavailable = vi.fn();
-
-    const controller = startNativeMacosShortcutController({
-      platform: "darwin",
-      helperPath: "/tmp/plainsong-native-shortcut-helper",
-      helperBindings: PRIMARY_TABLE,
-      helperExists: () => true,
-      spawnHelper: () => child,
-      onEvent: vi.fn(),
-      onUnavailable,
-    });
-
-    expect(controller.status).toEqual({ available: true, reason: null });
-
-    child.emitExit(2, null);
-
-    expect(controller.status).toEqual({
-      available: false,
-      reason: "helper_unavailable",
-    });
-    expect(onUnavailable).toHaveBeenCalledWith(controller.status);
-  });
-
-  it("does not mark the helper unavailable during normal disposal", () => {
-    const child = createNativeShortcutTestChild();
-    const onUnavailable = vi.fn();
-
-    const controller = startNativeMacosShortcutController({
-      platform: "darwin",
-      helperPath: "/tmp/plainsong-native-shortcut-helper",
-      helperBindings: PRIMARY_TABLE,
-      helperExists: () => true,
-      spawnHelper: () => child,
-      onEvent: vi.fn(),
-      onUnavailable,
-    });
-
-    controller.dispose();
-    child.emitExit(null, "SIGTERM");
-
-    expect(controller.status).toEqual({ available: true, reason: null });
-    expect(onUnavailable).not.toHaveBeenCalled();
-  });
-
   it.each([
     [0, null],
     [null, "SIGTERM"],

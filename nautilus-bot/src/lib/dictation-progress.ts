@@ -34,7 +34,7 @@ function positive(value: number | null | undefined, fallback: number): number {
 }
 
 /** 0 at the start of a stage, approaching 1 without ever reaching it. */
-export function easeTowardExpected(elapsedMs: number, expectedMs: number): number {
+function easeTowardExpected(elapsedMs: number, expectedMs: number): number {
   const t = Math.max(0, elapsedMs) / positive(expectedMs, 1);
   return 1 - Math.exp(-EASE_RATE * t);
 }

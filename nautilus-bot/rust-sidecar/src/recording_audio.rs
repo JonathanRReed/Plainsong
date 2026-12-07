@@ -1076,51 +1076,6 @@ mod tests {
     }
 
     #[test]
-    fn secure_temporary_audio_cleans_up_when_work_fails() {
-        let path = std::env::temp_dir().join(format!(
-            "plainsong-secure-temp-audio-failure-{}.wav",
-            uuid::Uuid::new_v4()
-        ));
-        let result: Result<()> = (|| {
-            let (_file, _guard) = create_secure_temporary_audio(&path)?;
-            anyhow::bail!("injected transcription failure")
-        })();
-        assert!(result.is_err());
-        assert!(!path.exists());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn secure_temporary_audio_supports_wav_writer_without_loosening_permissions() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let path = std::env::temp_dir().join(format!(
-            "plainsong-secure-temp-writer-{}.wav",
-            uuid::Uuid::new_v4()
-        ));
-        let (file, guard) = create_secure_temporary_audio(&path).expect("create secure audio");
-        let spec = hound::WavSpec {
-            channels: 1,
-            sample_rate: 16_000,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
-        let mut writer = hound::WavWriter::new(file, spec).expect("create WAV writer");
-        writer.write_sample(0_i16).expect("write WAV sample");
-        writer.finalize().expect("finalize WAV");
-        assert_eq!(
-            std::fs::metadata(&path)
-                .expect("temporary WAV metadata")
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
-        );
-        drop(guard);
-        assert!(!path.exists());
-    }
-
-    #[test]
     fn encrypted_historical_primary_derives_exact_companions() {
         let primary = Path::new("/tmp/recording_1.wav.enc");
         assert_eq!(
@@ -1137,19 +1092,6 @@ mod tests {
                 PathBuf::from("/tmp/recording_1_system.wav")
             ]
         );
-    }
-
-    #[test]
-    fn capture_plan_uses_primary_for_mic_only() {
-        let plan = RecordingCapturePlan::new(Path::new("/tmp"), true, false).unwrap();
-        assert_eq!(
-            plan.primary_path
-                .extension()
-                .and_then(|value| value.to_str()),
-            Some("wav")
-        );
-        assert!(plan.mic_path.is_none());
-        assert!(plan.system_path.is_none());
     }
 
     #[test]

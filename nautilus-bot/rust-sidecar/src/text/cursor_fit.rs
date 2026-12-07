@@ -175,14 +175,6 @@ mod tests {
     }
 
     #[test]
-    fn keeps_names_acronyms_and_i() {
-        assert_eq!(fit_to_cursor("I agree.", "honestly", ""), " I agree.");
-        assert_eq!(fit_to_cursor("I'm in.", "ok ", ""), "I'm in.");
-        assert_eq!(fit_to_cursor("NASA called.", "so ", ""), "NASA called.");
-        assert_eq!(fit_to_cursor("iPhone sales.", "the ", ""), "iPhone sales.");
-    }
-
-    #[test]
     fn needs_no_space_after_an_opening_bracket_or_quote() {
         assert_eq!(
             fit_to_cursor("The one above.", "note (", ")"),

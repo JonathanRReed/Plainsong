@@ -90,7 +90,7 @@ const BUILTIN_BY_ID = new Map(
   BUILTIN_SAVED_PROMPTS.map((prompt) => [prompt.id, prompt]),
 );
 
-export function isBuiltInSavedPromptId(id: string): boolean {
+function isBuiltInSavedPromptId(id: string): boolean {
   return BUILTIN_BY_ID.has(id);
 }
 

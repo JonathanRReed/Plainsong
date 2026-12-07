@@ -27,13 +27,6 @@ describe("move to Applications", () => {
     expect(runningFromDiskImage(deps({ bundlePath: null }))).toBe(false);
   });
 
-  it("offers the move from a translocated first launch", async () => {
-    const d = deps({ bundlePath: "/private/var/folders/aa/bb/AppTranslocation/1234/d/Plainsong.app" });
-    await expect(offerMoveToApplications(d)).resolves.toBe(true);
-    expect(d.ask).toHaveBeenCalledTimes(1);
-    expect(d.move).toHaveBeenCalledTimes(1);
-  });
-
   it("moves when the reader accepts, and says the app is relaunching", async () => {
     const d = deps();
     await expect(offerMoveToApplications(d)).resolves.toBe(true);

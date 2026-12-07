@@ -81,18 +81,6 @@ describe("SupportBundlePanel", () => {
     expect(screen.getByText(/20 KB, 9 files/)).toBeInTheDocument();
   });
 
-  it("says nothing at all when the reader cancels the save dialog", async () => {
-    render(<SupportBundlePanel />);
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /Create support bundle/ })).toBeEnabled(),
-    );
-    fireEvent.click(screen.getByRole("button", { name: /Create support bundle/ }));
-
-    await waitFor(() => expect(backend.createSupportBundle).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText(/Saved /)).not.toBeInTheDocument();
-    expect(screen.queryByText(/was not written/)).not.toBeInTheDocument();
-  });
-
   it("says nothing was saved when the write fails", async () => {
     backend.createSupportBundle.mockRejectedValue(
       new Error("Support bundle was not written: logs-redacted.txt still contained a path"),

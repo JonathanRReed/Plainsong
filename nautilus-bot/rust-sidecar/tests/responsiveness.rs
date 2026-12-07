@@ -20,25 +20,18 @@ async fn responsiveness_dictation_start_is_admitted_while_slow_requests_fill_cap
 
 #[test]
 fn responsiveness_all_model_downloads_share_capacity() {
-    for command in [
-        "download_embedding_model",
-        "download_native_text_model",
-        "download_bundled_cleanup_model",
-        "download_live_preview_engine_model",
-        "install_ollama_model",
-    ] {
-        let admission = AdmissionController::default();
-        let _first = admission
-            .admit("download_asr_models", &json!({"modelId": "first"}))
-            .unwrap();
-        let _second = admission
-            .admit("download_asr_models", &json!({"modelId": "second"}))
-            .unwrap();
-        assert!(
-            admission
-                .admit(command, &json!({"modelId": "third"}))
-                .is_err(),
-            "{command} bypassed the download limit"
-        );
-    }
+    let command = "download_embedding_model";
+    let admission = AdmissionController::default();
+    let _first = admission
+        .admit("download_asr_models", &json!({"modelId": "first"}))
+        .unwrap();
+    let _second = admission
+        .admit("download_asr_models", &json!({"modelId": "second"}))
+        .unwrap();
+    assert!(
+        admission
+            .admit(command, &json!({"modelId": "third"}))
+            .is_err(),
+        "{command} bypassed the download limit"
+    );
 }

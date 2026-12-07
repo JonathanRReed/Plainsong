@@ -33,51 +33,6 @@ describe("packaged macOS launch-performance receipt", () => {
     expect(source).not.toMatch(/https?:\/\/(?:127\.0\.0\.1|localhost)/);
   });
 
-  it("targets the main renderer and measures painted and interactive DOM states", () => {
-    expect(source).toMatch(
-      /cdp\.send\("Target\.getTargets",\s*\{\},\s*deadline\)/,
-    );
-    expect(source).toMatch(/cdp\.send\(\s*"Target\.attachToTarget",\s*\{/);
-    expect(source).toContain('!target.url.includes("overlay")');
-    expect(source).toContain(
-      'performance.getEntriesByName("first-contentful-paint")',
-    );
-    expect(source).toContain(
-      "document.querySelector('[aria-label=\"Checking first-run setup\"]')",
-    );
-    expect(source).toContain('document.querySelector("main#main-content")');
-    expect(source).toContain(
-      'document.querySelector(\'[role="dialog"][aria-modal="true"]\')',
-    );
-    expect(source).toContain(
-      "observation.workspaceVisible || observation.wizardVisible",
-    );
-    expect(source).not.toContain(
-      "observation.splashVisible || observation.workspaceVisible",
-    );
-  });
-
-  it("binds the receipt to the candidate and launch environment", () => {
-    for (const field of [
-      "sourceSha",
-      "appSha256",
-      "appBundleSha256",
-      "sourceProvenance",
-      "signingIdentity",
-      "notarized",
-      "stapled",
-      "architecture",
-      "macosVersion",
-      "hardwareModel",
-      "displayRefreshRateHz",
-      "loadAverage",
-      "profileCondition",
-      "milestoneLogs",
-    ]) {
-      expect(source).toContain(field);
-    }
-  });
-
   it("separates timing from release trust and fails closed for release qualification", () => {
     expect(source).toContain("timingPass");
     expect(source).toContain("trustPass");

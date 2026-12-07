@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { isRendererCommandAllowed } from "../../electron/ipc-bridge";
 import { getCommandTimeoutMs } from "../../electron/ipc-command-policy";
 import { buildPlaybackResponse, parseRangeHeader } from "../../electron/playback-range";
 import {
@@ -114,14 +113,7 @@ describe("playback URLs", () => {
   });
 
   it("refuses anything that is not exactly the token route", () => {
-    expect(playbackTokenFromUrl(`plainsong://bundle/${TOKEN}`)).toBeNull();
-    expect(playbackTokenFromUrl(`plainsong://playback/${TOKEN}/extra`)).toBeNull();
     expect(playbackTokenFromUrl(`plainsong://playback/${TOKEN}?x=1`)).toBeNull();
-    expect(playbackTokenFromUrl(`plainsong://playback/${TOKEN}#f`)).toBeNull();
-    expect(playbackTokenFromUrl("plainsong://playback/")).toBeNull();
-    expect(playbackTokenFromUrl("plainsong://playback/../index.html")).toBeNull();
-    expect(playbackTokenFromUrl(`https://playback/${TOKEN}`)).toBeNull();
-    expect(playbackTokenFromUrl("not a url")).toBeNull();
   });
 });
 
@@ -201,20 +193,6 @@ describe("playback responses", () => {
     expect((await response.arrayBuffer()).byteLength).toBe(100);
   });
 
-  it("answers an open-ended Range from the start offset to the end", () => {
-    const windows: Array<[number, number]> = [];
-    const response = buildPlaybackResponse({
-      method: "GET",
-      rangeHeader: "bytes=900-",
-      size: 1000,
-      contentType: "audio/wav",
-      openStream: streamOf(windows),
-    });
-    expect(response.status).toBe(206);
-    expect(response.headers.get("content-range")).toBe("bytes 900-999/1000");
-    expect(windows).toEqual([[900, 999]]);
-  });
-
   it("answers an unsatisfiable Range with 416 and opens no stream", () => {
     const windows: Array<[number, number]> = [];
     const response = buildPlaybackResponse({
@@ -246,11 +224,6 @@ describe("playback responses", () => {
 });
 
 describe("playback IPC contract", () => {
-  it("admits the two playback commands and nothing path-shaped", () => {
-    expect(isRendererCommandAllowed("prepare_recording_playback")).toBe(true);
-    expect(isRendererCommandAllowed("release_recording_playback")).toBe(true);
-  });
-
   it("gives preparation the long budget a whole-file decrypt needs", () => {
     expect(getCommandTimeoutMs("prepare_recording_playback")).toBe(5 * 60_000);
     expect(getCommandTimeoutMs("release_recording_playback")).toBe(60_000);

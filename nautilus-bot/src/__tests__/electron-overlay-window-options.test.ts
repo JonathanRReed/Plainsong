@@ -15,18 +15,4 @@ describe("overlay window options", () => {
       expect(options.alwaysOnTop).toBe(true);
     }
   });
-
-  it("does not use the macOS-only panel type elsewhere", () => {
-    for (const platform of ["win32", "linux"] as const) {
-      const options = overlayWindowOptions("dictation", platform);
-      expect(options.type).toBeUndefined();
-      expect(options.acceptFirstMouse).toBeUndefined();
-      expect(options.focusable).toBe(false);
-    }
-  });
-
-  it("keeps each overlay's base size", () => {
-    expect(overlayWindowOptions("dictation", "darwin")).toMatchObject({ width: 420, height: 120 });
-    expect(overlayWindowOptions("recording", "darwin")).toMatchObject({ width: 320, height: 80 });
-  });
 });

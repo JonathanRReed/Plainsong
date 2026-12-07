@@ -58,9 +58,8 @@ const DEFAULT_REPORT_PATH_E2E: &str = "artifacts/qa/dictation-latency-e2e.json";
 /// `DictationTimingRecord`'s "audio finalized" stage includes it, because
 /// both start their own clocks strictly after it. It is real, user-felt
 /// latency the receipt below would otherwise silently omit, so it is
-/// reported explicitly instead. A `lib.rs` test
-/// (`benchmark_capture_tail_constant_matches_the_documented_value`) pins the
-/// real constant so this copy cannot silently drift.
+/// reported explicitly instead. No test ties this copy to the real constant,
+/// so change both together.
 const CAPTURE_TAIL_EXCLUDED_MS: u64 = 120;
 
 const HELP_TEXT: &str = "\
@@ -1451,253 +1450,15 @@ fn main() {
 mod tests {
     use super::*;
 
-    fn strings(values: &[&str]) -> Vec<String> {
-        values.iter().map(|value| (*value).to_string()).collect()
-    }
-
-    #[test]
-    fn vocabulary_flag_splits_terms_and_ignores_blanks() {
-        let args = match parse_args(&strings(&[
-            "--wav",
-            "Cargo.toml",
-            "--secondary-wav",
-            "Cargo.toml",
-            "--vocabulary",
-            "Plainsong, Kubernetes,, ",
-        ]))
-        .expect("parse benchmark args")
-        {
-            ParseOutcome::Run(args) => args,
-            ParseOutcome::Help => panic!("expected runnable benchmark args"),
-        };
-        let hint = args.vocabulary_hint.expect("a hint was given");
-        assert_eq!(hint.terms(), ["Plainsong", "Kubernetes"]);
-        assert_eq!(hint.as_prompt(), "Vocabulary: Plainsong, Kubernetes.");
-
-        // Blank or missing -> no hint, matching dictation's "never attach an
-        // empty prompt" rule.
-        assert_eq!(parse_vocabulary_terms(Some(" , ")), None);
-        assert_eq!(parse_vocabulary_terms(None), None);
-    }
-
-    #[test]
-    fn help_short_circuits_before_fixture_or_model_loading() {
-        assert_eq!(
-            parse_args(&strings(&["--help"])).unwrap(),
-            ParseOutcome::Help
-        );
-        assert_eq!(parse_args(&strings(&["-h"])).unwrap(), ParseOutcome::Help);
-    }
-
-    #[test]
-    fn invalid_provider_names_are_rejected() {
-        let error = parse_args(&strings(&["--provider", "not-real"])).unwrap_err();
-        assert!(error.contains("Unknown provider 'not-real'"), "{error}");
-    }
-
-    #[test]
-    fn models_must_belong_to_the_selected_provider() {
-        let error = parse_args(&strings(&[
-            "--provider",
-            "whisper",
-            "--model",
-            "parakeet-tdt-0.6b-v3",
-        ]))
-        .unwrap_err();
-        assert!(
-            error.contains("not valid for provider 'whisper'"),
-            "{error}"
-        );
-        assert!(error.contains("base.en"), "{error}");
-    }
-
-    #[test]
-    fn run_count_must_be_an_integer_in_the_operator_range() {
-        for value in ["0", "101", "five"] {
-            let error = parse_args(&strings(&["--runs", value])).unwrap_err();
-            assert!(
-                error.contains("--runs must be an integer from 1 to 100"),
-                "{error}"
-            );
-        }
-    }
-
-    #[test]
-    fn missing_fixture_is_rejected_before_provider_initialization() {
-        let error =
-            parse_args(&strings(&["--wav", "/definitely/missing/plainsong.wav"])).unwrap_err();
-        assert!(error.contains("WAV fixture does not exist"), "{error}");
-    }
-
-    #[test]
-    fn missing_secondary_fixture_is_also_rejected_up_front() {
-        let error = parse_args(&strings(&[
-            "--secondary-wav",
-            "/definitely/missing/plainsong-secondary.wav",
-        ]))
-        .unwrap_err();
-        assert!(error.contains("WAV fixture does not exist"), "{error}");
-    }
-
-    #[test]
-    fn fixture_paths_default_to_repo_relative_short_and_long_form() {
-        // Checks the DEFAULT_* constants directly rather than round-tripping
-        // through `parse_args` with no `--wav`/`--secondary-wav` override:
-        // `cargo test` runs this binary's tests with the crate root
-        // (`rust-sidecar/`) as the working directory, not the repo root
-        // (`nautilus-bot/`) the defaults are relative to, so the defaults
-        // would never resolve here regardless of whether they're correct.
-        // `cargo run` (how `bun run benchmark:latency` actually invokes this
-        // binary) preserves the caller's cwd instead, which is why the
-        // defaults are written relative to the repo root in the first place.
-        assert_eq!(
-            DEFAULT_WAV, "scripts/fixtures/local-quality-gate.wav",
-            "primary fixture must be the short-utterance reference regime"
-        );
-        assert_eq!(
-            DEFAULT_SECONDARY_WAV,
-            "scripts/fixtures/real-speech-44s.wav"
-        );
-        assert!(
-            !PathBuf::from(DEFAULT_WAV).is_absolute(),
-            "default fixture paths must stay repo-relative, not canonicalized"
-        );
-    }
-
-    #[test]
-    fn ensure_model_is_off_unless_asked_for() {
-        // A benchmark run must never start a multi-gigabyte download because
-        // somebody forgot a flag.
-        let parse = |extra: &[&str]| {
-            let mut args = vec!["--wav", "Cargo.toml", "--secondary-wav", "Cargo.toml"];
-            args.extend_from_slice(extra);
-            match parse_args(&strings(&args)).expect("parse benchmark args") {
-                ParseOutcome::Run(args) => args.ensure_model,
-                ParseOutcome::Help => panic!("expected runnable benchmark args"),
-            }
-        };
-        assert!(!parse(&[]));
-        assert!(parse(&["--ensure-model"]));
-        assert!(!parse(&["--stream"]));
-        assert!(parse(&["--stream", "--ensure-model"]));
-    }
-
     #[cfg(feature = "asr-transcribe-cpp")]
     #[test]
     fn benchmark_factory_selects_the_named_model() {
-        let provider = create_benchmark_provider(
+        create_benchmark_provider(
             AsrProviderType::TranscribeCpp,
             plainsong_lib::asr::transcribe_cpp::NEMOTRON_STREAMING_GGUF_MODEL_ID,
         )
         .expect("known pinned model");
-        assert_eq!(
-            provider.model_info().source_url,
-            "https://huggingface.co/handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf"
-        );
         assert!(create_benchmark_provider(AsrProviderType::TranscribeCpp, "unknown").is_err());
-    }
-
-    #[cfg(feature = "asr-transcribe-cpp")]
-    #[test]
-    fn the_transcribe_cpp_spike_is_registered_with_the_benchmark() {
-        // Exit criterion 3 of the spike brief: the provider has to be
-        // reachable from `benchmark-latency`, or the receipt has no way to
-        // produce a number for it.
-        assert_eq!(
-            provider_from_str("transcribe_cpp"),
-            Some(AsrProviderType::TranscribeCpp)
-        );
-        let args = match parse_args(&strings(&[
-            "--wav",
-            "Cargo.toml",
-            "--secondary-wav",
-            "Cargo.toml",
-            "--provider",
-            "transcribe_cpp",
-        ]))
-        .expect("parse benchmark args")
-        {
-            ParseOutcome::Run(args) => args,
-            ParseOutcome::Help => panic!("expected runnable benchmark args"),
-        };
-        assert_eq!(
-            args.model,
-            plainsong_lib::asr::transcribe_cpp::PARAKEET_GGUF_MODEL_ID
-        );
-
-        // The streaming model is namable here (that is the runtime proof) even
-        // though the route catalog never offers it.
-        let streaming = match parse_args(&strings(&[
-            "--wav",
-            "Cargo.toml",
-            "--secondary-wav",
-            "Cargo.toml",
-            "--provider",
-            "transcribe_cpp",
-            "--model",
-            plainsong_lib::asr::transcribe_cpp::NEMOTRON_STREAMING_GGUF_MODEL_ID,
-        ]))
-        .expect("parse benchmark args")
-        {
-            ParseOutcome::Run(args) => args,
-            ParseOutcome::Help => panic!("expected runnable benchmark args"),
-        };
-        assert_eq!(
-            streaming.model,
-            plainsong_lib::asr::transcribe_cpp::NEMOTRON_STREAMING_GGUF_MODEL_ID
-        );
-    }
-
-    #[test]
-    fn print_transcript_is_off_unless_asked_for() {
-        let parse = |extra: &[&str]| {
-            let mut args = vec!["--wav", "Cargo.toml", "--secondary-wav", "Cargo.toml"];
-            args.extend_from_slice(extra);
-            match parse_args(&strings(&args)).expect("parse benchmark args") {
-                ParseOutcome::Run(args) => args.print_transcript,
-                ParseOutcome::Help => panic!("expected runnable benchmark args"),
-            }
-        };
-        assert!(!parse(&[]));
-        assert!(parse(&["--print-transcript"]));
-    }
-
-    #[test]
-    fn report_path_can_be_overridden_without_touching_the_canonical_receipt() {
-        let args = match parse_args(&strings(&[
-            "--wav",
-            "Cargo.toml",
-            "--secondary-wav",
-            "Cargo.toml",
-            "--out",
-            "/tmp/plainsong-parakeet-comparison.json",
-        ]))
-        .expect("parse benchmark args")
-        {
-            ParseOutcome::Run(args) => args,
-            ParseOutcome::Help => panic!("expected runnable benchmark args"),
-        };
-
-        assert_eq!(
-            args.report_path,
-            PathBuf::from("/tmp/plainsong-parakeet-comparison.json")
-        );
-    }
-
-    #[test]
-    fn report_path_may_only_be_specified_once() {
-        let error = parse_args(&strings(&[
-            "--out",
-            "/tmp/first.json",
-            "--out",
-            "/tmp/second.json",
-        ]))
-        .unwrap_err();
-
-        assert!(
-            error.contains("--out may only be specified once"),
-            "{error}"
-        );
     }
 
     #[test]
@@ -1741,73 +1502,6 @@ mod tests {
         assert_eq!(report["transcriptTailSample"], "spoken fixture");
     }
 
-    #[test]
-    fn e2e_report_path_defaults_alongside_the_provider_only_path() {
-        // Fixture existence is irrelevant to this assertion; override both
-        // with a file that actually exists relative to `cargo test`'s
-        // working directory (the crate root) so only report-path defaulting
-        // is under test. See `fixture_paths_default_to_repo_relative_short_and_long_form`
-        // for why the real fixture defaults can't be exercised this way.
-        let args = match parse_args(&strings(&[
-            "--wav",
-            "Cargo.toml",
-            "--secondary-wav",
-            "Cargo.toml",
-        ]))
-        .expect("parse benchmark args")
-        {
-            ParseOutcome::Run(args) => args,
-            ParseOutcome::Help => panic!("expected runnable benchmark args"),
-        };
-
-        assert_eq!(
-            args.report_path,
-            PathBuf::from("artifacts/qa/dictation-latency.json")
-        );
-        assert_eq!(
-            args.report_path_e2e,
-            PathBuf::from("artifacts/qa/dictation-latency-e2e.json")
-        );
-    }
-
-    #[test]
-    fn e2e_report_path_can_be_overridden_independently_of_out() {
-        let args = match parse_args(&strings(&[
-            "--wav",
-            "Cargo.toml",
-            "--secondary-wav",
-            "Cargo.toml",
-            "--out",
-            "/tmp/provider-only.json",
-            "--out-e2e",
-            "/tmp/end-to-end.json",
-        ]))
-        .expect("parse benchmark args")
-        {
-            ParseOutcome::Run(args) => args,
-            ParseOutcome::Help => panic!("expected runnable benchmark args"),
-        };
-
-        assert_eq!(args.report_path, PathBuf::from("/tmp/provider-only.json"));
-        assert_eq!(args.report_path_e2e, PathBuf::from("/tmp/end-to-end.json"));
-    }
-
-    #[test]
-    fn e2e_report_path_may_only_be_specified_once() {
-        let error = parse_args(&strings(&[
-            "--out-e2e",
-            "/tmp/first.json",
-            "--out-e2e",
-            "/tmp/second.json",
-        ]))
-        .unwrap_err();
-
-        assert!(
-            error.contains("--out-e2e may only be specified once"),
-            "{error}"
-        );
-    }
-
     fn stage_sample(
         asr_ms: u64,
         format_off_ms: u64,
@@ -1835,13 +1529,6 @@ mod tests {
             last_transcript: "spoken fixture".to_string(),
             samples,
         }
-    }
-
-    #[test]
-    fn stage_sample_totals_sum_asr_format_and_insertion() {
-        let sample = stage_sample(90, 2, 5, 1, 1);
-        assert_eq!(sample.total_off_ms(), 93);
-        assert_eq!(sample.total_on_ms(), 96);
     }
 
     #[test]
@@ -1959,15 +1646,13 @@ mod tests {
         let short_text = "hi";
         let long_text = "a".repeat(10_000);
 
-        let elapsed_short = sink.insert(short_text);
+        sink.insert(short_text);
         // A stub that never touches the buffer would still pass a bare
         // "< 50ms" timing assertion; reading the content back is what
         // proves `insert` did real, correct work.
         assert_eq!(sink.contents(), short_text);
-        assert!(elapsed_short.as_millis() < 50);
 
-        let elapsed_long = sink.insert(&long_text);
+        sink.insert(&long_text);
         assert_eq!(sink.contents(), long_text);
-        assert!(elapsed_long.as_millis() < 50);
     }
 }

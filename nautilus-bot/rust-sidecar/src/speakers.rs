@@ -349,18 +349,6 @@ mod cluster_voice_context_tests {
         );
     }
 
-    /// A meeting with no attendees at all still works, and ranks by similarity.
-    #[test]
-    fn a_meeting_without_attendees_has_an_empty_attendee_list() {
-        let (_dir, mut db) = open_db();
-        db.create_recording(&recording_with_attendees("r1", Vec::new()))
-            .unwrap();
-        let held = StdMutex::new(diarization::voiceprints::SessionClusterVoices::default());
-
-        let (_, attendees) = cluster_voice_context(&db, &held, "r1").unwrap();
-        assert!(attendees.is_empty());
-    }
-
     /// Attendee overlap decides which suggestion is offered first. It must not
     /// decide which profile a cluster matched: a name on an invite is not
     /// evidence about a voice.

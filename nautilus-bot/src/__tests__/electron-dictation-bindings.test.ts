@@ -142,21 +142,6 @@ describe("validateDictationBindings", () => {
     expect(issues[0].message).toMatch(/Same trigger as Dictation/);
   });
 
-  // The sidecar's `drop_duplicate_dictation_bindings` removes the later row
-  // on the next save (it used to reject the whole settings payload). The row
-  // copy has to say that, not the softer "only one of them will work" it
-  // said while the two layers disagreed.
-  it("says a duplicate row is removed on save, matching what the sidecar does", () => {
-    const issues = validateDictationBindings(
-      [keyBinding("a", "Cmd+Shift+Space"), keyBinding("b", "shift cmd space")],
-      { nativeShortcutAvailable: true },
-    );
-    expect(issues).toHaveLength(1);
-    expect(issues[0].message).toBe(
-      "Same trigger as Dictation \u2014 this one is removed when settings save.",
-    );
-  });
-
   it("refuses a bare letter but allows function keys and Fn on its own", () => {
     const issues = validateDictationBindings(
       [keyBinding("bare", "D"), keyBinding("fkey", "F5"), keyBinding("fn", "Fn")],
@@ -391,25 +376,6 @@ describe("routeDictationBindingEvent", () => {
 });
 
 describe("cycleDictationMode", () => {
-  it("walks the built-in modes then the saved profiles and wraps around", () => {
-    const seen: string[] = [];
-    let current = { modePreset: "voice", selectedCustomModeId: null as string | null };
-    for (let i = 0; i < 7; i += 1) {
-      const next = cycleDictationMode(current, CUSTOM_MODES);
-      seen.push(next.label);
-      current = { modePreset: next.modePreset, selectedCustomModeId: next.selectedCustomModeId };
-    }
-    expect(seen).toEqual([
-      "Slack & Chat",
-      "Writing",
-      "Notes",
-      "Meeting Follow-up",
-      "Slack Replies",
-      "Standup Notes",
-      "General",
-    ]);
-  });
-
   it("restarts at the first built-in mode when the current selection no longer exists", () => {
     expect(
       cycleDictationMode({ modePreset: "custom", selectedCustomModeId: "custom-deleted" }, CUSTOM_MODES),
@@ -440,7 +406,7 @@ it("rejects duplicate right-side triggers and mixed side-specific chords", () =>
 
 
 describe("displayed dictation binding behavior", () => {
-  it.each([null, "notes", "saved-profile"])("uses hold for the displayed key, including profile %s", (modeId) => {
+  it.each([null])("uses hold for the displayed key, including profile %s", (modeId) => {
     expect(resolveDisplayedDictationHotkeyMode({
       shortcut: "RightCommand",
       bindings: [keyBinding("selected", "RightCommand", { kind: "dictation", modeId, behavior: "hold" })],

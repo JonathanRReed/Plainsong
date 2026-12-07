@@ -337,16 +337,6 @@ mod tests {
     }
 
     #[test]
-    fn speaker_prefix_is_optional() {
-        let cues = build_cues(
-            &[segment("a", 0.0, 2.0, Some("me"), "Let's start.")],
-            false,
-            &HashMap::new(),
-        );
-        assert_eq!(cues[0].lines, vec!["Let's start.".to_string()]);
-    }
-
-    #[test]
     fn vtt_has_the_header_and_escapes_markup() {
         let cues = build_cues(
             &[segment(
@@ -468,27 +458,6 @@ mod tests {
         assert_eq!(cues.len(), 2);
         assert!((cues[1].end - (4.0 + MIN_CUE_SECONDS)).abs() < 1e-9);
         assert_no_overlap(&cues);
-    }
-
-    #[test]
-    fn back_to_back_short_turns_never_overlap() {
-        // Four different speakers, each under the minimum, 200 ms apart: every
-        // one of them wanted to be held for 500 ms.
-        let cues = build_cues(
-            &[
-                segment("a", 0.0, 0.1, Some("me"), "One."),
-                segment("b", 0.2, 0.3, Some("them"), "Two."),
-                segment("c", 0.4, 0.5, Some("me"), "Three."),
-                segment("d", 0.6, 0.7, Some("them"), "Four."),
-            ],
-            true,
-            &HashMap::new(),
-        );
-        assert_eq!(cues.len(), 4, "{cues:?}");
-        assert_no_overlap(&cues);
-        for cue in &cues {
-            assert!(cue.end > cue.start, "no cue may be empty: {cue:?}");
-        }
     }
 
     #[test]

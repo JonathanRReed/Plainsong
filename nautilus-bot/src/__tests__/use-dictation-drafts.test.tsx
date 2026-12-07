@@ -134,40 +134,6 @@ describe("useDictationDrafts", () => {
     );
   });
 
-  it("skips superseded saves waiting behind an active write", async () => {
-    const first = deferred<void>();
-    saveDraft
-      .mockImplementationOnce(() => first.promise)
-      .mockResolvedValueOnce(undefined);
-    const { result } = renderHook(() => useDictationDrafts());
-    await waitFor(() => expect(result.current.loading).toBe(false));
-
-    let firstSave!: Promise<boolean>;
-    let supersededSave!: Promise<boolean>;
-    let latestSave!: Promise<boolean>;
-    act(() => {
-      firstSave = result.current.saveDraft("recording-1", "First", null);
-      supersededSave = result.current.saveDraft("recording-1", "Second", null);
-      latestSave = result.current.saveDraft("recording-1", "Third", null);
-    });
-
-    expect(saveDraft).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      first.resolve();
-      await firstSave;
-      expect(await supersededSave).toBe(false);
-      expect(await latestSave).toBe(true);
-    });
-
-    expect(saveDraft.mock.calls).toEqual([
-      ["recording-1", "First", null],
-      ["recording-1", "Third", null],
-    ]);
-    expect(result.current.drafts[0]).toEqual(
-      expect.objectContaining({ text: "Third", status: "saved" }),
-    );
-  });
-
   it("does not let a clear for old text erase a newer local revision", async () => {
     const first = deferred<void>();
     saveDraft

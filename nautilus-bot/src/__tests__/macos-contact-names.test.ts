@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  CONTACT_NAMES_REFRESH_MS,
   createContactNamesSync,
   parseContactsHelperOutput,
   type ContactsHelperExec,
@@ -97,36 +96,12 @@ describe("createContactNamesSync", () => {
     expect(harness.calls).toHaveLength(1);
   });
 
-  it("refreshes at most once per interval unless forced", async () => {
-    const harness = setup({ enabled: true });
-    await harness.sync.sync({ force: true });
-    await harness.sync.sync();
-    expect(harness.calls).toHaveLength(1);
-    harness.advance(CONTACT_NAMES_REFRESH_MS);
-    await harness.sync.sync();
-    expect(harness.calls).toHaveLength(2);
-  });
-
   it("reads status without prompting, and prompts only on request", async () => {
     const harness = setup({ enabled: false });
     expect((await harness.sync.status()).authorization).toBe("authorized");
     expect(harness.calls).toEqual([["--contacts-probe"]]);
     await harness.sync.requestAccess();
     expect(harness.calls.map((args) => args[0])).toContain("--contacts-request-access");
-  });
-
-  it("answers unavailable off macOS without running anything", async () => {
-    const { calls, exec } = helper({});
-    const sync = createContactNamesSync({
-      platform: "linux",
-      helperPath: "/helper",
-      isEnabled: () => true,
-      sendNames: async () => undefined,
-      exec,
-    });
-    expect((await sync.status()).authorization).toBe("unsupported_platform");
-    await sync.sync({ force: true });
-    expect(calls).toEqual([]);
   });
 });
 

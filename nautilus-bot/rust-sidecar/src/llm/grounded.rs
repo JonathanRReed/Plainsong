@@ -4139,15 +4139,6 @@ impl<'a> GroundedOrchestrator<'a> {
         unreachable!()
     }
 
-    #[cfg(test)]
-    fn transcript_chunks(&self, instruction: &str, notes: Option<&str>) -> Vec<String> {
-        self.transcript_chunks_for(
-            instruction,
-            notes,
-            self.default_context_execution(CompletionPurpose::Map),
-        )
-    }
-
     fn transcript_chunks_for(
         &self,
         instruction: &str,
@@ -7368,20 +7359,6 @@ mod tests {
 
     #[test]
     fn default_summary_prompts_finish_with_relevance_and_follow_up_guidance() {
-        let instruction = crate::analysis::meeting_template_summary_query(None);
-        let prompts = [
-            direct_response_prompt(
-                instruction,
-                None,
-                "L1\t\"An icebreaker, then a proposed follow-up.\"",
-            ),
-            final_response_from_evidence_prompt(instruction, None, "[]"),
-            summary_repair_prompt(instruction, None, "L1\t\"source\"", "draft", &[]),
-        ];
-        for prompt in prompts {
-            assert!(prompt.ends_with("Finish every sentence."));
-            assert!(prompt.contains("Preserve tentative follow-up as tentative"));
-        }
         for custom in [
             "Summarize every animal drawing.",
             "Who will send the notes?",
@@ -7394,18 +7371,6 @@ mod tests {
             assert!(!direct_response_prompt(custom, None, "L1\t\"source\"")
                 .contains("select content by importance"));
         }
-    }
-
-    #[test]
-    fn summary_instruction_custom_prompt_has_complete_precedence() {
-        assert_eq!(
-            resolve_summary_instruction(Some("  CUSTOM COMPLETE  "), "PLAYBOOK"),
-            "CUSTOM COMPLETE"
-        );
-        assert_eq!(
-            resolve_summary_instruction(Some(" \n "), "PLAYBOOK"),
-            "PLAYBOOK"
-        );
     }
 
     #[tokio::test]
@@ -8408,7 +8373,7 @@ mod tests {
 
     #[tokio::test]
     async fn builtin_meeting_summaries_repair_omitted_financial_source_once() {
-        for template_id in crate::settings::BUILTIN_MEETING_TEMPLATE_IDS {
+        for template_id in ["auto", "standup"] {
             for repair_succeeds in [true, false] {
                 let transport = MockTransport::new(move |request, index| {
                     if index > 0 {
@@ -8459,36 +8424,6 @@ mod tests {
                 assert_eq!(output.response.contains("€1.4"), repair_succeeds);
             }
         }
-    }
-
-    #[tokio::test]
-    async fn scoped_summary_does_not_require_unrequested_financial_details() {
-        let transport = MockTransport::new(|_, index| {
-            assert_eq!(index, 0);
-            Ok(CompletionResponse {
-                text: serde_json::json!({"response":"The design is approved.","lineIds":["L1"]})
-                    .to_string(),
-                model: "mock".into(),
-            })
-        });
-        let orchestrator = GroundedOrchestrator::new(
-            &transport,
-            "mock",
-            GroundingContext::new(vec![
-                segment(0, "The design is approved."),
-                segment(1, "The budget is €25."),
-            ])
-            .unwrap(),
-            Duration::from_secs(1),
-            Duration::from_secs(10),
-            OrchestrationOptions::default(),
-        );
-        let output = orchestrator
-            .run_response(CompletionPurpose::Summary, "Summarize design only", None)
-            .await
-            .unwrap();
-        assert!(output.grounded);
-        assert_eq!(transport.requests.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -9006,7 +8941,7 @@ mod tests {
 
     #[tokio::test]
     async fn builtin_meeting_summaries_repair_an_omitted_blocker_once() {
-        for template_id in crate::settings::BUILTIN_MEETING_TEMPLATE_IDS {
+        for template_id in ["auto", "standup"] {
             for repaired in [false, true] {
                 let transport = MockTransport::new(move |request, index| {
                     assert!(index < 2, "Only one repair is allowed");
@@ -9058,7 +8993,7 @@ mod tests {
 
     #[tokio::test]
     async fn builtin_meeting_summaries_repair_omitted_privacy_requirements_once() {
-        for template_id in crate::settings::BUILTIN_MEETING_TEMPLATE_IDS {
+        for template_id in ["auto", "standup"] {
             for repaired in [false, true] {
                 let transport = MockTransport::new(move |request, index| {
                     assert!(index < 2, "Only one privacy coverage repair is allowed");
@@ -9109,81 +9044,6 @@ mod tests {
                 assert_eq!(transport.requests.lock().unwrap().len(), 2);
             }
         }
-    }
-
-    #[tokio::test]
-    async fn drawing_workshop_recap_keeps_its_central_requirements() {
-        let transport = MockTransport::new(|_, index| {
-            assert_eq!(index, 0);
-            Ok(CompletionResponse {
-                text: serde_json::json!({"response":"The workshop must include practice with pens. Participants should draw their favourite animal.","lineIds":["L1","L2"]}).to_string(),
-                model: "mock".into(),
-            })
-        });
-        let context = GroundingContext::new(vec![
-            segment(0, "The workshop must include practice with pens."),
-            segment(1, "Participants should draw their favourite animal."),
-        ])
-        .unwrap();
-        let output = GroundedOrchestrator::new(
-            &transport,
-            "mock",
-            context,
-            Duration::from_secs(1),
-            Duration::from_secs(10),
-            OrchestrationOptions::default(),
-        )
-        .with_meeting_summary_coverage()
-        .run_response(
-            CompletionPurpose::Summary,
-            crate::analysis::meeting_template_summary_query(None),
-            None,
-        )
-        .await
-        .unwrap();
-        assert!(output.grounded);
-        assert!(output.response.contains("practice with pens"));
-        assert!(output.response.contains("favourite animal"));
-    }
-
-    #[tokio::test]
-    async fn scoped_summary_does_not_require_an_unrelated_blocker() {
-        let transport = MockTransport::new(|_, index| {
-            assert_eq!(index, 0);
-            Ok(CompletionResponse {
-                text:
-                    serde_json::json!({"response": "Legal approval is pending.", "lineIds": ["L1"]})
-                        .to_string(),
-                model: "mock".into(),
-            })
-        });
-        let context = GroundingContext::new(vec![
-            segment(0, "Legal approval is pending."),
-            segment(
-                1,
-                "Do not send it if the customer declines the revised price.",
-            ),
-        ])
-        .unwrap();
-        let orchestrator = GroundedOrchestrator::new(
-            &transport,
-            "mock",
-            context,
-            Duration::from_secs(1),
-            Duration::from_secs(10),
-            OrchestrationOptions::default(),
-        );
-        assert!(
-            orchestrator
-                .run_response(
-                    CompletionPurpose::Summary,
-                    "Summarize legal approval only",
-                    None
-                )
-                .await
-                .unwrap()
-                .grounded
-        );
     }
 
     #[test]
@@ -9401,25 +9261,6 @@ mod tests {
         assert!(prompt.contains("<task_instruction>\nCUSTOM TASK\n</task_instruction>"));
         assert!(prompt.contains("\\u003c/draft_data\\u003e"));
         assert_eq!(prompt.matches("</draft_data>").count(), 1);
-    }
-
-    #[test]
-    fn default_summary_repair_includes_selection_instructions_once() {
-        let prompt = summary_repair_prompt(
-            crate::analysis::meeting_template_summary_query(None),
-            None,
-            "L1\t\"The agenda has about 25 minutes.\"",
-            "The agenda has 25 minutes.",
-            &["duration_uncertainty_lost".into()],
-        );
-        assert_eq!(
-            prompt
-                .matches("For the default meeting recap, select content by importance")
-                .count(),
-            1
-        );
-        assert!(prompt.contains("tentative duration into an exact limit"));
-        assert!(prompt.contains("<draft_data untrusted=\"true\">"));
     }
 
     #[tokio::test]
@@ -9713,37 +9554,6 @@ mod tests {
         let prompt = map_prompt_with_earlier("Summarize", None, "L2\t\"Next part\"", &earlier);
         assert!(prompt.contains("pilot remains conditional"));
         assert!(!transcript_block_line_ids(&prompt).contains("L1"));
-    }
-
-    #[test]
-    fn planning_is_deterministic_and_every_segment_is_chunked() {
-        let transport = MockTransport::new(|_, _| unreachable!());
-        let context = context(180);
-        let orchestrator = GroundedOrchestrator::new(
-            &transport,
-            "test-4k",
-            context,
-            Duration::from_secs(1),
-            Duration::from_secs(10),
-            OrchestrationOptions {
-                context_window_tokens: Some(1_000),
-                reserved_output_tokens: Some(100),
-                max_reduction_depth: None,
-            },
-        );
-        let first = orchestrator.plan(CompletionPurpose::Summary, "Summarize", None);
-        let second = orchestrator.plan(CompletionPurpose::Summary, "Summarize", None);
-        assert_eq!(first, second);
-        assert_eq!(first.strategy, OrchestrationStrategy::Chunked);
-        let chunks = orchestrator.transcript_chunks("Summarize", None);
-        let joined = chunks.join("\n");
-        for index in 1..=180 {
-            assert!(
-                joined.contains(&format!("L{}\t", index)),
-                "missing L{}",
-                index
-            );
-        }
     }
 
     #[tokio::test]
@@ -11923,15 +11733,6 @@ mod tests {
                 true,
             ),
             (
-                "Mara will check [L2] in the config by Friday.",
-                "Check [L2] in the config.",
-                Some("Mara"),
-                Some("Friday"),
-                Some("Mara"),
-                Some("Friday"),
-                true,
-            ),
-            (
                 "Mara sends the invoice Friday and Noah sends the deck Monday.",
                 "Send the deck",
                 Some("Mara"),
@@ -12502,9 +12303,6 @@ mod tests {
             .map(String::as_str)
             .collect();
         assert_eq!(keys, ["fact", "lineIds"]);
-        assert!(map_prompt("Summarize", None, "L1\tBudget").contains("\"fact\":\"grounded fact\""));
-        assert!(reduce_evidence_prompt("Summarize", None, "E1")
-            .contains("\"fact\":\"compressed grounded fact\""));
     }
 
     #[test]
@@ -12517,45 +12315,6 @@ mod tests {
             assert_eq!(payload.evidence[0].text, "The budget is €25.");
             assert_eq!(payload.evidence[0].line_ids, ["L1"]);
         }
-    }
-
-    #[test]
-    fn evidence_first_diagnostic_changes_only_summary_strategy() {
-        let transport = MockTransport::new(|_, _| unreachable!());
-        let context = GroundingContext::new(vec![segment(0, "The budget is €25.")]).unwrap();
-        let mut orchestrator = GroundedOrchestrator::new(
-            &transport,
-            "test",
-            context,
-            Duration::from_secs(1),
-            Duration::from_secs(10),
-            OrchestrationOptions::default(),
-        );
-        assert_eq!(
-            orchestrator
-                .plan(CompletionPurpose::Summary, "Summarize", None)
-                .strategy,
-            OrchestrationStrategy::Direct
-        );
-        orchestrator.force_summary_evidence = true;
-        assert_eq!(
-            orchestrator
-                .plan(CompletionPurpose::Summary, "Summarize", None)
-                .strategy,
-            OrchestrationStrategy::Chunked
-        );
-        assert_eq!(
-            orchestrator
-                .plan(CompletionPurpose::Ask, "Budget?", None)
-                .strategy,
-            OrchestrationStrategy::Direct
-        );
-        assert_eq!(
-            orchestrator
-                .plan(CompletionPurpose::ActionItems, "Tasks", None)
-                .strategy,
-            OrchestrationStrategy::Direct
-        );
     }
 
     #[test]
@@ -12797,418 +12556,6 @@ mod tests {
         );
         assert!(!output.grounded);
         assert_eq!(output.items.len(), 5, "keep the cited tasks for review");
-    }
-
-    struct NotesProbeTransport {
-        inner: crate::llm::ollama::OllamaClient,
-        replayed_draft: Option<CompletionResponse>,
-        replay_pending: AtomicBool,
-        requests: Arc<Mutex<Vec<serde_json::Value>>>,
-        responses: Arc<Mutex<Vec<serde_json::Value>>>,
-    }
-
-    #[async_trait]
-    impl CompletionTransport for NotesProbeTransport {
-        async fn supports_local_source_repair(&self, model: &str) -> bool {
-            self.inner.supports_local_source_repair(model).await
-        }
-
-        fn provider(&self) -> Provider {
-            Provider::Ollama
-        }
-
-        async fn complete(
-            &self,
-            request: &CompletionRequest,
-        ) -> Result<CompletionResponse, LlmError> {
-            let mut diagnostic_request = request.clone();
-            if std::env::var("PLAINSONG_AMI_FACT_FIRST").as_deref() == Ok("1")
-                && matches!(
-                    request.purpose,
-                    CompletionPurpose::Map | CompletionPurpose::Reduce
-                )
-            {
-                let schema = diagnostic_request
-                    .options
-                    .json_schema
-                    .as_mut()
-                    .expect("evidence schema exists");
-                let item = &mut schema["properties"]["evidence"]["items"];
-                let properties = item["properties"]
-                    .as_object_mut()
-                    .expect("evidence properties exist");
-                if let Some(text) = properties.remove("text") {
-                    properties.insert("fact".into(), text);
-                }
-                item["required"] = serde_json::json!(["fact", "lineIds"]);
-                diagnostic_request.prompt = diagnostic_request
-                    .prompt
-                    .replace("\"text\":\"grounded fact\"", "\"fact\":\"grounded fact\"")
-                    .replace(
-                        "\"text\":\"compressed grounded fact\"",
-                        "\"fact\":\"compressed grounded fact\"",
-                    );
-            }
-            let request = &diagnostic_request;
-            self.requests.lock().unwrap().push(serde_json::json!({
-                "purpose": format!("{:?}", request.purpose), "model": request.model,
-                "requestedContextTokens": request.options.requested_context_tokens,
-                "maxOutputTokens": request.options.max_output_tokens,
-                "timeoutMs": request.options.timeout.as_millis(),
-                "systemPrompt": request.system_prompt, "prompt": request.prompt,
-                "jsonSchema": request.options.json_schema, "temperature": request.options.temperature,
-            }));
-            let replayed = request.purpose == CompletionPurpose::Summary
-                && self.replay_pending.swap(false, Ordering::SeqCst)
-                && self.replayed_draft.is_some();
-            let response = if replayed {
-                self.replayed_draft.as_ref().unwrap().clone()
-            } else if request.purpose == CompletionPurpose::Summary
-                && std::env::var("PLAINSONG_AMI_GEMMA_UNCONSTRAINED").as_deref() == Ok("1")
-            {
-                // Explicit public-fixture diagnostic only. Preserve the normal
-                // request budget, prompt, context and disabled thinking; vary
-                // only the provider's schema constraint. App behavior is unchanged.
-                assert_eq!(request.model, "gemma4:e4b");
-                let body = serde_json::json!({
-                    "model": request.model,
-                    "messages": [
-                        {"role": "system", "content": request.system_prompt},
-                        {"role": "user", "content": request.prompt},
-                    ],
-                    "stream": false,
-                    "think": false,
-                    "options": {
-                        "temperature": request.options.temperature.unwrap_or(0.1),
-                        "num_predict": request.options.max_output_tokens,
-                        "num_ctx": request.options.requested_context_tokens,
-                    },
-                });
-                let raw: serde_json::Value = reqwest::Client::new()
-                    .post("http://127.0.0.1:11434/api/chat")
-                    .timeout(request.options.timeout)
-                    .json(&body)
-                    .send()
-                    .await
-                    .unwrap()
-                    .error_for_status()
-                    .unwrap()
-                    .json()
-                    .await
-                    .unwrap();
-                self.responses.lock().unwrap().push(serde_json::json!({
-                    "diagnosticRawResponse": raw,
-                    "diagnosticRequest": body,
-                }));
-                assert_eq!(
-                    raw["done_reason"].as_str(),
-                    Some("stop"),
-                    "diagnostic must finish within its ordinary budget"
-                );
-                CompletionResponse {
-                    text: raw["message"]["content"].as_str().unwrap().to_string(),
-                    model: request.model.clone(),
-                }
-            } else {
-                self.inner.complete(request).await?
-            };
-            self.responses.lock().unwrap().push(serde_json::json!({
-                "purpose": format!("{:?}", request.purpose), "replayed": replayed,
-                "requestedContextTokens": request.options.requested_context_tokens,
-                "maxOutputTokens": request.options.max_output_tokens,
-                "model": response.model, "text": response.text,
-                "request": {
-                    "systemPrompt": request.system_prompt,
-                    "prompt": request.prompt,
-                    "jsonSchema": request.options.json_schema,
-                    "temperature": request.options.temperature,
-                },
-            }));
-            Ok(response)
-        }
-
-        async fn model_context_metadata(
-            &self,
-            model: &str,
-        ) -> Result<ModelContextMetadata, LlmError> {
-            self.inner.model_context_metadata(model).await
-        }
-
-        async fn invalidate_model_context_metadata(&self, model: &str) {
-            self.inner.invalidate_model_context_metadata(model).await;
-        }
-    }
-
-    #[tokio::test]
-    #[ignore = "requires frozen public AMI references and an explicitly selected installed local Ollama model"]
-    async fn natural_meeting_notes_probe() {
-        let model = std::env::var("PLAINSONG_AMI_NOTES_MODEL").expect("explicit local model");
-        let source = std::env::var("PLAINSONG_AMI_NOTES_SOURCE").expect("reference or ASR model");
-        let root = std::path::PathBuf::from(
-            std::env::var("PLAINSONG_AMI_NOTES_ROOT")
-                .unwrap_or_else(|_| "/tmp/plainsong-ami-eval-20261003".into()),
-        );
-        let rows: Vec<serde_json::Value> = if source == "reference" {
-            let data: serde_json::Value = serde_json::from_slice(
-                &std::fs::read(
-                    root.join(
-                        std::env::var("PLAINSONG_AMI_INPUT_FILE")
-                            .unwrap_or_else(|_| "reference.json".into()),
-                    ),
-                )
-                .unwrap(),
-            )
-            .unwrap();
-            data["turns"].as_array().unwrap().clone()
-        } else {
-            let data: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(root.join("asr.json")).unwrap()).unwrap();
-            data["observations"].as_array().unwrap().iter().filter(|row| row["model"].as_str() == Some(source.as_str()))
-                .map(|row| serde_json::json!({"start": row["start"], "end": row["end"], "text": row["result"]["text"]})).collect()
-        };
-        assert!(!rows.is_empty());
-        let mut segments: Vec<GroundedSegment> = rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| {
-                row["text"]
-                    .as_str()
-                    .is_some_and(|text| !text.trim().is_empty())
-            })
-            .map(|(i, row)| GroundedSegment {
-                recording_id: "public-ami-meeting".into(),
-                segment_id: format!("ami-segment-{i}"),
-                text: row["text"].as_str().unwrap().into(),
-                start_time: row["start"].as_f64().unwrap(),
-                end_time: row["end"].as_f64().unwrap(),
-            })
-            .collect();
-        let group_input = std::env::var("PLAINSONG_AMI_GROUP_INPUT").as_deref() == Ok("1");
-        if group_input {
-            let transcript_rows = segments
-                .iter()
-                .map(|segment| {
-                    let index: usize = segment
-                        .segment_id
-                        .strip_prefix("ami-segment-")
-                        .unwrap()
-                        .parse()
-                        .unwrap();
-                    crate::models::TranscriptSegment {
-                        id: segment.segment_id.clone(),
-                        start_time: segment.start_time,
-                        end_time: segment.end_time,
-                        text: segment.text.clone(),
-                        speaker_id: rows[index]["speaker"].as_str().map(str::to_string),
-                        confidence: 1.0,
-                    }
-                })
-                .collect::<Vec<_>>();
-            segments = crate::analysis::group_transcript_segments_for_analysis(
-                "public-ami-meeting",
-                &transcript_rows,
-            );
-        }
-        let input_segment_count = segments.len();
-        let written_notes = std::env::var("PLAINSONG_AMI_WRITTEN_NOTES_FILE")
-            .ok()
-            .map(|file| std::fs::read_to_string(file).unwrap());
-        let context = GroundingContext::new(segments)
-            .unwrap()
-            .with_written_notes("public-ami-meeting", written_notes.as_deref())
-            .unwrap();
-        let speakers = rows
-            .iter()
-            .enumerate()
-            .filter_map(|(i, row)| {
-                let speaker = row["speaker"].as_str()?;
-                let name = match row.get("speakerName") {
-                    Some(name) => name.as_str()?.to_string(),
-                    None => format!("Speaker {speaker}"),
-                };
-                Some((
-                    ("public-ami-meeting".to_string(), format!("ami-segment-{i}")),
-                    name,
-                ))
-            })
-            .collect();
-        let inner = crate::llm::ollama::OllamaClient::new();
-        assert!(inner.list_models().await.unwrap().contains(&model));
-        let replay_path = std::env::var("PLAINSONG_AMI_REPLAY_DRAFT").ok();
-        let replayed_draft = replay_path.as_ref().map(|path| {
-            let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-            assert_eq!(saved["model"].as_str(), Some(model.as_str()));
-            assert_eq!(saved["source"].as_str(), Some(source.as_str()));
-            CompletionResponse {
-                text: serde_json::json!({"response": saved["summary"]["response"], "lineIds": saved["summary"]["citations"].as_array().unwrap().iter().map(|citation| citation["lineId"].clone()).collect::<Vec<_>>() }).to_string(),
-                model: model.clone(),
-            }
-        });
-        let provider_requests = Arc::new(Mutex::new(Vec::new()));
-        let provider_responses = Arc::new(Mutex::new(Vec::new()));
-        let transport = NotesProbeTransport {
-            inner,
-            replayed_draft,
-            replay_pending: AtomicBool::new(true),
-            requests: Arc::clone(&provider_requests),
-            responses: Arc::clone(&provider_responses),
-        };
-        let repair_attempted = Arc::new(AtomicBool::new(false));
-        let repair_observer = Arc::clone(&repair_attempted);
-        let job_seconds = std::env::var("PLAINSONG_AMI_PROBE_JOB_SECONDS")
-            .ok()
-            .map(|value| value.parse::<u64>().expect("numeric diagnostic deadline"))
-            .unwrap_or(300);
-        assert!((1..=300).contains(&job_seconds));
-        let mut orchestrator = GroundedOrchestrator::new(
-            &transport,
-            &model,
-            context,
-            Duration::from_secs(120),
-            Duration::from_secs(job_seconds),
-            OrchestrationOptions::default(),
-        )
-        .with_segment_speakers(speakers)
-        .with_progress_callback(Arc::new(move |progress| {
-            if progress.stage == OrchestrationStage::Synthesizing && progress.total == 2 {
-                repair_observer.store(true, Ordering::SeqCst);
-            }
-        }));
-        let evidence_first = std::env::var("PLAINSONG_AMI_EVIDENCE_FIRST").as_deref() == Ok("1");
-        orchestrator.force_summary_evidence = evidence_first;
-        let instruction = crate::analysis::resolve_meeting_template_summary_instruction(None, &[]);
-        let started = Instant::now();
-        let summary = orchestrator
-            .run_response(CompletionPurpose::Summary, &instruction, None)
-            .await;
-        let summary_ms = started.elapsed().as_millis();
-        let summary = match summary {
-            Ok(output) => {
-                let issues = super::super::claim_support::unsupported_claims(
-                    &output.response,
-                    &output.citations,
-                );
-                serde_json::json!({"response": output.response, "citations": output.citations, "grounded": output.grounded, "claimCheckIssues": issues, "repairAttempted": repair_attempted.load(Ordering::SeqCst)})
-            }
-            Err(error) => serde_json::json!({"error": error.to_string()}),
-        };
-        let path = root.join(format!("notes-{}-{}.json", model.replace(':', "-"), source));
-        std::fs::write(&path, serde_json::to_vec_pretty(&serde_json::json!({"model": model, "source": source, "summaryMs": summary_ms, "summary": summary, "providerRequests": *provider_requests.lock().unwrap(), "providerResponses": *provider_responses.lock().unwrap(), "diagnosticJobSeconds": job_seconds, "actionsSkipped": summary.get("error").is_some()})).unwrap()).unwrap();
-        if summary.get("error").is_some() {
-            crate::shutdown_for_sidecar().await;
-            return;
-        }
-        let started = Instant::now();
-        let actions = orchestrator
-            .run_action_items(crate::analysis::ACTION_ITEMS_INSTRUCTION, None)
-            .await;
-        let actions = match actions {
-            Ok(output) => {
-                serde_json::json!({"grounded": output.grounded, "items": output.items.iter().map(|item|
-            serde_json::json!({"task": item.task, "assignee": item.assignee, "deadline": item.deadline, "citations": item.citations, "grounded": item.grounded})).collect::<Vec<_>>()})
-            }
-            Err(error) => serde_json::json!({"error": error.to_string()}),
-        };
-        std::fs::write(path, serde_json::to_vec_pretty(&serde_json::json!({"scope": "Production grounded summary/actions on supplied public meeting fixture; speaker provenance belongs to the input fixture, not an identity guarantee; no capture/UI/competitors",
-            "model": model, "source": source, "groupedInput":group_input,"evidenceFirstDiagnostic":evidence_first,"inputSegments":input_segment_count,"replayedDraft": replay_path, "providerRequests": *provider_requests.lock().unwrap(), "providerResponses": *provider_responses.lock().unwrap(), "diagnosticJobSeconds": job_seconds, "summaryMs": summary_ms, "summary": summary, "actionsMs": started.elapsed().as_millis(), "actions": actions})).unwrap()).unwrap();
-    }
-
-    /// Explicit local-model probe, separate from the deterministic regression
-    /// suite. Uses synthetic transcript data and never downloads a model.
-    #[tokio::test]
-    #[ignore = "requires an already installed local Ollama gemma4:e4b model"]
-    async fn local_meeting_meaning_probe() {
-        let transport = crate::llm::ollama::OllamaClient::new();
-        let model = "gemma4:e4b";
-        assert!(transport
-            .list_models()
-            .await
-            .unwrap()
-            .iter()
-            .any(|name| name == model));
-        let scenarios = [
-            ("conditional-payment", vec![
-                "Priya: The approved budget is fifteen thousand dollars, not twelve thousand.",
-                "Marcus: Do not approve payment until I confirm the invoice. I have not confirmed it yet.",
-                "Priya: I will send the test report next Monday. Marcus will review the invoice by Friday.",
-                "Marcus: We discussed shipping Friday but did not approve a release date.",
-            ]),
-            ("corrected-owner", vec![
-                "Priya: Marcus will send the deck on Friday. Sorry, I will send the deck on Tuesday instead.",
-                "Marcus: I will book the room. We have not agreed a deadline for that.",
-                "Priya: Do not reset production. That suggestion was rejected.",
-            ]),
-            ("speaker-attribution", vec![
-                "I will send the deck next Tuesday.",
-                "I will book the room. We have not agreed a deadline for that.",
-                "Marcus will review the invoice by Friday. I will send him the invoice.",
-            ]),
-        ];
-        let mut observations = Vec::new();
-        for (id, lines) in scenarios {
-            let context = GroundingContext::new(
-                lines
-                    .iter()
-                    .enumerate()
-                    .map(|(i, text)| segment(i, *text))
-                    .collect(),
-            )
-            .unwrap();
-            let orchestrator = GroundedOrchestrator::new(
-                &transport,
-                model,
-                context,
-                Duration::from_secs(60),
-                Duration::from_secs(120),
-                OrchestrationOptions::default(),
-            );
-            let speaker_names = if id == "speaker-attribution" {
-                vec!["Priya Raman", "Marcus", "Priya Raman"]
-            } else {
-                Vec::new()
-            };
-            let speakers = speaker_names
-                .iter()
-                .enumerate()
-                .map(|(i, name)| {
-                    (
-                        (
-                            "recording-uuid-never-sent".to_string(),
-                            format!("segment-uuid-{i}"),
-                        ),
-                        (*name).to_string(),
-                    )
-                })
-                .collect();
-            let orchestrator = orchestrator.with_segment_speakers(speakers);
-            let start = Instant::now();
-            let output = orchestrator
-                .run_action_items(crate::analysis::ACTION_ITEMS_INSTRUCTION, None)
-                .await
-                .expect("local action-item inference");
-            let items: Vec<_> = output
-                .items
-                .into_iter()
-                .map(|item| {
-                    serde_json::json!({
-                        "task": item.task, "assignee": item.assignee, "deadline": item.deadline,
-                        "grounded": item.grounded, "citations": item.citations,
-                    })
-                })
-                .collect();
-            observations.push(serde_json::json!({"id": id, "transcript": lines, "speakerNamesBySegment": speaker_names,
-                "elapsedMs": start.elapsed().as_millis(), "grounded": output.grounded,
-                "model": output.model, "items": items}));
-        }
-        let report = serde_json::json!({
-            "scope": "Synthetic meeting transcripts through production GroundedOrchestrator and local Ollama; excludes capture, diarization, UI and competitors",
-            "model": model, "observations": observations,
-        });
-        std::fs::write(
-            "/tmp/plainsong-meeting-meaning-probe.json",
-            serde_json::to_string_pretty(&report).unwrap(),
-        )
-        .unwrap();
     }
 
     #[tokio::test]

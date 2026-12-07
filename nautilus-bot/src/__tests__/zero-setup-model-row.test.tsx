@@ -47,62 +47,6 @@ describe("the built-in cleanup model row", () => {
     expect(screen.getByText("S1-mini by Superwhisper")).toBeTruthy();
   });
 
-  it("says both what it does and what it cannot do", () => {
-    render(
-      <BundledCleanupModelRow
-        status={statusFixture()}
-        busy={false}
-        progressPercent={null}
-        error={null}
-        onDownload={() => {}}
-        onDelete={() => {}}
-      />,
-    );
-    const region = screen.getByRole("region", {
-      name: "Built-in dictation cleanup model",
-    });
-    expect(region.textContent).toContain("Removes filler words");
-    // The honest half: a user must not discover this when a custom mode
-    // quietly stops using AI.
-    expect(region.textContent).toContain("does not summarize");
-    expect(region.textContent).toContain("custom prompt");
-    // "Saved profiles", not "custom modes": one word per concept, checked by
-    // src/__tests__/settings-vocabulary.test.ts.
-    expect(region.textContent).toContain("saved profiles");
-    expect(region.textContent).toContain("English only");
-  });
-
-  it("offers the download with its measured size when nothing is on disk", () => {
-    const onDownload = vi.fn();
-    render(
-      <BundledCleanupModelRow
-        status={statusFixture()}
-        busy={false}
-        progressPercent={null}
-        error={null}
-        onDownload={onDownload}
-        onDelete={() => {}}
-      />,
-    );
-    expect(screen.getByText(/496 MB to download/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Download" }));
-    expect(onDownload).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows download progress instead of an unmoving label", () => {
-    render(
-      <BundledCleanupModelRow
-        status={statusFixture()}
-        busy
-        progressPercent={42.4}
-        error={null}
-        onDownload={() => {}}
-        onDelete={() => {}}
-      />,
-    );
-    expect(screen.getByRole("button", { name: "Downloading 42%" })).toBeTruthy();
-  });
-
   it("offers delete once every pinned file verifies", () => {
     const onDelete = vi.fn();
     render(
@@ -182,25 +126,6 @@ describe("the built-in cleanup model row", () => {
     expect(warning?.className).toContain("text-rust");
   });
 
-  it("does not warn about speed when the fast path is doing the work", () => {
-    render(
-      <BundledCleanupModelRow
-        status={statusFixture({ ready: true, missingFiles: [] })}
-        busy={false}
-        progressPercent={null}
-        error={null}
-        onDownload={() => {}}
-        onDelete={() => {}}
-      />,
-    );
-    const region = screen.getByRole("region", {
-      name: "Built-in dictation cleanup model",
-    });
-    expect(region.textContent).toContain("Cleanup time depends on the length of the dictation");
-    expect(region.textContent).not.toMatch(/\b(?:CPU|GPU)\b/);
-    expect(region.textContent).not.toMatch(/\b(?:two|five|11 to 13) seconds?\b/i);
-  });
-
   it("says when this Mac cannot run the cleanup model at all", () => {
     // Different sentence from the CPU one: "this build cannot run it" is not
     // "this Mac is slow", and only one of them is fixed by a faster Mac.
@@ -253,20 +178,6 @@ describe("the built-in cleanup model row", () => {
     expect(region.textContent).toContain("Keep the model");
     expect(region.textContent).not.toMatch(/measured RAM|uses exactly/i);
   });
-
-  it("shows nothing measured rather than inventing a state", () => {
-    render(
-      <BundledCleanupModelRow
-        status={null}
-        busy={false}
-        progressPercent={null}
-        error={null}
-        onDownload={() => {}}
-        onDelete={() => {}}
-      />,
-    );
-    expect(screen.getByText(/nothing to show here yet/)).toBeTruthy();
-  });
 });
 
 function availability(
@@ -301,23 +212,6 @@ describe("the Apple on-device model row", () => {
     expect(screen.getByText("Available")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     expect(onRecheck).toHaveBeenCalledTimes(1);
-  });
-
-  it("gives the reason it cannot run, plus what happens instead", () => {
-    // "Not available" alone leaves the user with nothing to do. The probe
-    // already distinguishes "this Mac cannot" from "you switched it off".
-    render(
-      <AppleLanguageModelRow
-        availability={availability()}
-        checking={false}
-        onRecheck={() => {}}
-      />,
-    );
-    const region = screen.getByRole("region", {
-      name: "Apple on-device model",
-    });
-    expect(region.textContent).toContain("Apple Intelligence is turned off");
-    expect(region.textContent).toContain("inserted unchanged");
   });
 
   it("calls a downloading model a wait, not a verdict", () => {

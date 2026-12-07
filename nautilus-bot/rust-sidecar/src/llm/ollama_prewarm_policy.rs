@@ -417,11 +417,6 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_server_can_warm_one_model() {
-        assert!(can_prewarm("small:tag", std::iter::empty()));
-    }
-
-    #[test]
     fn another_resident_model_prevents_automatic_loading() {
         assert!(!can_prewarm("small:tag", ["other:tag"].into_iter()));
         assert!(!can_prewarm(

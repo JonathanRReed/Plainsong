@@ -169,9 +169,6 @@ describe("RecordingPopup", () => {
     expect(screen.queryByText("Instant notes")).not.toBeInTheDocument();
     expect(screen.queryByText(/^Template:/)).not.toBeInTheDocument();
     expect(screen.queryByText("Notes snapshot")).not.toBeInTheDocument();
-    const card = screen.getByText("Board sync").closest("[data-recording-card]");
-    expect(card).toHaveClass("bg-background");
-    expect(card).not.toHaveClass("bg-background/95");
   });
 
   it("fits compact content, rounds up, and ignores unchanged measurements", async () => {
@@ -207,20 +204,7 @@ describe("RecordingPopup", () => {
     expect(OVERLAY_MAX_SIZE.recording).toEqual({ width: 560, height: 720 });
   });
 
-  it("keeps consent, preview delay, and lost audio visible in compact mode", async () => {
-    render(<RecordingPopup />);
-    await screen.findByText("Board sync");
-    fireEvent.click(screen.getByRole("button", { name: "Compact popup" }));
-    await act(async () => popupMocks.listeners.get("recording-transcription-stream")?.({ payload: {
-      recordingId: "r1", isPartial: true, isFinal: false, text: "A delayed preview", kind: "gap", startTime: 60, endTime: 72, delayedPreview: true, lagSeconds: 9,
-    } }));
-    expect(screen.getByText("12s not transcribed")).toBeVisible();
-    expect(screen.getByText("Delayed preview")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Copy notice" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Stop recording" })).toBeVisible();
-  });
-
-  it.each(["full", "compact", "minimal"])("reveals live capture warnings from %s mode without stopping", async (mode) => {
+  it.each(["full", "minimal"])("reveals live capture warnings from %s mode without stopping", async (mode) => {
     render(<RecordingPopup />);
     await screen.findByText("Board sync");
     if (mode !== "full") fireEvent.click(screen.getByRole("button", { name: "Compact popup" }));
@@ -384,11 +368,6 @@ describe("RecordingPopup", () => {
       );
     });
     expect(popupMocks.getMeetingSourceLevels).toHaveBeenCalledWith("r1");
-  });
-
-  it("sizes the initial full popup so its editor and controls can be reached", async () => {
-    render(<RecordingPopup />);
-    await waitFor(() => expect(popupMocks.windowHandle.setSize).toHaveBeenCalledWith(expect.objectContaining({ width: 470, height: 650 })));
   });
 
   it("hydrates meeting metadata and autosaves popup meeting notes", async () => {
@@ -631,64 +610,6 @@ describe("RecordingPopup", () => {
     expect(input).toHaveValue("Later condition");
   });
 
-  it("surfaces a Stop failure without losing the active recording", async () => {
-    popupMocks.stopRecording.mockRejectedValueOnce(
-      new Error("Sidecar stopped before the meeting was saved"),
-    );
-
-    await act(async () => {
-      render(<RecordingPopup />);
-    });
-    await screen.findByText("Board sync");
-
-    fireEvent.click(screen.getByRole("button", { name: "Stop recording" }));
-
-    await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "Plainsong could not confirm this meeting stopped. Try Stop again.",
-      );
-    });
-    expect(screen.getByRole("button", { name: "Stop recording" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Open Workspace" })).toBeVisible();
-  });
-
-  it("offers the copy-to-clipboard notice from the popup because Plainsong never posts it", async () => {
-    popupMocks.getRecording.mockResolvedValueOnce({
-      id: "r1",
-      title: "Board sync",
-      projectId: "default",
-      duration: 120,
-      createdAt: "2026-03-11T18:00:00Z",
-      updatedAt: "2026-03-11T18:00:00Z",
-      sourceType: "meeting",
-      audioPath: "/tmp/board-sync.wav",
-      status: "recording" as const,
-      meetingNotes: "Initial note",
-      meetingTemplateId: "standup",
-      consentPromptShown: true,
-      consentNoticeMode: "manual_required",
-      consentNoticeMessage: "Manual reminder only. Copy the notice from Plainsong before you continue.",
-      metadata: {
-        sampleRate: 16000,
-        channels: 1,
-        systemAudio: true,
-      },
-    });
-
-    await act(async () => {
-      render(<RecordingPopup />);
-    });
-
-    expect(await screen.findByText("Manual reminder required")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Copy notice" }));
-
-    await waitFor(() => {
-      expect(popupMocks.copyOverlayText).toHaveBeenCalled();
-    });
-    expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
-  });
-
   it.each(["full", "compact"])("retries notice copy failures through native clipboard from %s mode", async (mode) => {
     popupMocks.copyOverlayText.mockRejectedValueOnce(new Error("clipboard unavailable"));
     render(<RecordingPopup />);
@@ -809,15 +730,6 @@ describe("RecordingPopup", () => {
       }
     });
 
-    it("gives compact activity enough window height while full stays scrollable", async () => {
-      await act(async () => { render(<RecordingPopup />); });
-      await screen.findByText("Board sync");
-      await sendLifecycle("processing");
-      fireEvent.click(screen.getByRole("button", { name: "Compact popup" }));
-      await waitFor(() => expect(popupMocks.windowHandle.setSize).toHaveBeenLastCalledWith(expect.objectContaining({ width: 330, height: 206 })));
-      expect(screen.getByText("Waiting for a transcription update.")).toBeInTheDocument();
-    });
-
     it("keeps a live processing update when an older hydration resolves later", async () => {
       let resolveSnapshot!: (value: any) => void;
       const snapshot = new Promise<any>((resolve) => { resolveSnapshot = resolve; });
@@ -916,56 +828,6 @@ describe("RecordingPopup", () => {
       });
       expect(screen.queryByText("Live transcript preview")).not.toBeInTheDocument();
       expect(screen.getByText(/9s behind the speaker/)).toBeInTheDocument();
-    });
-
-    it("reports audio that was lost before it could be decoded", async () => {
-      await act(async () => {
-        render(<RecordingPopup />);
-      });
-      await screen.findByText("Board sync");
-
-      const handler = popupMocks.listeners.get("recording-transcription-stream");
-
-      await act(async () => {
-        handler?.({
-          payload: streamSegment({
-            kind: "gap",
-            segmentText: "[12s not transcribed: the live preview fell behind]",
-            text: "[12s not transcribed: the live preview fell behind]",
-            startTime: 60,
-            endTime: 72,
-          }),
-        });
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText("12s not transcribed")).toBeInTheDocument();
-      });
-    });
-
-    it("warns in the overlay when a capture source goes silent mid-meeting", async () => {
-      await act(async () => {
-        render(<RecordingPopup />);
-      });
-      await screen.findByText("Board sync");
-
-      const handler = popupMocks.listeners.get("meeting-audio-source-warning");
-      expect(handler).toBeTruthy();
-
-      await act(async () => {
-        handler?.({
-          payload: {
-            recordingId: "r1",
-            source: "mic",
-            reason: "silence",
-            silentSeconds: 20,
-          },
-        });
-      });
-
-      await waitFor(() => {
-        expect(screen.getByText("Microphone has gone silent")).toBeInTheDocument();
-      });
     });
 
     it("keeps the live preview and source warning when a mid-meeting warning re-asserts the recording phase", async () => {

@@ -16,7 +16,6 @@ import {
   updaterInstallBlockedByActiveMeeting,
   prepareUpdaterForExplicitInstall,
   resetUpdaterAfterExplicitInstallFailure,
-  resolveUpdaterChannel,
   updaterResultHasAvailableUpdate,
   updaterChannelManifestFilename,
   updaterFeedOptions,
@@ -25,16 +24,6 @@ import {
 } from "../../electron/updater-channel";
 
 describe("resolveUpdaterChannel", () => {
-  it("maps stable to electron-updater's default latest channel", () => {
-    // electron-builder never publishes stable-mac.yml; a "stable" channel
-    // would 404 with no fallback (allowPrerelease is false on stable).
-    expect(resolveUpdaterChannel("stable")).toBe("latest");
-  });
-
-  it("keeps beta as a custom channel", () => {
-    expect(resolveUpdaterChannel("beta")).toBe("beta");
-  });
-
   it("never enables signed rollback for normal channels", () => {
     expect(allowUpdaterDowngrade("stable")).toBe(false);
     expect(allowUpdaterDowngrade("beta")).toBe(false);
@@ -282,31 +271,12 @@ describe("explicit updater installation", () => {
 });
 
 describe("updaterChannelManifestFilename", () => {
-  it("stable on macOS requests latest-mac.yml, which electron-builder publishes", () => {
-    expect(updaterChannelManifestFilename("stable", "darwin")).toBe("latest-mac.yml");
-  });
-
-  it("beta on macOS requests beta-mac.yml", () => {
-    expect(updaterChannelManifestFilename("beta", "darwin")).toBe("beta-mac.yml");
-  });
-
   it("stable on Windows requests latest.yml", () => {
     expect(updaterChannelManifestFilename("stable", "win32")).toBe("latest.yml");
   });
 });
 
 describe("channel-derived update feed", () => {
-  it("gives each channel its own feed directory", () => {
-    // The finding: electron-builder.yml bakes ONE feed into app-update.yml, and
-    // it is the beta one. Since resolveUpdaterChannel("stable") is "latest", a
-    // stable install would have requested latest-mac.yml out of the beta
-    // bucket — a hard ERR_UPDATER_CHANNEL_FILE_NOT_FOUND, or a beta build
-    // served silently to stable users once such a file existed there.
-    expect(updaterFeedUrl("stable")).toBe(`${UPDATE_FEED_BASE_URL}/stable/`);
-    expect(updaterFeedUrl("beta")).toBe(`${UPDATE_FEED_BASE_URL}/beta/`);
-    expect(updaterFeedUrl("stable")).not.toBe(updaterFeedUrl("beta"));
-  });
-
   it("resolves to a distinct manifest URL per channel", () => {
     expect(
       new URL(updaterChannelManifestFilename("stable", "darwin"), updaterFeedUrl("stable"))

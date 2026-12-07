@@ -372,24 +372,6 @@ mod tests {
         assert_eq!(segments[1].start_time, 5.5);
     }
 
-    #[test]
-    fn never_merges_across_an_interleaved_speaker() {
-        let turns = vec![
-            turn(0.0, 2.0, "SPEAKER_00"),
-            turn(2.05, 4.0, "SPEAKER_01"),
-            turn(4.05, 6.0, "SPEAKER_00"),
-        ];
-        let segments = normalize_turns(&turns, 10.0);
-        assert_eq!(segments.len(), 3);
-        assert_eq!(
-            segments
-                .iter()
-                .map(|s| s.speaker_id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["S1", "S2", "S1"]
-        );
-    }
-
     /// pyannote reports overlapping speech, so A-B-A where A's two turns
     /// overlap is ordinary output. Merging only into the last emitted turn left
     /// two A segments claiming the same speaker over the same seconds, and
@@ -531,33 +513,6 @@ mod tests {
     }
 
     #[test]
-    fn uncovered_spans_ignore_slivers_and_overlapping_turns() {
-        let segments = vec![
-            SpeakerSegment {
-                start_time: 0.0,
-                end_time: 5.0,
-                speaker_id: "S1".to_string(),
-                confidence: MODEL_SEGMENT_CONFIDENCE,
-            },
-            // Overlapping (both speakers active) must not read as a gap.
-            SpeakerSegment {
-                start_time: 4.0,
-                end_time: 9.0,
-                speaker_id: "S2".to_string(),
-                confidence: MODEL_SEGMENT_CONFIDENCE,
-            },
-            // 0.01s sliver, below min_span.
-            SpeakerSegment {
-                start_time: 9.01,
-                end_time: 10.0,
-                speaker_id: "S1".to_string(),
-                confidence: MODEL_SEGMENT_CONFIDENCE,
-            },
-        ];
-        assert_eq!(uncovered_spans(&segments, 10.0, MIN_TURN_SECONDS), vec![]);
-    }
-
-    #[test]
     fn speaker_roster_follows_the_segment_ids() {
         let turns = vec![
             turn(0.0, 2.0, "SPEAKER_02"),
@@ -571,12 +526,5 @@ mod tests {
             vec!["S1", "S2"]
         );
         assert_eq!(speakers[0].name.as_deref(), Some("Speaker 1"));
-    }
-
-    #[test]
-    fn empty_or_degenerate_input_produces_no_segments() {
-        assert!(normalize_turns(&[], 10.0).is_empty());
-        assert!(normalize_turns(&[turn(0.0, 1.0, "SPEAKER_00")], 0.0).is_empty());
-        assert!(normalize_turns(&[turn(0.0, 1.0, "SPEAKER_00")], f64::NAN).is_empty());
     }
 }

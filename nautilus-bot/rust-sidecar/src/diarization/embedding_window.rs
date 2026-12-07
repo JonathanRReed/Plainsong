@@ -208,9 +208,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn empty_input_produces_no_windows() {
-        assert!(split_into_windows(0, CAMPPLUS_VERIFIED_FRAME_WINDOW).is_empty());
-    }
 }

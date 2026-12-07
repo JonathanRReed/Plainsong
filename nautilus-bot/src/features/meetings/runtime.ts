@@ -231,16 +231,6 @@ export function meetingElapsedSeconds(
   return Math.max(0, Math.floor(elapsedMs / 1000));
 }
 
-/** `mm:ss`, or `h:mm:ss` past an hour, for the elapsed readouts. */
-export function formatElapsedClock(totalSeconds: number): string {
-  const seconds = Math.max(0, Math.floor(totalSeconds));
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const rest = seconds % 60;
-  const mmss = `${minutes.toString().padStart(2, "0")}:${rest.toString().padStart(2, "0")}`;
-  return hours > 0 ? `${hours}:${mmss}` : mmss;
-}
-
 export function meetingPhaseIsCapturing(phase: MeetingLifecyclePhase): boolean {
   return phase === "recording";
 }

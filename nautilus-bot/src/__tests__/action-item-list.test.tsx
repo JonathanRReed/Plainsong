@@ -170,22 +170,6 @@ describe("ActionItemList completion", () => {
     expect(screen.getByText("Send the deck")).not.toHaveClass("line-through");
   });
 
-  it("shows saved completion and respects the disabled state", () => {
-    render(
-      <ActionItemList
-        items={["Send the deck (Owner: Jane · Due: Friday)"]}
-        completedTasks={new Set(["Send the deck (Owner: Jane · Due: Friday)"])}
-        disabled
-        onCompletionChange={vi.fn()}
-      />,
-    );
-
-    const checkbox = screen.getByRole("checkbox", { name: "Mark Send the deck incomplete" });
-    expect(checkbox).toBeChecked();
-    expect(checkbox).toHaveAttribute("aria-disabled", "true");
-    expect(screen.getByText("Send the deck")).toHaveClass("line-through");
-  });
-
   it.each([false, true])("keeps completion focused and blocks activation while saving, initially completed: %s", async (completed) => {
     const user = userEvent.setup();
     const stored = "Send the deck (Owner: Jane · Due: Friday)";

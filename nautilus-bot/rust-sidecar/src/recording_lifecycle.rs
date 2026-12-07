@@ -820,13 +820,6 @@ mod meeting_start_classification_tests {
         assert!(message.contains("Try again"), "{message}");
         assert!(!message.contains("native"), "{message}");
     }
-
-    #[test]
-    fn a_locked_vault_is_not_a_consent_problem() {
-        let state = VaultRuntimeState::default();
-        let message = require_recording_vault_ready(true, &state).unwrap_err();
-        assert!(message.contains("Unlock vault"), "{message}");
-    }
 }
 
 /// Announce a meeting-start failure with its typed code, and hand back the

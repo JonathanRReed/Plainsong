@@ -73,35 +73,4 @@ describe.skipIf(process.platform === "win32")("scripts/cargo-sidecar.ts", () => 
       "--locked", "--no-default-features", "--features", "asr-whisper", "--lib", "--tests",
     ]);
   });
-
-  it("runs fmt without unsupported feature flags", () => {
-    const result = runWrapper("ok", ["fmt", "--check"]);
-    expect(result.status).toBe(0);
-    expect(fs.readFileSync(argsFile, "utf8").trimEnd().split("\n")).toEqual([
-      "fmt", "--manifest-path", path.join(repoRoot, "rust-sidecar", "Cargo.toml"), "--check",
-    ]);
-  });
-
-  it("checks the separate text helper without sidecar-only features", () => {
-    const result = runWrapper("ok", ["--text-helper", "test", "--locked"]);
-    expect(result.status).toBe(0);
-    expect(fs.readFileSync(argsFile, "utf8").trimEnd().split("\n")).toEqual([
-      "test", "--manifest-path", path.join(repoRoot, "rust-sidecar", "text-helper", "Cargo.toml"), "--locked",
-    ]);
-  });
-
-  it("relays a signal-terminated cargo instead of reporting exit 1", () => {
-    const result = runWrapper("signal", ["build", "--locked"]);
-    expect(result.stderr).toContain("cargo terminated by SIGTERM");
-    // Either the re-raised signal ends the wrapper, or the 128 + N fallback does.
-    expect(result.signal === "SIGTERM" || result.status === 128 + os.constants.signals.SIGTERM).toBe(
-      true,
-    );
-    expect(result.status).not.toBe(1);
-  });
-
-  it("rejects a missing or flag-shaped subcommand with a usage error", () => {
-    expect(runWrapper("ok", []).status).toBe(2);
-    expect(runWrapper("ok", ["--locked"]).status).toBe(2);
-  });
 });

@@ -31,13 +31,6 @@ describe("the cycle order matches the visible profile tiles", () => {
       expected,
     );
   });
-
-  it("pins the ready-made style ids to the ones the tiles install", () => {
-    expect([...DICTATION_READY_MADE_STYLE_IDS]).toEqual([
-      CODING_PROFILE_STYLE_ID,
-      QUIET_PROFILE_STYLE_ID,
-    ]);
-  });
 });
 
 describe("dictationModeCycleOrder", () => {

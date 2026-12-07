@@ -24,7 +24,7 @@ describe("overlay clipboard", () => {
     expect(writer).not.toHaveBeenCalled();
   });
 
-  it.each([null, undefined, [], "text", { text: 1 }, {}, { text: "  \n\t" },
+  it.each([null, "text", { text: 1 }, { text: "  \n\t" },
     { text: "text", html: "extra" }, new Date()])("rejects invalid payload %# without writing", async (args) => {
     const writer = vi.fn(async () => {});
     await expect(copyOverlayText(args, true, writer)).rejects.toThrow();

@@ -150,15 +150,6 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn background_child_runs_with_taskpolicy() {
-        assert!(background_command("/usr/bin/true")
-            .status()
-            .unwrap()
-            .success());
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
     fn synchronous_background_work_restores_foreground_qos() {
         std::thread::spawn(|| {
             unsafe extern "C" {

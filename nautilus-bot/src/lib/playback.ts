@@ -58,7 +58,7 @@ export function clampTime(time: number, duration: number): number {
   return time;
 }
 
-export function nextPlaybackRate(rate: PlaybackRate): PlaybackRate {
+function nextPlaybackRate(rate: PlaybackRate): PlaybackRate {
   const index = PLAYBACK_RATES.indexOf(rate);
   return PLAYBACK_RATES[(index + 1) % PLAYBACK_RATES.length];
 }

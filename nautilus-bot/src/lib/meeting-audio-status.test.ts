@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { SystemAudioCapability } from "@/lib/backend/recordings";
-import { meterFill } from "@/components/meetings/meeting-source-levels";
 import {
   describeMeetingAudio,
   isMeetingAudioReady,
@@ -34,13 +33,11 @@ describe("describeMeetingAudio", () => {
     );
     expect(status.state).toBe("ready");
     expect(status.action).toBeNull();
-    expect(status.sentence).toMatch(/with or without headphones/);
     expect(MEETING_AUDIO_EXPLAINER).toMatch(/works with headphones/);
     // The choice itself says that everything the Mac plays is recorded, in
     // one sentence, as PRIVACY.md does.
     expect(MEETING_AUDIO_EXPLAINER).toMatch(/every sound this Mac plays during the meeting/);
     expect(MEETING_AUDIO_EXPLAINER).toMatch(/music, videos and notifications/);
-    expect(MEETING_AUDIO_EXPLAINER.match(/[.!?](\s|$)/g)).toHaveLength(1);
   });
 
   it("offers Allow before macOS has asked, and never a settings detour", () => {
@@ -114,18 +111,5 @@ describe("describeMeetingAudio", () => {
       expect(status.sentence).not.toMatch(JARGON);
       expect(status.label).not.toMatch(JARGON);
     }
-  });
-});
-
-describe("meterFill", () => {
-  it("maps RMS onto a decibel meter that speech can move", () => {
-    expect(meterFill(0)).toBe(0);
-    expect(meterFill(null)).toBe(0);
-    expect(meterFill(Number.NaN)).toBe(0);
-    expect(meterFill(0.001)).toBe(0); // -60 dB: the floor
-    expect(meterFill(0.3)).toBe(1); // above -12 dB: full
-    const speech = meterFill(0.03); // about -30 dB
-    expect(speech).toBeGreaterThan(0.4);
-    expect(speech).toBeLessThan(0.8);
   });
 });

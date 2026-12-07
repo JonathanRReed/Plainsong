@@ -184,7 +184,7 @@ export type ShortcutConflictInfo = {
 // wins. Open window, then the two dictation recovery bindings (re-paste and
 // re-copy the last result), are the other fields registered with Electron's
 // globalShortcut today, so they come next.
-export const SHORTCUT_FIELD_PRECEDENCE: Array<{ key: ShortcutFieldKey; label: string }> = [
+const SHORTCUT_FIELD_PRECEDENCE: Array<{ key: ShortcutFieldKey; label: string }> = [
   { key: "toggleDictation", label: "Dictation" },
   { key: "openWindow", label: "Open window" },
   { key: "repasteLastDictation", label: "Paste last result" },

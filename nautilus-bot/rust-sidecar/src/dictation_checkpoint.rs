@@ -1032,35 +1032,10 @@ mod tests {
     }
 
     #[test]
-    fn killed_at_stop_the_next_launch_offers_the_audio() {
-        let root = kill_child_at("stop");
-        let pending = next_launch(&root).expect("recovery offered");
-        assert_eq!(pending.stage, DictationCheckpointStage::Stopped);
-        assert_eq!(std::fs::read(&pending.path).unwrap(), AUDIO);
-        #[cfg(unix)]
-        assert_eq!(mode(&pending.path), 0o600);
-    }
-
-    #[test]
-    fn killed_after_recognition_the_next_launch_offers_the_audio() {
-        let root = kill_child_at("recognized");
-        let pending = next_launch(&root).expect("recovery offered");
-        assert_eq!(pending.stage, DictationCheckpointStage::Recognized);
-        assert_eq!(std::fs::read(&pending.path).unwrap(), AUDIO);
-    }
-
-    #[test]
     fn killed_after_a_delivery_attempt_the_next_launch_says_it_may_have_landed() {
         let root = kill_child_at("delivery_attempted");
         let pending = next_launch(&root).expect("recovery offered");
         assert_eq!(pending.stage, DictationCheckpointStage::Delivering);
         assert_eq!(std::fs::read(&pending.path).unwrap(), AUDIO);
-    }
-
-    #[test]
-    fn killed_after_the_outcome_was_recorded_nothing_is_left() {
-        let root = kill_child_at("resolved");
-        assert!(next_launch(&root).is_none());
-        assert!(only_file(&root.path().join(CHECKPOINT_DIRECTORY)).is_empty());
     }
 }

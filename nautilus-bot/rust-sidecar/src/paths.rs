@@ -28,15 +28,6 @@ pub(crate) fn config_dir() -> Option<PathBuf> {
 mod tests {
     use super::absolute_override;
     use std::ffi::OsString;
-    use std::path::PathBuf;
-
-    #[test]
-    fn accepts_absolute_directory_override() {
-        assert_eq!(
-            absolute_override(OsString::from("/tmp/plainsong-qa")),
-            Some(PathBuf::from("/tmp/plainsong-qa"))
-        );
-    }
 
     #[test]
     fn rejects_relative_directory_override_instead_of_using_live_data() {

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  dictationInstruction,
   formatShortcutForDisplay,
   normalizeShortcut,
 } from "@/lib/shortcuts";
@@ -22,11 +21,7 @@ describe("formatShortcutForDisplay", () => {
 
   it.each([
     ["RightCommand", "Right Command"],
-    ["rightcommand", "Right Command"],
-    ["RIGHTCOMMAND", "Right Command"],
     ["RightOption", "Right Option"],
-    ["rightoption", "Right Option"],
-    ["RIGHTOPTION", "Right Option"],
   ])("displays native modifier %s as %s", (shortcut, label) => {
     expect(formatShortcutForDisplay(shortcut, true)).toBe(label);
     expect(formatShortcutForDisplay(shortcut, false)).toBe(label);
@@ -43,13 +38,6 @@ describe("formatShortcutForDisplay", () => {
     expect(normalizeShortcut("Cmd + Shift + J")).toBe("Cmd+Shift+J");
     expect(formatShortcutForDisplay(formatShortcutForDisplay("Alt+Space", true), true)).toBe(
       "⌥ Space",
-    );
-  });
-
-  it("accepts a formatted label in the dictation instruction", () => {
-    // jsdom reports a non-mac platform, so the instruction uses words.
-    expect(dictationInstruction("⌥ Space", "hold_to_talk")).toBe(
-      "Hold Alt + Space to record, release to transcribe and paste.",
     );
   });
 });

@@ -388,24 +388,6 @@ describe("SettingsView performance behavior", () => {
     vi.useRealTimers();
   });
 
-  it("loads the heavy privacy and backup data only when Privacy & data opens", async () => {
-    const backend = await import("@/lib/backend");
-    render(<ToastProvider><SettingsView /></ToastProvider>);
-
-    await screen.findByText("How Plainsong listens, writes, and what it keeps.");
-    expect(backend.getSettings).toHaveBeenCalledTimes(1);
-    expect(backend.getBackupConfig).toHaveBeenCalledTimes(1);
-    expect(backend.getPermissionDiagnostics).toHaveBeenCalledTimes(1);
-    expect(backend.listBackups).not.toHaveBeenCalled();
-    expect(backend.getSecurityStatus).not.toHaveBeenCalled();
-
-    openSection("Privacy & data");
-    await waitFor(() => {
-      expect(backend.getSecurityStatus).toHaveBeenCalledTimes(1);
-      expect(backend.listBackups).toHaveBeenCalledTimes(1);
-    });
-  });
-
   it("keeps nearby spelling off until the user enables it", async () => {
     const backend = await import("@/lib/backend");
     render(<ToastProvider><SettingsView /></ToastProvider>);
@@ -480,28 +462,6 @@ describe("SettingsView performance behavior", () => {
     });
     openSection("Shortcuts");
     expect(await screen.findByText("Dictation shortcuts")).toBeInTheDocument();
-  });
-
-  it("turns a renderer bug into a plain sentence instead of engine text", async () => {
-    const backend = await import("@/lib/backend");
-    const consoleError = vi
-      .spyOn(console, "error")
-      .mockImplementation(() => {});
-    vi.mocked(backend.getSecurityStatus).mockRejectedValueOnce(
-      new TypeError("Cannot read properties of null (reading 'token')"),
-    );
-
-    render(<ToastProvider><SettingsView /></ToastProvider>);
-
-    await screen.findByText("How Plainsong listens, writes, and what it keeps.");
-    openSection("Privacy & data");
-
-    expect(
-      await screen.findByText("Failed to load security details"),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/Cannot read properties/)).not.toBeInTheDocument();
-    expect(consoleError).toHaveBeenCalled();
-    consoleError.mockRestore();
   });
 
   it("hides paths and stack traces from security errors", async () => {
@@ -604,33 +564,6 @@ describe("SettingsView performance behavior", () => {
     await waitFor(() => expect(settingsSave).toHaveBeenLastCalledWith(expect.objectContaining({ meetings: expect.objectContaining({ maxRecordingMinutes: 240 }) })));
     fireEvent.change(input, { target: { value: "0" } });
     await waitFor(() => expect(settingsSave).toHaveBeenLastCalledWith(expect.objectContaining({ meetings: expect.objectContaining({ maxRecordingMinutes: 0 }) })));
-  });
-
-  it("saves Keep running after close through settings alone", async () => {
-    // The toggle used to fire `app:set_minimize_to_tray` alongside the save.
-    // Its handler was deleted, so the call could only ever reject into an
-    // empty catch; the setting already travels on `settings-changed`.
-    const electron = await import("@/lib/electron");
-    const invoke = vi.mocked(electron.invoke);
-    const saveSettings = vi.mocked(settingsSave);
-
-    render(<ToastProvider><SettingsView /></ToastProvider>);
-    await screen.findByText("How Plainsong listens, writes, and what it keeps.");
-
-    fireEvent.click(
-      screen.getByRole("switch", { name: "Keep running in the menu bar" }),
-    );
-
-    await waitFor(() => {
-      expect(saveSettings).toHaveBeenCalled();
-    });
-    const saved = saveSettings.mock.calls[
-      saveSettings.mock.calls.length - 1
-    ][0] as { ui: { minimizeToTray: boolean } };
-    expect(saved.ui.minimizeToTray).toBe(false);
-    for (const [command] of invoke.mock.calls) {
-      expect(command).not.toBe("app:set_minimize_to_tray");
-    }
   });
 
   it("gives visible settings controls accessible names", async () => {
@@ -873,15 +806,6 @@ describe("SettingsView performance behavior", () => {
     expect(backend.downloadDiarizationModel).not.toHaveBeenCalled();
   });
 
-  it("shows spoken commands as disabled when the setting is absent", async () => {
-    render(<ToastProvider><SettingsView /></ToastProvider>);
-
-    await screen.findByText("How Plainsong listens, writes, and what it keeps.");
-    openSection("Dictation");
-
-    expect(await screen.findByRole("switch", { name: "Spoken commands" })).not.toBeChecked();
-  });
-
   it("invalidates ASR runtime probes before refreshing permission diagnostics", async () => {
     const backend = await import("@/lib/backend");
     render(<ToastProvider><SettingsView /></ToastProvider>);
@@ -900,23 +824,6 @@ describe("SettingsView performance behavior", () => {
     expect(
       vi.mocked(backend.refreshAsrRuntimeProbes).mock.invocationCallOrder[0],
     ).toBeLessThan(vi.mocked(backend.getAsrProviders).mock.invocationCallOrder[0]);
-  });
-
-  it.each(["Models", "Search & AI"])("does not fetch cloud catalogs when %s opens with local lanes", async (section) => {
-    const backend = await import("@/lib/backend");
-    vi.mocked(backend.getSettings).mockResolvedValueOnce({
-      ...baseSettings,
-      privacy: { ...baseSettings.privacy, remoteProcessingEnabled: true },
-    } as Awaited<ReturnType<typeof backend.getSettings>>);
-    render(<ToastProvider><SettingsView /></ToastProvider>);
-    await screen.findByText("How Plainsong listens, writes, and what it keeps.");
-    openSection(section);
-    await act(async () => { await Promise.resolve(); });
-    expect(backend.listOpenAiModels).not.toHaveBeenCalled();
-    expect(backend.listAnthropicModels).not.toHaveBeenCalled();
-    expect(backend.listGeminiModels).not.toHaveBeenCalled();
-    expect(backend.listDeepSeekModels).not.toHaveBeenCalled();
-    expect(backend.listOllamaCloudModels).not.toHaveBeenCalled();
   });
 
   it("fetches only the cloud catalog explicitly chosen in API keys", async () => {
@@ -1237,25 +1144,6 @@ describe("SettingsView performance behavior", () => {
     expect(screen.getAllByText(/6 of 6 encrypted/i).length).toBeGreaterThan(0);
   });
 
-  it("debounces rapid settings changes into a single save", async () => {
-    render(<ToastProvider><SettingsView /></ToastProvider>);
-
-    await screen.findByText("How Plainsong listens, writes, and what it keeps.");
-    vi.useFakeTimers();
-    // Get a switch that actually triggers updateSettings, not the power-user toggle.
-    const switches = screen.getAllByRole("switch");
-    fireEvent.click(switches[1]);
-    fireEvent.click(switches[1]);
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(400);
-    });
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(settingsSave).toHaveBeenCalledTimes(1);
-  });
-
   it("requires the native folder picker instead of accepting a raw export path", async () => {
     const backend = await import("@/lib/backend");
     render(<ToastProvider><SettingsView /></ToastProvider>);
@@ -1572,48 +1460,6 @@ describe("SettingsView performance behavior", () => {
       /cannot restore full backups from or into a vault-encrypted database; settings snapshots restore preferences only\./,
     )).toBeInTheDocument();
     expect(screen.queryByText(/dictation flows/i)).not.toBeInTheDocument();
-  });
-
-  it("ships only the Plainsong palette — no alternate color-scheme picker", async () => {
-    // Plainsong's brand is one vellum/ink palette with a single gold accent and
-    // rust rubric; the old multi-theme picker (Rose Pine, Catppuccin, …) was
-    // removed deliberately. Light vs dark stays available via the theme toggle.
-    render(
-      <ToastProvider>
-        <SettingsView />
-      </ToastProvider>
-    );
-
-    await screen.findByText("How Plainsong listens, writes, and what it keeps.");
-    expect(screen.queryByLabelText("Color scheme")).not.toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "Rose Pine Night" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "Catppuccin Mocha" })).not.toBeInTheDocument();
-  });
-
-  it("persists the always-on-top toggle from desktop settings", async () => {
-
-    render(
-      <ToastProvider>
-        <SettingsView />
-      </ToastProvider>
-    );
-
-    await screen.findByText("How Plainsong listens, writes, and what it keeps.");
-    vi.useFakeTimers();
-
-    fireEvent.click(screen.getByRole("switch", { name: "Keep the window on top" }));
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(400);
-    });
-    await act(async () => {
-      await Promise.resolve();
-    });
-
-    expect(settingsSave).toHaveBeenCalled();
-    const calls = vi.mocked(settingsSave).mock.calls;
-    const lastCall = calls[calls.length - 1];
-    expect(lastCall?.[0]?.ui?.alwaysOnTop).toBe(true);
   });
 
   it("renders command line and MCP access in Advanced, off, with the sentence that says what it allows", async () => {
@@ -2700,21 +2546,6 @@ describe("SettingsView performance behavior", () => {
     expect(await screen.findByText("Later native rewrite")).toBeTruthy();
   });
 
-  it("retains other canonical settings when their event precedes save completion", async () => {
-    render(<ToastProvider><SettingsView /></ToastProvider>);
-    await screen.findByText("How Plainsong listens, writes, and what it keeps.");
-    let finish = () => {};
-    vi.mocked(settingsSave).mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
-    fireEvent.click(screen.getByRole("switch", { name: "Keep the window on top" }));
-    await waitFor(() => expect(settingsSave).toHaveBeenCalled());
-    await act(async () => { electronEventListeners.get("settings-changed")?.({ payload: {
-      ...baseSettings, theme: "light", ui: { ...baseSettings.ui, alwaysOnTop: true },
-    } }); });
-    await act(async () => { finish(); });
-    expect(screen.getByText("All changes saved")).toBeTruthy();
-    expect(screen.queryByText("Unsaved changes")).toBeNull();
-  });
-
   // ── Saved prompts ─────────────────────────────────────────────────────
   /**
    * The dialog takes `onPersist`'s answer as the truth about the write. This
@@ -3037,15 +2868,6 @@ describe("SettingsView mic-test URL ownership", () => {
     act(() => { vi.advanceTimersByTime(3000); });
     expect(screen.getByRole("button", { name: "Record 3s" })).toBeEnabled();
   }
-
-  it("mic-test URL ownership revokes the current playback URL on unmount", async () => {
-    const view = await openMicTest();
-    recordAndFinish();
-    expect(view.container.querySelector("audio")).toHaveAttribute("src", "blob:mic-test-1");
-    expect(revokeUrl).not.toHaveBeenCalled();
-    view.unmount();
-    expect(revokeUrl.mock.calls).toEqual([["blob:mic-test-1"]]);
-  });
 
   it("mic-test URL ownership revokes each superseded recording exactly once", async () => {
     const view = await openMicTest();

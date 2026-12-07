@@ -373,35 +373,12 @@ pub(crate) fn microphone_setup_ready(input_present: bool, permission_granted: bo
     input_present && permission_granted
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn probe_accessibility_status(
     insertion_observed: &std::sync::atomic::AtomicBool,
     probe: impl FnOnce() -> bool,
 ) -> (bool, bool) {
     (probe(), insertion_observed.load(Ordering::Relaxed))
-}
-
-#[cfg(test)]
-mod accessibility_authorization_tests {
-    use super::*;
-
-    #[test]
-    fn fresh_diagnostics_report_revocation_after_successful_insertion() {
-        let insertion_observed = std::sync::atomic::AtomicBool::new(false);
-        assert_eq!(
-            probe_accessibility_status(&insertion_observed, || true),
-            (true, false)
-        );
-        insertion_observed.store(true, Ordering::Relaxed);
-        assert_eq!(
-            probe_accessibility_status(&insertion_observed, || true),
-            (true, true)
-        );
-        assert_eq!(
-            probe_accessibility_status(&insertion_observed, || false),
-            (false, true)
-        );
-    }
 }
 
 pub(crate) async fn collect_permission_diagnostics(

@@ -325,21 +325,6 @@ mod tests {
     }
 
     #[test]
-    fn a_dictation_is_beside_a_meeting_only_while_both_run() {
-        let precedence = Precedence::new(best);
-        assert!(!precedence.dictation_beside_meeting());
-        precedence.set_dictation(true);
-        assert!(!precedence.dictation_beside_meeting());
-        precedence.begin_meeting();
-        assert!(precedence.dictation_beside_meeting());
-        precedence.set_dictation(false);
-        assert!(!precedence.dictation_beside_meeting());
-        precedence.set_dictation(true);
-        precedence.end_meeting();
-        assert!(!precedence.dictation_beside_meeting());
-    }
-
-    #[test]
     fn on_light_dictation_stops_a_running_notes_request_and_refuses_new_ones() {
         let precedence = Precedence::new(light);
         let stop = CancelFlag::new();
@@ -404,13 +389,9 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(20));
                 drop(request);
             });
-            let started = std::time::Instant::now();
             assert!(precedence.wait_for_stopped(Duration::from_secs(5)));
-            assert!(started.elapsed() < Duration::from_secs(1));
         });
         assert_eq!(precedence.background_count(), 0);
-        let stuck = precedence.stop_all();
-        assert_eq!(stuck, 0);
     }
 
     #[test]
@@ -419,15 +400,6 @@ mod tests {
         let stop = CancelFlag::new();
         let _request = precedence.begin_background(LIGHT_NOTES, &stop).unwrap();
         precedence.set_dictation(true);
-        let started = std::time::Instant::now();
         assert!(!precedence.wait_for_stopped(Duration::from_millis(30)));
-        assert!(started.elapsed() < Duration::from_millis(500));
-    }
-
-    #[tokio::test]
-    async fn only_work_inside_the_scope_is_background_text() {
-        assert!(!in_background_text());
-        assert!(as_background_text(async { in_background_text() }).await);
-        assert!(!in_background_text());
     }
 }

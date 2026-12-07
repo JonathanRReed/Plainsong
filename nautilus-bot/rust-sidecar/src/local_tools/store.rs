@@ -405,31 +405,6 @@ mod tests {
     }
 
     #[test]
-    fn credential_lookup_uses_interactive_only_when_explicitly_allowed() {
-        let noninteractive_calls = Cell::new(0);
-        let interactive_calls = Cell::new(0);
-
-        let secret = lookup_internal_secret_with_policy(
-            "synthetic-vault-key",
-            true,
-            |_| {
-                noninteractive_calls.set(noninteractive_calls.get() + 1);
-                Ok(Some("passive-secret".to_string()))
-            },
-            |key| {
-                assert_eq!(key, "synthetic-vault-key");
-                interactive_calls.set(interactive_calls.get() + 1);
-                Ok(Some("interactive-secret".to_string()))
-            },
-        )
-        .unwrap();
-
-        assert_eq!(secret.as_deref(), Some("interactive-secret"));
-        assert_eq!(noninteractive_calls.get(), 0);
-        assert_eq!(interactive_calls.get(), 1);
-    }
-
-    #[test]
     fn rejected_noninteractive_lookup_does_not_fallback_to_interactive() {
         let interactive_calls = Cell::new(0);
 

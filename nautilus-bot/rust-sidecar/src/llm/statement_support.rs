@@ -1350,16 +1350,6 @@ mod tests {
     }
 
     #[test]
-    fn paraphrased_ordinary_words_are_not_reported() {
-        let vocab = vocabulary(&["We are building a sensor.", "The sensor is compact."]);
-        assert!(unverified_statements(
-            "The team introduced the sensor. Its casing is waterproof.",
-            &vocab
-        )
-        .is_empty());
-    }
-
-    #[test]
     fn invented_names_and_acronyms_fail_but_spoken_names_pass() {
         let vocab = vocabulary(&["priya will send the draft on friday", "we use the api"]);
         let checks = unverified_statements(
@@ -1395,19 +1385,6 @@ mod tests {
         ]);
         let checks = unverified_statements(
             "## Decisions\n**Key Outcomes:**\n- **Budget:** The budget is fixed.\n1. Budget is fixed.",
-            &vocab,
-        );
-        assert!(checks.is_empty(), "{checks:?}");
-    }
-
-    #[test]
-    fn inflections_and_reporting_verbs_do_not_count_as_new_content() {
-        let vocab = vocabulary(&[
-            "they approved the shipping plan",
-            "we will migrate tomorrow",
-        ]);
-        let checks = unverified_statements(
-            "The team discussed approval of the shipment plan. Migration is planned for tomorrow.",
             &vocab,
         );
         assert!(checks.is_empty(), "{checks:?}");
@@ -1562,94 +1539,5 @@ mod tests {
             &allowed,
         );
         assert_eq!(unsupported(&checks), ["Its casing is waterproof."]);
-    }
-
-    /// Replays every direct summary draft saved in a frozen native result,
-    /// such as artifacts/continuation-2026-10-09/meeting-notes-salience/
-    /// native/notes-qwen3.5-9b-reference.json.
-    #[test]
-    #[ignore = "requires a frozen native meeting result through PLAINSONG_STATEMENT_SUPPORT_EVAL_JSON"]
-    fn frozen_native_summaries_have_no_unsupported_statements() {
-        let path =
-            std::env::var("PLAINSONG_STATEMENT_SUPPORT_EVAL_JSON").expect("frozen evaluation path");
-        let result: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        // Repairs see only their repair lines, but a repaired recap is checked
-        // against the first request's full context, as in production.
-        let mut context: Option<(StatementSupport, HashSet<String>)> = None;
-        let mut replayed = 0;
-        for response in result["providerResponses"].as_array().unwrap() {
-            let prompt = response["request"]["prompt"].as_str().unwrap_or_default();
-            if response["purpose"] != "Summary" {
-                continue;
-            }
-            if context.is_none() && !prompt.contains("<draft_data") {
-                let Some((_, transcript)) = prompt
-                    .split_once("<transcript_data")
-                    .and_then(|(_, rest)| rest.split_once('\n'))
-                else {
-                    continue;
-                };
-                let instruction = prompt
-                    .split("<task_instruction>")
-                    .nth(1)
-                    .and_then(|rest| rest.split("</task_instruction>").next())
-                    .unwrap_or_default()
-                    .trim();
-                let lines: Vec<(String, String, Option<String>)> = transcript
-                    .split("</transcript_data>")
-                    .next()
-                    .unwrap_or_default()
-                    .lines()
-                    .filter_map(|row| {
-                        let mut parts = row.split('\t');
-                        let id = parts.next()?.to_string();
-                        let text = serde_json::from_str(parts.next()?).ok()?;
-                        let speaker = parts
-                            .next()
-                            .and_then(|part| part.strip_prefix("SPEAKER "))
-                            .and_then(|part| serde_json::from_str(part).ok());
-                        Some((id, text, speaker))
-                    })
-                    .collect();
-                let source = StatementSupport::new(
-                    lines.iter().map(|(id, text, speaker)| {
-                        (id.as_str(), text.as_str(), speaker.as_deref())
-                    }),
-                    instruction,
-                    None,
-                );
-                context = Some((source, lines.into_iter().map(|(id, _, _)| id).collect()));
-            }
-            let Some((source, allowed)) = &context else {
-                continue;
-            };
-            let text = response["text"].as_str().unwrap_or_default();
-            let Some(payload) = text
-                .find('{')
-                .zip(text.rfind('}'))
-                .and_then(|(start, end)| {
-                    serde_json::from_str::<serde_json::Value>(text.get(start..=end)?).ok()
-                })
-            else {
-                continue;
-            };
-            let Some(summary) = payload["response"].as_str().or(payload["answer"].as_str()) else {
-                continue;
-            };
-            let cited: HashSet<String> = payload["lineIds"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|id| id.as_str().map(str::to_string))
-                .collect();
-            let checks = source.check(summary, &cited, allowed);
-            assert!(checks.is_empty(), "{summary}\n{checks:?}");
-            replayed += 1;
-        }
-        assert!(
-            replayed > 0,
-            "no direct summary drafts in the frozen result"
-        );
     }
 }

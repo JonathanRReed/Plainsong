@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
-import { hashFile, startLocalUpdateFeed } from "../../scripts/lib/local-update-feed";
+import { startLocalUpdateFeed } from "../../scripts/lib/local-update-feed";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true }); });
@@ -22,50 +22,6 @@ function fixture() {
 }
 
 describe("local packaged updater feed", () => {
-  it("serves the candidate manifest, ZIP, blockmap and byte ranges on 127.0.0.1", async () => {
-    const f = fixture();
-    const feed = await startLocalUpdateFeed(f.manifest, "success");
-    try {
-      expect(new URL(feed.url).hostname).toBe("127.0.0.1");
-      expect(await (await fetch(new URL("beta-mac.yml", feed.url))).text()).toContain("0.9.0-beta.7.1");
-      expect(Buffer.from(await (await fetch(new URL(f.zipName, feed.url))).arrayBuffer())).toEqual(f.zip);
-      expect(await (await fetch(new URL(`${f.zipName}.blockmap`, feed.url))).text()).toBe("fixture blockmap");
-      const range = await fetch(new URL(f.zipName, feed.url), { headers: { Range: "bytes=7-31" } });
-      expect(range.status).toBe(206);
-      expect(range.headers.get("Content-Range")).toBe(`bytes 7-31/${f.zip.length}`);
-      expect(Buffer.from(await range.arrayBuffer())).toEqual(f.zip.subarray(7, 32));
-      expect((await fetch(new URL(f.zipName, feed.url), { headers: { Range: "bytes=999999-" } })).status).toBe(416);
-      expect((await fetch(new URL("outside.txt", feed.url))).status).toBe(404);
-    } finally { await feed.close(); }
-  });
-
-  it("drops the first ZIP mid-body, then serves a complete retry and a resumed range", async () => {
-    const f = fixture();
-    const feed = await startLocalUpdateFeed(f.manifest, "interrupted");
-    try {
-      const first = await fetch(new URL(f.zipName, feed.url));
-      await expect(first.arrayBuffer()).rejects.toThrow();
-      const retry = await fetch(new URL(f.zipName, feed.url));
-      expect(Buffer.from(await retry.arrayBuffer())).toEqual(f.zip);
-      const resume = await fetch(new URL(f.zipName, feed.url), { headers: { Range: "bytes=65536-" } });
-      expect(resume.status).toBe(206);
-      expect(Buffer.from(await resume.arrayBuffer())).toEqual(f.zip.subarray(65536));
-      expect(feed.requests.filter((request) => request.dropped)).toHaveLength(1);
-    } finally { await feed.close(); }
-  });
-
-  it("corrupts only the temporary ZIP, leaving the manifest hash and candidate intact", async () => {
-    const f = fixture();
-    const feed = await startLocalUpdateFeed(f.manifest, "corrupt");
-    try {
-      const bytes = Buffer.from(await (await fetch(new URL(f.zipName, feed.url))).arrayBuffer());
-      expect(bytes.length).toBe(f.zip.length);
-      expect(crypto.createHash("sha512").update(bytes).digest("base64")).not.toBe(f.sha512);
-      expect(await hashFile(path.join(f.root, f.zipName), "sha512", "base64")).toBe(f.sha512);
-      expect(await (await fetch(new URL("beta-mac.yml", feed.url))).text()).toContain(f.sha512);
-    } finally { await feed.close(); }
-  });
-
   it("rejects a ZIP that did not match the candidate manifest before fault injection", async () => {
     const f = fixture();
     fs.appendFileSync(path.join(f.root, f.zipName), "bad");

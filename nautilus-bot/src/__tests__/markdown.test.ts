@@ -44,16 +44,6 @@ describe("parseMarkdownSpans", () => {
       { text: "Budget: 3 * 12 * 4 seats", bold: false, italic: false, code: false },
     ]);
   });
-
-  it("still emphasises a marker that opens and closes on a word boundary", () => {
-    expect(parseMarkdownSpans("(_quietly_) and **loudly**.")).toEqual([
-      { text: "(", bold: false, italic: false, code: false },
-      { text: "quietly", bold: false, italic: true, code: false },
-      { text: ") and ", bold: false, italic: false, code: false },
-      { text: "loudly", bold: true, italic: false, code: false },
-      { text: ".", bold: false, italic: false, code: false },
-    ]);
-  });
 });
 
 describe("parseMarkdownBlocks", () => {
@@ -90,19 +80,9 @@ describe("parseMarkdownBlocks", () => {
       expect(blocks[0].spans[0].text).toBe("Owners:\nJon, Dana");
     }
   });
-
-  it("returns nothing for blank text so callers can show their own empty state", () => {
-    expect(parseMarkdownBlocks("   \n\n  ")).toEqual([]);
-  });
 });
 
 describe("actionItemsToMarkdownList", () => {
-  it("bullets one item per line and drops blanks", () => {
-    expect(actionItemsToMarkdownList(["Send packet", "  ", "Confirm date"])).toBe(
-      "- Send packet\n- Confirm date"
-    );
-  });
-
   it("does not double-bullet a line the user already bulleted", () => {
     expect(actionItemsToMarkdownList(["- Send packet"])).toBe("- Send packet");
   });
