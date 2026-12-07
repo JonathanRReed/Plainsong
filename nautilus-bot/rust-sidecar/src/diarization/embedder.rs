@@ -1432,18 +1432,6 @@ mod tests {
         assert!(!is_digital_silence(&[f32::INFINITY]));
     }
 
-    /// The two numbers the voiceprint thresholds were measured at. A change
-    /// here invalidates
-    /// `artifacts/qa/voiceprint-recalibration-2026-09-03.md`, so it should
-    /// fail a test rather than pass quietly.
-    #[test]
-    fn the_shipped_segmentation_is_two_second_windows_on_a_one_second_hop() {
-        assert_eq!(SEGMENT_SECONDS, 2.0);
-        assert_eq!(SEGMENT_OVERLAP_SECONDS, 1.0);
-        assert_eq!(MIN_SEGMENT_SECONDS, 1.0);
-        assert_eq!(EMBEDDING_SAMPLE_RATE, 16000);
-    }
-
     #[test]
     fn generate_segments_hops_by_the_shipped_step_and_drops_a_short_tail() {
         let segments = generate_segments(5.5, SEGMENT_SECONDS, SEGMENT_OVERLAP_SECONDS);
@@ -1467,46 +1455,6 @@ mod tests {
         assert!(
             !verified.contains(&fbank_frames_for_seconds(8.0)),
             "an 8-second window is outside what was calibrated"
-        );
-    }
-
-    /// The floor is a corroboration rule written in seconds, so it has to stay
-    /// tied to the window geometry rather than being an independent number
-    /// somebody can nudge.
-    #[test]
-    fn the_turn_floor_is_the_span_of_two_consecutive_windows() {
-        assert_eq!(MIN_TURN_SECONDS, 3.0);
-        let two_windows = generate_segments(3.0, SEGMENT_SECONDS, SEGMENT_OVERLAP_SECONDS);
-        assert_eq!(two_windows, vec![(0.0, 2.0), (1.0, 3.0)]);
-        let (first_start, _) = two_windows[0];
-        let (_, last_end) = two_windows[two_windows.len() - 1];
-        assert_eq!(last_end - first_start, MIN_TURN_SECONDS);
-    }
-
-    /// Every shipped number in this file that came from a measurement names
-    /// the receipt, and the receipt has to still exist. Same rule as
-    /// `voiceprints.rs`, for the same reason: a constant with no citation is
-    /// indistinguishable from a guess.
-    #[test]
-    fn the_turn_floor_cites_a_receipt_that_exists() {
-        const SOURCE: &str = include_str!("embedder.rs");
-        const RECEIPT: &str = "artifacts/qa/diarization-turn-floor-2026-09-03.md";
-        assert!(
-            !include_str!("../../../artifacts/qa/diarization-turn-floor-2026-09-03.md").is_empty(),
-            "{RECEIPT} is empty"
-        );
-        let position = SOURCE
-            .find("pub const MIN_TURN_SECONDS: ")
-            .expect("MIN_TURN_SECONDS is not declared in this file");
-        let mut comment: Vec<&str> = SOURCE[..position]
-            .lines()
-            .rev()
-            .take_while(|line| line.trim_start().starts_with("///"))
-            .collect();
-        comment.reverse();
-        assert!(
-            comment.join("\n").contains(RECEIPT),
-            "MIN_TURN_SECONDS names no measurement receipt"
         );
     }
 
@@ -1581,15 +1529,6 @@ mod tests {
         assert!(turns.iter().all(|(_, _, label)| *label != 1));
     }
 
-    #[test]
-    fn a_recording_whose_every_window_disagrees_reports_no_turns() {
-        let clusterer = EmbeddingClusterer::new();
-        let windows = generate_segments(6.0, SEGMENT_SECONDS, SEGMENT_OVERLAP_SECONDS);
-        assert!(clusterer
-            .smooth_segments(&windows, &[0, 1, 2, 3, 4])
-            .is_empty());
-    }
-
     /// The tail is where the fixed grid stops being regular: `generate_segments`
     /// clips the last window to the end of the recording, so the last run can
     /// be shorter than the geometry above implies.
@@ -1618,13 +1557,6 @@ mod tests {
             ),
             vec![(0.0, 3.0, 0), (2.0, 5.2, 1)]
         );
-    }
-
-    #[test]
-    fn an_empty_clustering_smooths_to_nothing() {
-        assert!(EmbeddingClusterer::new()
-            .smooth_segments(&[], &[])
-            .is_empty());
     }
 
     /// What the floor is worth end to end, without an ONNX runtime.

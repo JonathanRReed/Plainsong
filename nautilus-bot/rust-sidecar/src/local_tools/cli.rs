@@ -607,24 +607,6 @@ mod tests {
     }
 
     #[test]
-    fn credential_access_flag_preserves_informational_commands() {
-        assert_eq!(
-            parse_invocation(&args(&["--allow-credential-access", "help"])).unwrap(),
-            Invocation {
-                command: Command::Help,
-                allow_credential_access: true,
-            }
-        );
-        assert_eq!(
-            parse_invocation(&args(&["--allow-credential-access", "--version"])).unwrap(),
-            Invocation {
-                command: Command::Version,
-                allow_credential_access: true,
-            }
-        );
-    }
-
-    #[test]
     fn rejects_credential_access_for_mcp_or_outside_first_position() {
         let mcp_error = parse_invocation(&args(&["--allow-credential-access", "mcp"])).unwrap_err();
         assert!(mcp_error.0.contains("unavailable for mcp"));

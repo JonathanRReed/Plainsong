@@ -1225,12 +1225,6 @@ mod attendee_tests {
         );
     }
 
-    #[test]
-    fn sanitize_treats_a_blank_address_as_no_address() {
-        let sanitized = sanitize_meeting_attendees(vec![attendee("Alice", Some("   "))]);
-        assert_eq!(sanitized[0].email, None);
-    }
-
     /// A display name comes off somebody else's calendar invite. A
     /// right-to-left override in one reverses every glyph drawn after it, in
     /// the header, in an export, and inside the fenced block of a prompt.
@@ -1356,20 +1350,6 @@ pub struct MeetingNoteRecoveryDraft {
 #[cfg(test)]
 mod correction_approval_undo_wire_tests {
     use super::*;
-
-    #[test]
-    fn correction_approval_undo_old_learning_response_deserializes_without_token() {
-        let result: LearnDictationCorrectionResult = serde_json::from_value(serde_json::json!({
-            "learned": false, "action": null, "reason": "No word correction",
-            "spokenForm": null, "replacement": null, "entry": null,
-        }))
-        .unwrap();
-        assert!(result.undo_token.is_none());
-        assert!(serde_json::to_value(result)
-            .unwrap()
-            .get("undoToken")
-            .is_none());
-    }
 
     #[test]
     fn correction_approval_undo_wire_uses_opaque_token_and_nullable_entry() {

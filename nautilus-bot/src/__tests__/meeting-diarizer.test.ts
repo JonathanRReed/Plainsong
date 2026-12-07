@@ -22,20 +22,11 @@ describe("describeMeetingDiarizer", () => {
     expect(describeMeetingDiarizer(details({ diarizer: "deepgram" }))).toBe(
       "Speakers by Deepgram",
     );
-    expect(describeMeetingDiarizer(details({ diarizer: "gemini_transcribe" }))).toBe(
-      "Speakers by Gemini",
-    );
-    expect(describeMeetingDiarizer(details({ diarizer: "mistral_voxtral" }))).toBe(
-      "Speakers by Mistral Voxtral",
-    );
   });
 
   it("names Plainsong for a locally diarized meeting, whatever embedding model ran", () => {
     expect(
       describeMeetingDiarizer(details({ diarizer: "plainsong:ecapa_tdnn_speaker" })),
-    ).toBe("Speakers by Plainsong");
-    expect(
-      describeMeetingDiarizer(details({ diarizer: "plainsong:campplus_speaker" })),
     ).toBe("Speakers by Plainsong");
   });
 

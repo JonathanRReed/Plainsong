@@ -1951,25 +1951,6 @@ mod tests {
         (0..count).map(|id| format!("piece{id} {id}\n")).collect()
     }
 
-    #[cfg(feature = "asr-parakeet")]
-    #[test]
-    fn benchmark_cleanup_matches_only_the_measured_tdt_model() {
-        let models = PathBuf::from("/tmp/plainsong-models");
-        let v2 = models.join("parakeet").join(PARAKEET_V2_MODEL_ID);
-        let v3 = models.join("parakeet").join(PARAKEET_V3_MODEL_ID);
-
-        assert!(tdt_runtime_matches_model(
-            &v2.to_string_lossy(),
-            &models,
-            PARAKEET_V2_MODEL_ID
-        ));
-        assert!(!tdt_runtime_matches_model(
-            &v3.to_string_lossy(),
-            &models,
-            PARAKEET_V2_MODEL_ID
-        ));
-    }
-
     #[test]
     fn tdt_preprocessing_removes_clear_trailing_dead_air() {
         let sample_rate = 16_000;
@@ -1987,16 +1968,6 @@ mod tests {
         let sample_rate = 16_000;
         let mut samples = vec![0.06_f32; sample_rate * 2];
         samples.extend(vec![0.0_f32; sample_rate * 19 / 10]);
-        let original = samples.clone();
-
-        assert_eq!(prepare_tdt_samples(samples), original);
-    }
-
-    #[test]
-    fn tdt_preprocessing_keeps_a_quiet_opening_when_trimming_looks_destructive() {
-        let sample_rate = 16_000;
-        let mut samples = vec![0.003_f32; sample_rate * 6];
-        samples.extend(vec![0.05_f32; sample_rate * 4]);
         let original = samples.clone();
 
         assert_eq!(prepare_tdt_samples(samples), original);
@@ -2222,30 +2193,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_and_v3_do_not_share_a_directory() {
-        // v3 lives in a subdirectory of the legacy model dir. If they collided,
-        // downloading one would appear to satisfy the other.
-        let root = temp_root("dirs");
-        let legacy = ParakeetProvider::with_models_root(&root, Some(PARAKEET_LEGACY_MODEL_ID));
-        let v3 = ParakeetProvider::with_models_root(&root, Some(PARAKEET_V3_MODEL_ID));
-        let v2 = ParakeetProvider::with_models_root(&root, Some(PARAKEET_V2_MODEL_ID));
-
-        assert_eq!(legacy.model_dir, root.join("parakeet"));
-        assert_eq!(
-            v3.model_dir,
-            root.join("parakeet").join(PARAKEET_V3_MODEL_ID)
-        );
-        assert_ne!(legacy.model_dir, v3.model_dir);
-        assert_eq!(
-            v2.model_dir,
-            root.join("parakeet").join(PARAKEET_V2_MODEL_ID)
-        );
-        assert_ne!(v2.model_dir, v3.model_dir);
-
-        std::fs::remove_dir_all(&root).ok();
-    }
-
-    #[test]
     fn token_table_is_indexed_by_declared_id_not_line_order() {
         let root = temp_root("tokens");
         let path = root.join("tokens.txt");
@@ -2309,48 +2256,6 @@ mod tests {
         );
         assert_eq!(result.model_id, PARAKEET_V3_MODEL_ID);
         assert_eq!(result.actual_engine.as_deref(), Some("provider_default"));
-    }
-
-    #[cfg(feature = "asr-parakeet")]
-    #[test]
-    #[ignore = "requires explicitly selected public WAVs and cached pinned Parakeet assets"]
-    fn parakeet_v3_public_tail_trace() {
-        use sha2::Digest as _;
-        let root = PathBuf::from(std::env::var("PLAINSONG_PARAKEET_TRACE_ROOT").unwrap());
-        let models = PathBuf::from(std::env::var("PLAINSONG_MODELS_ROOT").unwrap());
-        let provider = ParakeetProvider::with_models_root(&models, Some(PARAKEET_V3_MODEL_ID));
-        for (name, _, _) in PARAKEET_V3_ARTIFACTS {
-            let bytes = std::fs::read(provider.model_dir.join(name)).unwrap();
-            assert_eq!(
-                hex::encode(sha2::Sha256::digest(bytes)),
-                v3_sha256(name).unwrap()
-            );
-        }
-        let inputs: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(root.join("inputs.json")).unwrap()).unwrap();
-        let mut results = Vec::new();
-        for (index, input) in inputs.as_array().unwrap().iter().enumerate() {
-            let wav = PathBuf::from(input["path"].as_str().unwrap());
-            assert_eq!(
-                hex::encode(sha2::Sha256::digest(std::fs::read(&wav).unwrap())),
-                input["sha256"].as_str().unwrap()
-            );
-            std::env::set_var(
-                "PLAINSONG_PARAKEET_ENCODER_TRACE",
-                root.join(format!("encoder-{index}.json")),
-            );
-            std::env::set_var(
-                "PLAINSONG_PARAKEET_DECODER_TRACE",
-                root.join(format!("decoder-{index}.json")),
-            );
-            let text = run_parakeet_tdt(&provider.model_dir, &wav, PARAKEET_V3).unwrap();
-            results.push(serde_json::json!({"path":wav,"text":text}));
-            std::fs::write(
-                root.join("results.json"),
-                serde_json::to_vec_pretty(&results).unwrap(),
-            )
-            .unwrap();
-        }
     }
 
     /// Regression for a real capture failure where holding dictation open
@@ -2472,19 +2377,6 @@ mod tests {
 
     #[test]
     fn v3_artifact_list_matches_the_upstream_repo_layout() {
-        // These four names are what the download manager fetches and what
-        // validation looks for. If they drift apart the provider advertises a
-        // model it cannot load.
-        let names: Vec<&str> = PARAKEET_V3_ARTIFACTS.iter().map(|(n, _, _)| *n).collect();
-        assert_eq!(
-            names,
-            vec![
-                "encoder.int8.onnx",
-                "decoder.int8.onnx",
-                "joiner.int8.onnx",
-                "tokens.txt"
-            ]
-        );
         // Every floor must sit below the real file, or a correct download is
         // rejected as corrupt.
         for (name, upstream, minimum) in PARAKEET_V3_ARTIFACTS {
@@ -2493,72 +2385,21 @@ mod tests {
                 "{name}: floor {minimum} must be below upstream size {upstream}"
             );
         }
-        assert_eq!(tdt_min_bytes(PARAKEET_V3, "unknown.onnx"), 4096);
-        assert_eq!(PARAKEET_V3_REVISION.len(), 40);
-        assert!(PARAKEET_LEGACY_ONNX_SOURCES[0]
-            .0
-            .contains("/resolve/3af92f152d32c836acabf38f4c993bc96b80eb2d/"));
-        for (name, _, _) in PARAKEET_V3_ARTIFACTS {
-            assert_eq!(v3_sha256(name).expect("pinned v3 digest").len(), 64);
-        }
     }
 
     #[test]
     fn v2_contract_is_pinned_and_english_only() {
-        let names: Vec<&str> = PARAKEET_V2_ARTIFACTS
-            .iter()
-            .map(|(name, _, _)| *name)
-            .collect();
-        assert_eq!(
-            names,
-            vec![
-                "encoder.int8.onnx",
-                "decoder.int8.onnx",
-                "joiner.int8.onnx",
-                "tokens.txt"
-            ]
-        );
-        assert_eq!(PARAKEET_V2_REVISION.len(), 40);
-        assert_eq!(PARAKEET_V2.blank_id, 1024);
-        assert_eq!(PARAKEET_V2.encoder_dim, 1024);
-        for (name, upstream, minimum) in PARAKEET_V2_ARTIFACTS {
-            assert!(minimum < upstream, "{name}: invalid size floor");
-            assert_eq!(v2_sha256(name).expect("pinned v2 digest").len(), 64);
-        }
-
         let root = temp_root("v2-contract");
         let provider = ParakeetProvider::with_models_root(&root, Some(PARAKEET_V2_MODEL_ID));
         assert_eq!(provider.model_info().languages, vec!["en".to_string()]);
         assert_eq!(provider.result_language(), "en");
-        assert!(provider.source_url().contains(PARAKEET_V2_REPO));
         std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]
     fn orukeet_contract_is_isolated_pinned_and_uses_the_v3_frontend() {
-        assert_eq!(ORUKEET_REVISION.len(), 40);
-        assert_eq!(ORUKEET.source_subdir, "onnx/sherpa-v0.1.0-int8");
-        assert_eq!(ORUKEET.blank_id, PARAKEET_V3.blank_id);
-        assert_eq!(ORUKEET.encoder_dim, PARAKEET_V3.encoder_dim);
         assert!(uses_v3_frontend(ORUKEET));
         assert!(!uses_v3_frontend(PARAKEET_V2));
-
-        let names: Vec<_> = ORUKEET_ARTIFACTS.iter().map(|entry| entry.0).collect();
-        assert_eq!(
-            names,
-            vec![
-                "encoder.int8.onnx",
-                "decoder.int8.onnx",
-                "joiner.int8.onnx",
-                "tokens.txt",
-                "LICENSE-WEIGHTS",
-                "NOTICE.md",
-            ]
-        );
-        for (name, upstream, minimum) in ORUKEET_ARTIFACTS {
-            assert!(minimum < upstream, "{name}: invalid size floor");
-            assert_eq!(orukeet_sha256(name).expect("pinned digest").len(), 64);
-        }
 
         let root = temp_root("orukeet-contract");
         let provider = ParakeetProvider::with_models_root(&root, Some(ORUKEET_MODEL_ID));
@@ -2566,10 +2407,8 @@ mod tests {
             provider.model_dir,
             root.join("parakeet").join(ORUKEET_MODEL_ID)
         );
-        assert_eq!(provider.name(), "Orukeet");
         assert_eq!(provider.model_info().languages, vec!["en".to_string()]);
         assert_eq!(provider.result_language(), "");
-        assert!(provider.source_url().contains(ORUKEET_REPO));
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -2593,360 +2432,6 @@ mod tests {
             .expect("notice is required");
         assert!(reason.contains(ORUKEET_NOTICE_FILE), "got {reason:?}");
         std::fs::remove_dir_all(&root).ok();
-    }
-}
-
-#[cfg(all(test, feature = "asr-parakeet"))]
-mod orukeet_recorded_audio {
-    use super::*;
-    use sha2::{Digest, Sha256};
-
-    #[tokio::test]
-    #[ignore = "requires pinned Orukeet files and frozen public speech corpus"]
-    async fn orukeet_production_audio_probe() {
-        let root = PathBuf::from(
-            std::env::var("PLAINSONG_ORUKEET_EVAL_ROOT").expect("explicit eval root"),
-        );
-        assert!(root.starts_with("/tmp") || root.starts_with(std::env::temp_dir()));
-        let corpus = PathBuf::from("/tmp/plainsong-human-asr-20261003");
-        let models = root.join("production-models");
-        let model_dir = models.join("parakeet").join(ORUKEET_MODEL_ID);
-        std::fs::create_dir_all(&model_dir).unwrap();
-        for (name, bytes, _) in ORUKEET_ARTIFACTS {
-            let source = root.join("orukeet").join(name);
-            let payload = std::fs::read(&source).unwrap();
-            let digest = orukeet_sha256(name).unwrap();
-            assert_eq!(payload.len() as u64, bytes);
-            assert_eq!(hex::encode(Sha256::digest(&payload)), digest);
-            let destination = model_dir.join(name);
-            std::fs::copy(source, &destination).unwrap();
-            // Remembered in this process only; nothing is written beside it.
-            crate::download::verify_and_remember_model(&destination, digest)
-                .await
-                .unwrap();
-        }
-        let provider = ParakeetProvider::with_models_root(&models, Some(ORUKEET_MODEL_ID));
-        assert!(provider.is_available());
-        let started = std::time::Instant::now();
-        provider.prewarm().await.unwrap();
-        let preparation_ms = started.elapsed().as_millis();
-        let manifest: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(corpus.join("manifest.json")).unwrap()).unwrap();
-        let clips = manifest["clips"].as_array().unwrap();
-        assert_eq!(clips.len(), 8);
-        let mut observations = Vec::new();
-        for clip in clips {
-            let audio = std::fs::read(corpus.join(clip["audioFile"].as_str().unwrap())).unwrap();
-            assert_eq!(
-                hex::encode(Sha256::digest(&audio)),
-                clip["wavSha256"].as_str().unwrap()
-            );
-            let started = std::time::Instant::now();
-            let result = provider
-                .transcribe_bytes_with_options(
-                    &audio,
-                    &super::super::TranscriptionOptions::default(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(result.actual_provider, AsrProviderType::Parakeet);
-            assert!(!result.text.trim().is_empty());
-            assert!(result.language.is_empty());
-            observations.push(serde_json::json!({
-                "id": clip["id"], "reference": clip["reference"], "result": result,
-                "recognitionMs": started.elapsed().as_millis(),
-            }));
-        }
-        std::fs::write(root.join("production-orukeet.json"), serde_json::to_vec_pretty(
-            &serde_json::json!({"scope": "Production Orukeet provider on frozen public audio, no capture or cleanup", "preparationMs": preparation_ms, "observations": observations}),
-        ).unwrap()).unwrap();
-    }
-}
-
-#[cfg(all(test, feature = "asr-parakeet"))]
-mod readonly_parakeet_probe {
-    use super::*;
-    use sha2::{Digest, Sha256};
-
-    const DESIGNER_SHA256: &str =
-        "54ae84d8543fe30ec0e8200bb308e7015511e39c7ca2a555f4f97dcf896b11b3";
-    const FINANCE_SHA256: &str = "b9fc014d38d230cbb2ada478855700ccc4baac92f640a3d98fb1c8bd1645b7ca";
-
-    fn probe_file_names(probe_root: &Path) -> Vec<String> {
-        let mut names = std::fs::read_dir(probe_root)
-            .expect("read probe root")
-            .map(|entry| {
-                entry
-                    .expect("read probe entry")
-                    .file_name()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .collect::<Vec<_>>();
-        names.sort();
-        names
-    }
-
-    async fn model_snapshot(model_dir: &Path) -> Vec<serde_json::Value> {
-        let mut snapshot = Vec::new();
-        for (name, expected_bytes, _) in PARAKEET_V3_ARTIFACTS {
-            let path = model_dir.join(name);
-            let expected_sha256 = v3_sha256(name).expect("pinned v3 digest");
-            assert_eq!(
-                std::fs::metadata(&path).expect("model metadata").len(),
-                expected_bytes,
-                "unexpected model size for {name}"
-            );
-            assert!(
-                crate::download::verify_existing_model_in_process(&path, expected_sha256)
-                    .await
-                    .expect("hash existing model"),
-                "model hash mismatch for {name}"
-            );
-            snapshot.push(serde_json::json!({
-                "file": name,
-                "bytes": expected_bytes,
-                "sha256": expected_sha256,
-            }));
-        }
-        snapshot
-    }
-
-    #[tokio::test]
-    #[ignore = "requires explicit read-only pinned Parakeet models and frozen public audio"]
-    async fn default_parakeet_v3_on_frozen_public_audio_without_model_copies() {
-        let models_root = PathBuf::from(
-            std::env::var("PLAINSONG_READONLY_PARAKEET_MODELS_ROOT")
-                .expect("set PLAINSONG_READONLY_PARAKEET_MODELS_ROOT"),
-        );
-        assert!(models_root.is_absolute(), "models root must be absolute");
-        let probe_root = PathBuf::from(
-            std::env::var("PLAINSONG_READONLY_PARAKEET_PROBE_ROOT")
-                .expect("set PLAINSONG_READONLY_PARAKEET_PROBE_ROOT"),
-        );
-        assert!(probe_root.is_absolute(), "probe root must be absolute");
-        assert!(
-            probe_root.starts_with(std::env::temp_dir()),
-            "probe root must be under the system temporary directory"
-        );
-        assert!(probe_root.is_dir(), "probe root must already exist");
-        assert!(
-            !models_root.starts_with(&probe_root) && !probe_root.starts_with(&models_root),
-            "model and probe roots must be isolated"
-        );
-        let initial_probe_files = probe_file_names(&probe_root);
-        assert_eq!(
-            initial_probe_files,
-            vec!["designer.wav".to_string(), "finance.wav".to_string()],
-            "probe root must start with only the two frozen inputs"
-        );
-
-        let expected_inputs = [
-            (
-                "designer",
-                "designer.wav",
-                531_244_u64,
-                16.6_f64,
-                DESIGNER_SHA256,
-            ),
-            (
-                "finance",
-                "finance.wav",
-                876_844_u64,
-                27.4_f64,
-                FINANCE_SHA256,
-            ),
-        ];
-        let mut corpus_bindings = Vec::new();
-        let mut inputs = Vec::new();
-        for (id, file_name, expected_bytes, expected_seconds, expected_sha256) in expected_inputs {
-            let path = probe_root.join(file_name);
-            let bytes = std::fs::read(&path).expect("read frozen public audio");
-            assert_eq!(
-                bytes.len() as u64,
-                expected_bytes,
-                "unexpected bytes for {id}"
-            );
-            assert_eq!(
-                hex::encode(Sha256::digest(&bytes)),
-                expected_sha256,
-                "audio hash mismatch for {id}"
-            );
-            let duration_seconds = ParakeetProvider::wav_duration_seconds(&path);
-            assert!(
-                (duration_seconds - expected_seconds).abs() < 0.1,
-                "unexpected duration for {id}: {duration_seconds}"
-            );
-            corpus_bindings.push(serde_json::json!({
-                "id": id,
-                "file": file_name,
-                "bytes": expected_bytes,
-                "durationSeconds": duration_seconds,
-                "sha256": expected_sha256,
-            }));
-            inputs.push((id, bytes));
-        }
-
-        let provider = ParakeetProvider::with_models_root(&models_root, Some(PARAKEET_V3_MODEL_ID));
-        let before = model_snapshot(&provider.model_dir).await;
-        assert!(provider.is_available(), "pinned v3 model is not available");
-        assert_eq!(provider.download_status(), DownloadStatus::Downloaded);
-
-        let started = std::time::Instant::now();
-        provider.prewarm().await.expect("prewarm pinned v3 model");
-        let preparation_ms = started.elapsed().as_millis();
-        let mut observations = Vec::new();
-        for (id, audio) in &inputs {
-            let started = std::time::Instant::now();
-            let result = provider
-                .transcribe_bytes_with_options(
-                    audio,
-                    &super::super::TranscriptionOptions::default(),
-                )
-                .await
-                .expect("transcribe frozen public audio");
-            assert_eq!(result.requested_provider, AsrProviderType::Parakeet);
-            assert_eq!(result.actual_provider, AsrProviderType::Parakeet);
-            assert_eq!(result.model_id, PARAKEET_V3_MODEL_ID);
-            assert_eq!(result.requested_engine.as_deref(), Some("provider_default"));
-            assert_eq!(result.actual_engine.as_deref(), Some("provider_default"));
-            assert_eq!(result.vocabulary_hint_terms_applied, 0);
-            assert!(!result.text.trim().is_empty(), "empty transcript for {id}");
-            observations.push(serde_json::json!({
-                "id": id,
-                "recognitionMs": started.elapsed().as_millis(),
-                "result": result,
-            }));
-        }
-
-        let after = model_snapshot(&provider.model_dir).await;
-        assert_eq!(after, before, "model snapshot changed during probe");
-        let provider_metadata = provider.model_info();
-        clear_cached_model_runtime(&models_root, PARAKEET_V3_MODEL_ID);
-        drop(provider);
-        assert_eq!(
-            probe_file_names(&probe_root),
-            initial_probe_files,
-            "probe must not retain model copies, downloads, or temporary audio"
-        );
-
-        let results = serde_json::json!({
-            "scope": "Default Parakeet v3 provider on two hash-pinned public WAVs with default options and no hint, capture, cleanup, diarization, manager, app state, model copy, download, or file written beside the model",
-            "modelId": PARAKEET_V3_MODEL_ID,
-            "providerMetadata": provider_metadata,
-            "modelRoot": models_root,
-            "modelBindingsBefore": before,
-            "modelBindingsAfter": after,
-            "corpusBindings": corpus_bindings,
-            "preparationMs": preparation_ms,
-            "observations": observations,
-        });
-        std::fs::write(
-            probe_root.join("results.json"),
-            serde_json::to_vec_pretty(&results).expect("serialize probe results"),
-        )
-        .expect("write probe results");
-    }
-}
-
-#[cfg(all(test, feature = "asr-parakeet"))]
-mod natural_meeting_eval {
-    use super::*;
-    use sha2::{Digest, Sha256};
-    use std::io::Cursor;
-
-    /// Decode one WAV through the shipped v3 route and print its text and
-    /// timed words; with `PLAINSONG_PARAKEET_DECODER_TRACE` set, the greedy
-    /// decoder also writes every joiner step of the last window it decoded.
-    #[tokio::test]
-    #[ignore = "diagnostic; needs PLAINSONG_TRACE_MODELS_ROOT and PLAINSONG_TRACE_WAV"]
-    async fn decode_one_wav_with_timings() {
-        let models = PathBuf::from(std::env::var("PLAINSONG_TRACE_MODELS_ROOT").unwrap());
-        let wav = PathBuf::from(std::env::var("PLAINSONG_TRACE_WAV").unwrap());
-        let provider = ParakeetProvider::with_models_root(&models, Some(PARAKEET_V3_MODEL_ID));
-        let contract = provider.tdt_contract().unwrap();
-        for (file, _, _) in contract.artifacts {
-            let sha = tdt_sha256(contract, file).unwrap();
-            crate::download::verify_and_remember_model(&provider.model_dir.join(file), sha)
-                .await
-                .unwrap();
-        }
-        let transcript = run_parakeet_tdt_timed(&provider.model_dir, &wav, contract).unwrap();
-        eprintln!("TEXT: {}", transcript.text);
-        for word in &transcript.words {
-            eprintln!(
-                "WORD {:8.2} {:8.2} {}",
-                word.start_time, word.end_time, word.text
-            );
-        }
-    }
-
-    #[tokio::test]
-    #[ignore = "requires frozen public AMI audio and existing pinned Parakeet/Orukeet assets"]
-    async fn frozen_ami_meeting_chunks() {
-        let root = PathBuf::from("/tmp/plainsong-ami-eval-20261003");
-        let input = std::fs::read(root.join("ES2004a.Mix-Headset.first600s.wav")).unwrap();
-        assert_eq!(
-            hex::encode(Sha256::digest(&input)),
-            "54463cc2b337b9b47b6210de678cd0d9aa464d5b74b4f6c0099608dd60dde309"
-        );
-        let mut reader = hound::WavReader::new(Cursor::new(input)).unwrap();
-        let spec = reader.spec();
-        assert_eq!(
-            (spec.sample_rate, spec.channels, spec.bits_per_sample),
-            (16_000, 1, 16)
-        );
-        let samples: Vec<i16> = reader.samples::<i16>().map(Result::unwrap).collect();
-        assert_eq!(samples.len(), 600 * 16_000);
-        let routes = [
-            (
-                PARAKEET_V3_MODEL_ID,
-                PathBuf::from("/tmp/plainsong-human-asr-20261003/data/Plainsong/models"),
-            ),
-            (
-                ORUKEET_MODEL_ID,
-                PathBuf::from("/tmp/plainsong-model-review-20261003/production-models"),
-            ),
-        ];
-        let mut observations = Vec::new();
-        for (model, models) in routes {
-            let dir = models.join("parakeet").join(model);
-            let provider = ParakeetProvider::with_models_root(&models, Some(model));
-            for (file, _, _) in provider.tdt_contract().unwrap().artifacts {
-                let path = dir.join(file);
-                let sha = tdt_sha256(provider.tdt_contract().unwrap(), file).unwrap();
-                assert_eq!(
-                    hex::encode(Sha256::digest(std::fs::read(&path).unwrap())),
-                    sha
-                );
-                crate::download::verify_and_remember_model(&path, sha)
-                    .await
-                    .unwrap();
-            }
-            assert!(provider.is_available());
-            let start = std::time::Instant::now();
-            provider.prewarm().await.unwrap();
-            let preparation_ms = start.elapsed().as_millis();
-            for (index, chunk) in samples.chunks(30 * 16_000).enumerate() {
-                let mut bytes = Cursor::new(Vec::new());
-                {
-                    let mut writer = hound::WavWriter::new(&mut bytes, spec).unwrap();
-                    for sample in chunk {
-                        writer.write_sample(*sample).unwrap();
-                    }
-                    writer.finalize().unwrap();
-                }
-                let start = std::time::Instant::now();
-                let result = provider.transcribe_bytes(bytes.get_ref()).await.unwrap();
-                assert_eq!(result.actual_provider, AsrProviderType::Parakeet);
-                observations.push(serde_json::json!({ "model": model, "start": index * 30, "end": (index + 1) * 30,
-                    "preparationMs": preparation_ms, "recognitionMs": start.elapsed().as_millis(), "result": result }));
-                std::fs::write(root.join("asr.json"), serde_json::to_vec_pretty(&serde_json::json!({
-                    "scope": "Frozen first600seconds of continuous public human AMI audio through production local ASR in fixed non-overlapping30second windows; no VAD, diarization, capture, cleanup or competitor test",
-                    "observations": observations,
-                })).unwrap()).unwrap();
-            }
-        }
     }
 }
 

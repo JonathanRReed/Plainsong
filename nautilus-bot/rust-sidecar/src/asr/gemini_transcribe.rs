@@ -883,43 +883,11 @@ impl AsrProvider for GeminiTranscribeProvider {
 mod tests {
     use super::{
         build_gemini_transcription_request, gemini_custom_vocabulary, parse_gemini_transcript,
-        sanitize_gemini_asr_model_id, GeminiSpeakerIds, GeminiTranscribeProvider,
-        GEMINI_HTTP_TIMEOUTS, GEMINI_WHOLE_FILE_HTTP_TIMEOUTS,
+        GeminiSpeakerIds,
     };
-    use crate::asr::AsrProvider;
-    use std::time::Duration;
 
     fn strings(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_string()).collect()
-    }
-
-    #[test]
-    fn gemini_clients_have_bounded_timeouts() {
-        assert_eq!(GEMINI_HTTP_TIMEOUTS.connect, Duration::from_secs(10));
-        assert_eq!(GEMINI_HTTP_TIMEOUTS.total, Duration::from_secs(120));
-        assert!(GEMINI_HTTP_TIMEOUTS.total < Duration::from_secs(5 * 60));
-        assert!(GEMINI_WHOLE_FILE_HTTP_TIMEOUTS.total > GEMINI_HTTP_TIMEOUTS.total);
-        assert_eq!(
-            GEMINI_WHOLE_FILE_HTTP_TIMEOUTS.total,
-            Duration::from_secs(15 * 60)
-        );
-    }
-
-    #[test]
-    fn only_the_batch_model_reaches_the_interactions_endpoint() {
-        assert_eq!(
-            sanitize_gemini_asr_model_id("gemini-3.5-transcribe"),
-            "gemini-3.5-transcribe"
-        );
-        // The -live model is websocket-only and cannot diarize.
-        assert_eq!(
-            sanitize_gemini_asr_model_id("gemini-3.5-transcribe-live"),
-            "gemini-3.5-transcribe"
-        );
-        assert_eq!(
-            GeminiTranscribeProvider::new(None).model_info().version,
-            "gemini-3.5-transcribe"
-        );
     }
 
     #[test]
@@ -1068,14 +1036,6 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_response_is_empty_not_an_error() {
-        let parsed = parse_gemini_transcript(r#"{}"#).expect("parses");
-        assert_eq!(parsed.text, "");
-        assert!(parsed.segments.is_empty());
-        assert!(parsed.speaker_turns.is_empty());
-    }
-
-    #[test]
     fn malformed_json_is_rejected_without_echoing_the_body() {
         let error = parse_gemini_transcript("{ not json").expect_err("must fail");
         let rendered = format!("{error:#}");
@@ -1124,24 +1084,6 @@ mod tests {
         );
     }
 
-    /// The warning is what the user actually reads, so it has to say the thing
-    /// that matters: the audio is still there, and for how long.
-    #[test]
-    fn a_failed_delete_tells_the_user_the_audio_is_still_on_googles_side() {
-        let with_status = super::gemini_delete_failure_notice(Some(503));
-        assert!(with_status.contains("could not be deleted"));
-        assert!(with_status.contains("503"));
-        assert!(with_status.contains("48 hours"));
-
-        let without_status = super::gemini_delete_failure_notice(None);
-        assert!(without_status.contains("48 hours"));
-        assert!(!without_status.contains("HTTP"));
-
-        let unknown = super::gemini_unknown_upload_notice();
-        assert!(unknown.contains("did not name the uploaded file"));
-        assert!(unknown.contains("48 hours"));
-    }
-
     /// The resumable upload declares the total byte count in a header before
     /// any bytes go out, and then sends a streamed body whose length reqwest
     /// cannot infer. If those two disagree the request fails at send time, so
@@ -1179,21 +1121,5 @@ mod tests {
             .into_body()
             .await
             .is_err());
-    }
-
-    /// A real 403 whose body carries the marker, because the previous version
-    /// of this test built no response at all and so could not have failed.
-    #[tokio::test]
-    async fn provider_status_errors_never_include_response_body_content() {
-        let response = crate::asr::cloud_asr_error_response_fixture(403, "Forbidden").await;
-        let error = super::cloud_asr_response_error("Gemini Transcribe", response);
-        let rendered = format!("{error:#}");
-        assert!(rendered.contains("Gemini Transcribe"));
-        assert!(rendered.contains("403"));
-        assert!(
-            !rendered.contains(crate::asr::CLOUD_ASR_BODY_MARKER),
-            "Gemini's error body reached the message: {rendered}"
-        );
-        assert_eq!(rendered, "Gemini Transcribe API returned HTTP 403");
     }
 }

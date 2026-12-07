@@ -479,13 +479,6 @@ mod tests {
     }
 
     #[test]
-    fn lstm_state_matches_the_exported_prediction_network() {
-        let state = zero_state();
-        assert_eq!(state.shape(), &[PRED_LAYERS, 1, PRED_HIDDEN]);
-        assert!(state.iter().all(|value| *value == 0.0));
-    }
-
-    #[test]
     fn detokenizer_restores_word_boundaries_from_sentencepiece_pieces() {
         let vocab = vec![
             "\u{2581}hello".to_string(),

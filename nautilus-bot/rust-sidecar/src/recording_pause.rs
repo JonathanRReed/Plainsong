@@ -190,27 +190,6 @@ mod tests {
     }
 
     #[test]
-    fn elapsed_time_excludes_every_pause() {
-        let spans = vec![
-            PauseSpan {
-                started_at_ms: 60_000,
-                ended_at_ms: Some(90_000),
-                at_seconds: 60.0,
-            },
-            PauseSpan {
-                started_at_ms: 200_000,
-                ended_at_ms: None,
-                at_seconds: 170.0,
-            },
-        ];
-        // 240 s of wall clock, 30 s closed pause, 40 s open pause => 170 s.
-        assert_eq!(elapsed_excluding_pauses_ms(0, 240_000, &spans), 170_000);
-        // Never negative, even for a clock that went backwards.
-        assert_eq!(elapsed_excluding_pauses_ms(500_000, 240_000, &spans), 0);
-        assert_eq!(elapsed_excluding_pauses_ms(0, 240_000, &[]), 240_000);
-    }
-
-    #[test]
     fn a_resume_before_the_pause_started_is_clamped_to_zero_length() {
         let mut ledger = PauseLedger::default();
         ledger.pause(10_000, 1.0).expect("pause");

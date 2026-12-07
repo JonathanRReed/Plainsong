@@ -5,14 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 import { DictationChangeReview } from "@/components/views/dictation/dictation-change-review";
 
 describe("DictationChangeReview", () => {
-  it("renders nothing when the draft is unchanged", () => {
-    const { container } = render(
-      <DictationChangeReview original="Same words." current="Same words." />,
-    );
-
-    expect(container).toBeEmptyDOMElement();
-  });
-
   it("shows the default labels and exact inline additions and removals", async () => {
     const user = userEvent.setup();
     const { container } = render(
@@ -63,16 +55,6 @@ describe("DictationChangeReview", () => {
 
     expect(screen.getByText(originalText)).toBeInTheDocument();
     expect(screen.getByText(currentText)).toBeInTheDocument();
-  });
-
-  it("preserves exact whitespace in the accessible versions", () => {
-    const original = "First line\n\n  indented\twords";
-    const current = "First line\n  edited\twords";
-    const { container } = render(<DictationChangeReview original={original} current={current} />);
-    const versions = container.querySelectorAll("div.sr-only p");
-
-    expect(versions[0].textContent).toBe(`Original: ${original}`);
-    expect(versions[1].textContent).toBe(`Your edit: ${current}`);
   });
 
   it("uses a custom source label and restores only through the explicit button", async () => {

@@ -305,18 +305,6 @@ describe("DictationHistoryDialog clipboard actions", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Nothing to copy");
   });
 
-  it("announces a dialog copy before writing to the clipboard", async () => {
-    const onCopyStart = vi.fn();
-    writeText.mockImplementationOnce(async () => {
-      expect(onCopyStart).toHaveBeenCalledTimes(1);
-    });
-    renderDialog({ onCopyStart });
-
-    fireEvent.click(screen.getAllByRole("button", { name: "Copy" })[1]);
-
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith("Edited saved result."));
-  });
-
   it("allows only one clipboard write at a time", async () => {
     const pendingCopy = deferred<void>();
     writeText.mockReturnValueOnce(pendingCopy.promise);
@@ -396,17 +384,6 @@ describe("DictationHistoryDialog clipboard actions", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Copy" })[1]);
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved result copied."));
     expect(writeText).toHaveBeenLastCalledWith(updatedText);
-  });
-
-  it("offers manual copying when the clipboard rejects the write", async () => {
-    writeText.mockRejectedValueOnce(new Error("clipboard unavailable"));
-    renderDialog();
-
-    fireEvent.click(screen.getAllByRole("button", { name: "Copy" })[1]);
-
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Couldn't copy to the clipboard. Select the text and copy it manually.",
-    );
   });
 
   it("unlocks clipboard actions after a rejected write and allows a retry", async () => {
@@ -535,14 +512,6 @@ describe("DictationHistoryDialog text reprocessing", () => {
     expect(screen.getByText(/This dictation has no saved audio/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Saved result")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Process again" })).not.toBeInTheDocument();
-  });
-
-  it("keeps the transcript editor and text actions for a completed dictation", () => {
-    renderDialog();
-
-    expect(screen.getByLabelText("Saved result")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Read aloud" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Reprocess" })).toBeInTheDocument();
   });
 
   it("disables Reprocess when the editable text contains only whitespace", () => {

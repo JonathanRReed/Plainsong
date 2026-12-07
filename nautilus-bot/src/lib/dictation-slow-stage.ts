@@ -7,7 +7,7 @@
  * floor alone decides. The notice says nothing about why; it only says the
  * work is still going.
  */
-export const SLOW_STAGE_FLOOR_MS = 4000;
+const SLOW_STAGE_FLOOR_MS = 4000;
 const SLOW_STAGE_FACTOR = 2;
 
 export const SLOW_STAGE_LABEL = "Still working";

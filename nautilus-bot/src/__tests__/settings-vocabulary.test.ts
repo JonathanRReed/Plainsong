@@ -3,7 +3,6 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   RETIRED_SETTINGS_TERMS,
-  SETTINGS_VOCABULARY,
   conceptsWithTwoTerms,
   stripComments,
   termsWithTwoConcepts,
@@ -65,21 +64,6 @@ describe("settings vocabulary", () => {
       conceptsWithTwoTerms(),
       "two names for one thing is how Settings ended up with 'mode', 'profile' and 'style' for the same feature",
     ).toEqual([]);
-  });
-
-  it("gives every settled term a sentence saying what it means", () => {
-    for (const entry of SETTINGS_VOCABULARY) {
-      expect(entry.term.trim().length, entry.concept).toBeGreaterThan(0);
-      expect(entry.term).toBe(entry.term.toLowerCase());
-      expect(entry.means.trim().length, entry.term).toBeGreaterThan(20);
-    }
-  });
-
-  it("gives every retired phrase a replacement and a reason", () => {
-    for (const retired of RETIRED_SETTINGS_TERMS) {
-      expect(retired.useInstead.trim().length).toBeGreaterThan(0);
-      expect(retired.because.trim().length).toBeGreaterThan(20);
-    }
   });
 
   it.each(SETTINGS_SURFACE)("keeps retired words out of %s", (relativePath) => {

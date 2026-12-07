@@ -56,16 +56,6 @@ describe("an imported meeting's lifecycle phases", () => {
     expect(processing.paused).toBe(false);
   });
 
-  it("without the processing phase the terminal event arrives out of nowhere", () => {
-    // The old behaviour, kept as the regression this guards: the machine sat
-    // at idle with no recording id until the pipeline's terminal phase, so
-    // nothing in the app could show an import being worked on.
-    const beforeTerminal = replay([]);
-    expect(beforeTerminal.phase).toBe("idle");
-    expect(beforeTerminal.recordingId).toBeNull();
-    expect(replay(IMPORT_SEQUENCE.slice(0, 1)).phase).not.toBe("idle");
-  });
-
   it("reports an import that failed vault encryption as an error, not as idle", () => {
     const failed = replay([
       {

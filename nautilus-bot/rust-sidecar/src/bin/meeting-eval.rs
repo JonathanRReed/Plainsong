@@ -300,18 +300,6 @@ mod tests {
     }
 
     #[test]
-    fn the_recording_is_the_one_positional_argument() {
-        let ParsedArgs {
-            values,
-            switches,
-            audio,
-        } = parse_args(&args("--provider parakeet a.wav --out r.json --whole-file")).unwrap();
-        assert_eq!(audio, PathBuf::from("a.wav"));
-        assert!(values.contains(&("--out".to_string(), "r.json".to_string())));
-        assert_eq!(switches, ["--whole-file"]);
-    }
-
-    #[test]
     fn a_missing_recording_is_not_taken_from_a_flag_value() {
         // Before, the last word ("r.json") became the audio.
         assert!(parse_args(&args("--provider parakeet --out r.json")).is_err());

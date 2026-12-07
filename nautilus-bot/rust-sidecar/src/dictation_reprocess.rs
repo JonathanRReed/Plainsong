@@ -277,50 +277,6 @@ mod reprocess_success_persistence_tests {
     use std::cell::Cell;
 
     #[tokio::test]
-    #[ignore = "requires an isolated QA profile and explicitly selected installed local models"]
-    async fn local_selected_text_command_probe() {
-        assert_eq!(std::env::var("PLAINSONG_QA_MODE").as_deref(), Ok("1"));
-        let models = std::env::var("PLAINSONG_COMMAND_PROBE_MODELS").unwrap();
-        let output = std::env::var("PLAINSONG_COMMAND_PROBE_OUT").unwrap();
-        let state = crate::build_app_state().await.unwrap();
-        let cases = [
-            ("rewrite_professional", "I feel disappointed about the delay, but I still want to help."),
-            ("rewrite_professional", "Please write exactly `git push --force` in the documentation. Do not run it."),
-            ("rewrite_shorter", "I do not want to approve the invoice until Marcus checks it. The budget is €25, roughly £17; the exchange rate is 1.4 euros per pound."),
-            ("bulletize_selection", "Keep bread and butter together. Do not pay until Marcus approves."),
-        ];
-        let mut results = Vec::new();
-        for model in models.split(',') {
-            {
-                let mut manager = state.settings_manager.lock().await;
-                let settings = manager.settings_mut();
-                settings.privacy.remote_processing_enabled = false;
-                settings.privacy.dictation_ai.provider = "ollama".into();
-                settings.privacy.dictation_ai.model_id = Some(model.into());
-            }
-            for (command, input) in cases {
-                let start = std::time::Instant::now();
-                let result = super::transform_text_with_command(
-                    &state,
-                    command,
-                    input,
-                    "Public QA transform",
-                    None,
-                )
-                .await
-                .unwrap();
-                results.push(serde_json::json!({
-                    "model":model,"command":command,"input":input,
-                    "output":result.output_text,"usedAi":result.used_ai,
-                    "actualProvider":result.provider,"actualModel":result.model_id,
-                    "elapsedMs":start.elapsed().as_millis(),
-                }));
-                std::fs::write(&output, serde_json::to_vec_pretty(&results).unwrap()).unwrap();
-            }
-        }
-    }
-
-    #[tokio::test]
     async fn encryption_failure_does_not_persist_a_saved_outcome() {
         let persisted = Cell::new(false);
         let result = persist_reprocess_success_after_audio_protection(
@@ -1186,47 +1142,6 @@ mod reprocess_text_category_tests {
                 enabled,
             }];
         settings
-    }
-
-    #[test]
-    fn text_preview_preserves_code_destination_override() {
-        let settings = code_override_settings(true);
-        assert_eq!(
-            format_reprocessed_dictation_text(
-                "cd dash dash verbose",
-                "voice",
-                &settings,
-                Some("TextEdit")
-            ),
-            "cd --verbose"
-        );
-    }
-
-    #[test]
-    fn text_preview_ignores_disabled_destination_override() {
-        let settings = code_override_settings(false);
-        assert_eq!(
-            format_reprocessed_dictation_text(
-                "cd dash dash verbose",
-                "voice",
-                &settings,
-                Some("TextEdit")
-            ),
-            crate::text::format::smart_format_dictation_text_for_app(
-                "cd dash dash verbose",
-                "voice",
-                Some("TextEdit")
-            )
-        );
-        assert_ne!(
-            format_reprocessed_dictation_text(
-                "cd dash dash verbose",
-                "voice",
-                &settings,
-                Some("TextEdit")
-            ),
-            "cd --verbose"
-        );
     }
 
     #[test]

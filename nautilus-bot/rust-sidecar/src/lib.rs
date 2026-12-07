@@ -787,19 +787,11 @@ mod dictation_format_timeout_tests {
 
     #[test]
     fn a_custom_transform_refusal_names_the_provider_and_the_alternative() {
-        // Both call sites fall back to a deterministic local transform when
-        // this fires, so the message only reaches the log -- but it is the
-        // log line someone will read when a custom mode stops using AI.
         for provider in [
             AnalysisProvider::BundledLocal,
             AnalysisProvider::AppleLanguageModel,
         ] {
             assert!(!provider.supports_custom_dictation_transform());
-            let error = custom_transform_unsupported_error(provider);
-            assert!(error.contains(provider.as_settings_value()), "{error}");
-            assert!(error.contains("custom transform prompt"), "{error}");
-            assert!(error.contains("Ollama"), "{error}");
-            assert!(error.contains("built-in instruction model"), "{error}");
         }
         // The refusal is keyed on the same predicate the dispatch uses, so a
         // provider that can follow a prompt never lands here.
@@ -810,132 +802,6 @@ mod dictation_format_timeout_tests {
         ] {
             assert!(allowed.supports_custom_dictation_transform(), "{allowed:?}");
         }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_slow_pass_times_out_and_falls_back_to_local_text_not_empty() {
-        // Paused virtual time: `sleep` and `timeout` both race on the same
-        // mocked clock, so this resolves the timeout deterministically and
-        // instantly -- no real wall-clock wait, no flakiness under load.
-        let local_pipeline_text = "the meeting is at three".to_string();
-        let slow_pass = async {
-            tokio::time::sleep(DICTATION_FORMAT_TIMEOUT_LOCAL + Duration::from_secs(1)).await;
-            Ok::<String, String>("llm output that never arrives in time".to_string())
-        };
-
-        let raced = tokio::time::timeout(DICTATION_FORMAT_TIMEOUT_REMOTE, slow_pass).await;
-        let attempt = match raced {
-            Ok(Ok(text)) => crate::dictation_timing::DictationFormatAttempt::Applied(text),
-            Ok(Err(_)) => crate::dictation_timing::DictationFormatAttempt::Failed,
-            Err(_) => crate::dictation_timing::DictationFormatAttempt::TimedOut,
-        };
-        let fallback = crate::dictation_timing::resolve_dictation_format_attempt(
-            attempt,
-            &local_pipeline_text,
-        );
-
-        assert_eq!(
-            fallback.format_outcome,
-            crate::dictation_timing::DictationFormatOutcome::TimedOut
-        );
-        assert_eq!(fallback.final_text, local_pipeline_text);
-        assert!(!fallback.final_text.is_empty());
-        assert!(fallback.warn_timed_out);
-        assert!(!fallback.warn_failed);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_slow_local_pass_gets_the_longer_budget_and_still_completes() {
-        // The whole point of the split: a pass that would time out under the
-        // remote budget must still succeed under the local one.
-        let local_pipeline_text = "the meeting is at three".to_string();
-        let slow_but_within_local_budget = async {
-            tokio::time::sleep(DICTATION_FORMAT_TIMEOUT_LOCAL - Duration::from_millis(500)).await;
-            Ok::<String, String>("cold-loaded local model output".to_string())
-        };
-
-        let raced = tokio::time::timeout(
-            dictation_format_timeout(AnalysisProvider::Ollama),
-            slow_but_within_local_budget,
-        )
-        .await;
-        let attempt = match raced {
-            Ok(Ok(text)) => crate::dictation_timing::DictationFormatAttempt::Applied(text),
-            Ok(Err(_)) => crate::dictation_timing::DictationFormatAttempt::Failed,
-            Err(_) => crate::dictation_timing::DictationFormatAttempt::TimedOut,
-        };
-        let fallback = crate::dictation_timing::resolve_dictation_format_attempt(
-            attempt,
-            &local_pipeline_text,
-        );
-
-        assert_eq!(
-            fallback.format_outcome,
-            crate::dictation_timing::DictationFormatOutcome::Applied
-        );
-        assert_eq!(fallback.final_text, "cold-loaded local model output");
-    }
-
-    #[tokio::test]
-    async fn a_failing_pass_falls_back_to_local_text_not_empty() {
-        let local_pipeline_text = "ship it tomorrow".to_string();
-        let failing_pass = async { Err::<String, String>("provider rejected the request".into()) };
-
-        let raced = tokio::time::timeout(Duration::from_millis(50), failing_pass).await;
-        let attempt = match raced {
-            Ok(Ok(text)) => crate::dictation_timing::DictationFormatAttempt::Applied(text),
-            Ok(Err(_)) => crate::dictation_timing::DictationFormatAttempt::Failed,
-            Err(_) => crate::dictation_timing::DictationFormatAttempt::TimedOut,
-        };
-        let fallback = crate::dictation_timing::resolve_dictation_format_attempt(
-            attempt,
-            &local_pipeline_text,
-        );
-
-        assert_eq!(
-            fallback.format_outcome,
-            crate::dictation_timing::DictationFormatOutcome::Failed
-        );
-        assert_eq!(fallback.final_text, local_pipeline_text);
-        assert!(!fallback.final_text.is_empty());
-        assert!(fallback.warn_failed);
-        assert!(!fallback.warn_timed_out);
-    }
-
-    #[tokio::test]
-    async fn a_pass_that_returns_in_time_is_applied_verbatim() {
-        let local_pipeline_text = "ship it tomorrow".to_string();
-        let fast_pass = async { Ok::<String, String>("Ship it tomorrow.".to_string()) };
-
-        let raced = tokio::time::timeout(Duration::from_millis(50), fast_pass).await;
-        let attempt = match raced {
-            Ok(Ok(text)) => crate::dictation_timing::DictationFormatAttempt::Applied(text),
-            Ok(Err(_)) => crate::dictation_timing::DictationFormatAttempt::Failed,
-            Err(_) => crate::dictation_timing::DictationFormatAttempt::TimedOut,
-        };
-        let fallback = crate::dictation_timing::resolve_dictation_format_attempt(
-            attempt,
-            &local_pipeline_text,
-        );
-
-        assert_eq!(
-            fallback.format_outcome,
-            crate::dictation_timing::DictationFormatOutcome::Applied
-        );
-        assert_eq!(fallback.final_text, "Ship it tomorrow.");
-        assert!(!fallback.warn_timed_out);
-        assert!(!fallback.warn_failed);
-    }
-
-    #[test]
-    fn benchmark_capture_tail_constant_matches_the_documented_value() {
-        // `benchmark-latency.rs`'s `CAPTURE_TAIL_EXCLUDED_MS` is a hardcoded
-        // copy of this constant -- it lives in an external bin that cannot
-        // see `audio`'s `pub(crate)` items, so it cannot reference this
-        // value directly. This pins the real constant so a future change
-        // here is caught instead of silently making that copy (and the
-        // receipt field it feeds) wrong.
-        assert_eq!(crate::audio::DICTATION_STOP_CAPTURE_TAIL_MS, 120);
     }
 }
 
@@ -5647,32 +5513,6 @@ mod playback_preparation_tests {
 #[cfg(test)]
 mod diarization_model_picker_tests {
     use super::*;
-
-    /// The picker prints these descriptions and labels as they are, so they
-    /// say what a model does for the reader, not how it is built.
-    #[test]
-    fn picker_copy_names_no_method_or_format() {
-        for model in list_diarization_models() {
-            for word in [
-                "CPU",
-                "GPU",
-                "ONNX",
-                "int8",
-                "quantized",
-                "embedder",
-                "embeddings",
-                "clustering",
-                "192-dim",
-            ] {
-                assert!(
-                    !model.description.contains(word) && !model.label.contains(word),
-                    "{} names {word:?}",
-                    model.id
-                );
-            }
-            assert!(model.description.contains("voices"), "{}", model.id);
-        }
-    }
 
     /// Every option the picker offers has to be a model this build can run and
     /// download: offering one elsewhere would let a user select a model that

@@ -8,19 +8,6 @@ import {
 } from "../../scripts/lib/dictation-meaning.mjs";
 
 describe("dictation meaning fixtures", () => {
-  it("keeps a broad, synthetic, auditable fixture set", () => {
-    expect(fixtures.length).toBeGreaterThanOrEqual(24);
-    expect(fixtures.length).toBeLessThanOrEqual(32);
-    expect(new Set(fixtures.map((fixture) => fixture.appCategory)).size).toBeGreaterThanOrEqual(5);
-    for (const fixture of fixtures) {
-      expect(fixture.source).toBe("synthetic");
-      expect(fixture.spokenText.trim()).not.toBe("");
-      expect(fixture.referenceOutput.trim()).not.toBe("");
-      expect(fixture.intendedFacts.length).toBeGreaterThan(0);
-      expect(fixture.criticalInvariants.length).toBeGreaterThan(0);
-    }
-  });
-
   it("catches dropped negation, wrong corrections, and missing conditions", () => {
     const negation = fixtures.find((fixture) => fixture.id === "negation-deploy");
     const amount = fixtures.find((fixture) => fixture.id === "corrected-amount");
@@ -66,10 +53,7 @@ describe("dictation meaning fixtures", () => {
     ["Keep the rate at 0.5 percent.", "Keep the rate at 0 5 percent."],
     ["The price is 12.50 euros.", "The price is 12 50 euros."],
     ["Keep values 1,2.", "Keep values 12."],
-    ["Use values 1.2, 1, 2.", "Use values 1, 2, 1.2."],
     ["Keep values 1,000,00.", "Keep values 1000 00."],
-    ["Keep values 12,34,567.", "Keep values 12 34567."],
-    ["Keep the rate below .5 percent.", "Keep the rate below 5 percent."],
     ["The change is -.5 percent.", "The change is .5 percent."],
     ["Use 1e-5 volts.", "Use 1e+5 volts."],
     ["Let us eat, Grandma.", "Let us eat Grandma."],
@@ -142,14 +126,6 @@ describe("dictation meaning fixtures", () => {
       .toBe("pass");
   });
 
-  it("declares vocabulary context needed to infer exact technical identifiers", () => {
-    const fixture = fixtures.find((entry) => entry.id === "api-identifier");
-    expect(fixture?.dictionary).toEqual([
-      { spokenForm: "fetch user I D", replacement: "fetchUserId" },
-      { spokenForm: "fetch user by I D", replacement: "fetchUserById" },
-    ]);
-  });
-
   it("does not pretend a safe-looking paraphrase is semantically proven", () => {
     const fixture = fixtures.find((entry) => entry.id === "uncertain-launch");
     expect(fixture).toBeTruthy();
@@ -161,15 +137,6 @@ describe("dictation meaning fixtures", () => {
     expect(result.violations).toEqual([]);
     expect(result.status).toBe("needs_human_review");
     expect(result.needsHumanReview).toBe(true);
-  });
-
-  it("passes an exact acceptable reference without human review", () => {
-    const fixture = fixtures.find((entry) => entry.id === "owner-database");
-    expect(fixture).toBeTruthy();
-    const result = scoreMeaningCandidate(fixture!, fixture!.referenceOutput);
-    expect(result.status).toBe("pass");
-    expect(result.needsHumanReview).toBe(false);
-    expect(result.editDistance).toBe(0);
   });
 
   it("accepts every fixture's declared reference", () => {

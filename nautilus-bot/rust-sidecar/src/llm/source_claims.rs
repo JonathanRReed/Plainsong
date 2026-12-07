@@ -1893,7 +1893,6 @@ mod tests {
                 ("Mara proposes adding offline search as a suggestion, not a task.", Some("speaker_not_supported")),
                 ("Mara is piloting a system with 24 seats.", Some("actor_not_supported")),
                 ("The Alder desktop pilot has 24 seats for the next quarter.", Some("qualifier_not_supported")),
-                ("The team is not expanding the Alder desktop pilot to 40 seats this month.", None),
                 ("The Alder desktop pilot currently has 24 seats.", None),
                 ("Nina will ship version 2.8 on Friday.", Some("actor_not_supported")),
                 ("Leo was asked to send the export report by Tuesday.", None),

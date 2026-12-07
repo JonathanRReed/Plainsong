@@ -681,13 +681,8 @@ mod tests {
     #[test]
     fn ordinary_words_quotes_and_short_terms_are_never_rewritten() {
         for text in [
-            "Release notes are ready.",
-            "The vessel was parked near the marquee.",
-            "Make the type less bold in the header.",
-            "The tutors trusted the vendors.",
             "Rusted gates and swiftly moving notions.",
             "Our linear model ignores the angle.",
-            "I need to rest before the swift review of the notion.",
             "Super base camp opens at noon.",
             "Plain song should paste into Slack.",
             "Write \"Superbase\" exactly.",

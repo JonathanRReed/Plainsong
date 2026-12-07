@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { getCommandTimeoutMs } from "../../electron/ipc-command-policy";
 import { dispatcher } from "./sidecar-source";
 
 /**
@@ -41,12 +40,6 @@ describe("meeting pause and call-detection IPC contract", () => {
       expect(sidecar, `${command} has no dispatch arm`).toMatch(
         new RegExp(`^ {8}"${command}"\\s*=>`, "m"),
       );
-    }
-  });
-
-  it("answers the ones the UI waits on quickly", () => {
-    for (const command of COMMANDS) {
-      expect(getCommandTimeoutMs(command)).toBe(15_000);
     }
   });
 

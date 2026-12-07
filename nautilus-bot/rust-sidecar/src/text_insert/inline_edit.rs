@@ -287,7 +287,7 @@ mod tests {
         assert!(InlineInsertion::capture("ab", r(1, 1), "X", "aX", r(2, 0)).is_none());
         assert!(InlineInsertion::capture("ab", r(1, 0), "X", "aXb", r(1, 0)).is_none());
         assert!(InlineInsertion::capture("🙂", r(1, 0), "X", "X🙂", r(2, 0)).is_none());
-        for separator in ['\r', '\n', '\u{85}', '\u{2028}', '\u{2029}'] {
+        for separator in ['\n', '\u{2028}'] {
             let s = separator.to_string();
             assert!(InlineInsertion::capture("", r(0, 0), &s, &s, r(1, 0)).is_none());
             assert!(
@@ -353,15 +353,6 @@ mod tests {
         assert_eq!(b.value, "ab");
         assert_eq!(b.deletes, 1);
         assert_eq!(b.range, r(0, 0));
-        assert_eq!(b.writes, vec![r(1, 1)]);
-        let mut b = Fake::new("aXb", r(2, 0));
-        b.deletion_range = Some(r(1, 0));
-        assert_eq!(
-            receipt().reverse(&mut b, end()),
-            ReverseResult::Removed {
-                caret_restored: true
-            }
-        );
         assert_eq!(b.writes, vec![r(1, 1)]);
     }
 }

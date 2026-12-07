@@ -248,21 +248,4 @@ describe("packaged QA profile isolation", () => {
       }
     },
   );
-
-  it("falls back to a regular fixture copy when filesystem cloning is unsupported", async () => {
-    const { copyPackagedQaFixtureFile } = await import(
-      "../../scripts/lib/packaged-qa-profile.ts"
-    );
-    const calls: Array<number | undefined> = [];
-    const copyFileSync = (_source: string, _destination: string, mode?: number) => {
-      calls.push(mode);
-      if (calls.length === 1) {
-        throw Object.assign(new Error("clone unsupported"), { code: "EXDEV" });
-      }
-    };
-
-    copyPackagedQaFixtureFile("source", "destination", copyFileSync);
-
-    expect(calls).toEqual([fs.constants.COPYFILE_FICLONE, undefined]);
-  });
 });

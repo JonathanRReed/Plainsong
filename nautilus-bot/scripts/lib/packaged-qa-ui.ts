@@ -1,6 +1,6 @@
 // Evaluated in the owned renderer. The API and workspace label can exist
 // before React mounts, or behind the first-run wizard.
-export const PACKAGED_QA_UI_STATE = `(() => {
+const PACKAGED_QA_UI_STATE = `(() => {
   const modal = document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"]');
   if (modal) return document.querySelector('.app-shell[inert]') ? 'wizard' : null;
   const shell = document.querySelector('.app-shell:not([inert])');

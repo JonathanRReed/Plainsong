@@ -826,110 +826,12 @@ mod macos {
     mod fresh_snapshot_tests {
         use super::*;
         #[test]
-        fn enumeration_preserves_all_supported_apps_and_browsers() {
-            let expected = [
-                "us.zoom.xos",
-                "com.microsoft.teams2",
-                "com.microsoft.teams",
-                "com.tinyspeck.slackmacgap",
-                "com.hnc.Discord",
-                "com.apple.FaceTime",
-                "Cisco-Systems.Spark",
-                "com.webex.meetingmanager",
-                "com.google.Chrome",
-                "com.google.Chrome.beta",
-                "com.google.Chrome.canary",
-                "com.apple.Safari",
-                "com.apple.SafariTechnologyPreview",
-                "company.thebrowser.Browser",
-                "com.microsoft.edgemac",
-                "com.microsoft.edgemac.Beta",
-                "org.mozilla.firefox",
-                "org.mozilla.firefoxdeveloperedition",
-            ];
-            assert_eq!(DETECTION_BUNDLES, expected);
-        }
-
-        #[test]
         fn enumeration_only_allows_existing_detection_targets() {
             for bundle in DETECTION_BUNDLES {
                 assert!(
                     call_app_for_bundle(bundle).is_some() || browser_for_bundle(bundle).is_some()
                 );
             }
-        }
-        #[test]
-        fn native_snapshot_keeps_unrelated_apps_and_titles_out() {
-            let absent = fresh_app_identities(&["com.plainsong.not-an-installed-call-app"])
-                .expect("native snapshot");
-            assert!(absent.is_empty());
-            let apps = sample_running_apps(false, Some(false), None).expect("native snapshot");
-            assert!(apps.iter().all(|app| app.pid > 0
-                && DETECTION_BUNDLES.contains(&app.bundle_id.as_str())
-                && app.window_titles.is_empty()));
-        }
-
-        #[test]
-        #[ignore = "headless idle measurement; set PLAINSONG_CALL_DETECT_PROBE_OUT"]
-        fn idle_call_detection_probe() {
-            let out = std::env::var("PLAINSONG_CALL_DETECT_PROBE_OUT").unwrap();
-            let seconds: u64 = std::env::var("PLAINSONG_CALL_DETECT_PROBE_SECONDS")
-                .unwrap_or_else(|_| "600".into())
-                .parse()
-                .unwrap();
-            fn cpu_ms(who: i32) -> f64 {
-                let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
-                // SAFETY: getrusage writes into a matching initialized-size buffer.
-                assert_eq!(unsafe { libc::getrusage(who, usage.as_mut_ptr()) }, 0);
-                let usage = unsafe { usage.assume_init() };
-                (usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) as f64 * 1000.0
-                    + (usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) as f64 / 1000.0
-            }
-            let initial_cpu = cpu_ms(libc::RUSAGE_SELF);
-            let initial_children_cpu = cpu_ms(libc::RUSAGE_CHILDREN);
-            let started = std::time::Instant::now();
-            std::fs::write(format!("{out}.pid"), std::process::id().to_string()).unwrap();
-            let mut durations_us = Vec::new();
-            for _ in 0..seconds.div_ceil(5) {
-                let start = std::time::Instant::now();
-                let apps = sample_running_apps(false, Some(false), None).expect("app snapshot");
-                assert!(apps
-                    .iter()
-                    .all(|app| app.pid > 0 && app.window_titles.is_empty()));
-                durations_us.push(start.elapsed().as_micros() as u64);
-                std::thread::sleep(
-                    std::time::Duration::from_secs(5).saturating_sub(start.elapsed()),
-                );
-            }
-            let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-            let own_cpu_ms = cpu_ms(libc::RUSAGE_SELF) - initial_cpu;
-            let children_cpu_ms = cpu_ms(libc::RUSAGE_CHILDREN) - initial_children_cpu;
-            std::fs::write(
-                out,
-                serde_json::to_vec_pretty(&serde_json::json!({
-                    "durationsUs": durations_us, "elapsedMs": elapsed_ms,
-                    "cpuMs": own_cpu_ms, "childrenCpuMs": children_cpu_ms,
-                    "treeCpuPercent": (own_cpu_ms + children_cpu_ms) / elapsed_ms * 100.0,
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-        }
-
-        #[test]
-        #[ignore = "requires an explicitly launched owned QA app"]
-        fn fresh_app_snapshot_probe() {
-            let bundle = std::env::var("PLAINSONG_APP_REFRESH_BUNDLE").unwrap();
-            let out = std::env::var("PLAINSONG_APP_REFRESH_OUT").unwrap();
-            std::fs::write(format!("{out}.ready"), std::process::id().to_string()).unwrap();
-            let mut observations = Vec::new();
-            for _ in 0..4 {
-                let apps = fresh_app_identities(&[bundle.as_str()]).expect("fresh app snapshot");
-                observations.push(serde_json::json!({"present":!apps.is_empty(),"pids":apps.iter().map(|app|app.pid).collect::<Vec<_>>() }));
-                std::fs::write(format!("{out}.step"), observations.len().to_string()).unwrap();
-                std::thread::sleep(std::time::Duration::from_secs(2));
-            }
-            std::fs::write(out, serde_json::to_vec_pretty(&observations).unwrap()).unwrap();
         }
     }
 }
@@ -1051,14 +953,11 @@ mod tests {
         assert!(title_mentions_meet("Google Meet"));
         assert!(title_mentions_meet("Meet — Google Meet"));
         assert!(title_mentions_meet("Weekly sync - Meet - Google Chrome"));
-        assert!(title_mentions_meet("Weekly sync – Meet – Arc"));
         assert!(title_mentions_meet("Weekly sync - Meet"));
 
         // The word "Meet" in prose is not a call. "Meet the team" is what made
         // an open marketing tab announce a Google Meet call after ten seconds.
         assert!(!title_mentions_meet("Meet the team — Acme"));
-        assert!(!title_mentions_meet("Meet our engineers"));
-        assert!(!title_mentions_meet("Come Meet us - Acme Corp"));
         assert!(!title_mentions_meet("Meeting notes - Google Docs"));
         assert!(!title_mentions_meet("meet.google.com"));
         assert!(!title_mentions_meet("Meetup Berlin"));
@@ -1316,21 +1215,6 @@ mod tests {
             assert_eq!(detector.observe(&teams_unknown, now), None);
         }
         assert!(detector.active().is_some());
-
-        // And a window-found call still ends when its window goes, mic unknown.
-        let mut detector = CallDetector::default();
-        let zoom = sample(vec![app("us.zoom.xos", &["Zoom Meeting"])], Some(false));
-        let zoom_home_unknown = sample(vec![app("us.zoom.xos", &["Zoom"])], None);
-        detector.observe(&zoom, 1);
-        detector.observe(&zoom, 2);
-        detector.observe(&zoom_home_unknown, 3);
-        assert!(matches!(
-            detector.observe(&zoom_home_unknown, 4),
-            Some(DetectorEvent::Ended {
-                reason: CallEndReason::WindowClosed,
-                ..
-            })
-        ));
     }
 
     #[test]

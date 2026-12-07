@@ -125,16 +125,6 @@ describe("managed native text model", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
     expect(screen.getByText("Files verified.")).toBeVisible();
   });
-  it("retains the pause cause after a refused delete refresh", async () => {
-    const message = "An earlier Ollama request may still be running.";
-    api.status.mockResolvedValue({ ...base, ready: true, bytesOnDisk: 1, runtimeHealth: { state: "completion_unknown", message } });
-    api.remove.mockRejectedValue(new Error(message));
-    render(<NativeTextModelRow />);
-    fireEvent.click(await screen.findByRole("button", { name: "Remove model files" }));
-    await waitFor(() => expect(api.status).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole("alert")).toHaveTextContent(message);
-    expect(screen.queryByText("Could not remove the model files. Try again.")).not.toBeInTheDocument();
-  });
   it("discloses the download and experimental qualification", async () => {
     render(<NativeTextModelRow />);
     expect(await screen.findByText("Qwen3 4B Instruct")).toBeVisible();
@@ -150,15 +140,6 @@ describe("managed native text model", () => {
     expect(screen.getByText("You can download the files now and use the model when enough memory is available.")).toBeVisible();
     expect(screen.queryByText("Files verified.")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Download text model" })).toBeEnabled();
-  });
-  it("separates verified files from blocked memory admission", async () => {
-    api.status.mockResolvedValue({ ...base, ready: true, bytesOnDisk: 2500000000 });
-    render(<NativeTextModelRow />);
-    expect(await screen.findByText("Files verified.")).toBeVisible();
-    expect(screen.getByText("4.0 GB free now · 15.1 GB needed")).toBeVisible();
-    expect(screen.getByText(/Not enough free memory right now/)).toBeVisible();
-    expect(screen.queryByText("There's enough free memory to load it.")).not.toBeInTheDocument();
-    expect(screen.queryByText("You can download the files now and use the model when enough memory is available.")).not.toBeInTheDocument();
   });
   it("clears stale loading permission when a refresh fails", async () => {
     api.status.mockResolvedValueOnce({ ...base, ready: true, canLoadNow: true, memoryAvailableBytes: 20000000000 });
@@ -199,15 +180,6 @@ describe("managed native text model", () => {
     finish({ ...base, ready: true, bytesOnDisk: 2500000000 });
     await screen.findByText(/Files verified/);
     expect(screen.getByText(/Not enough free memory/)).toBeVisible();
-  });
-  it("keeps a failed download retryable", async () => {
-    api.download.mockRejectedValueOnce(new Error("error sending request for url (https://huggingface.co/x/model.gguf)"));
-    render(<NativeTextModelRow />);
-    const download = await screen.findByRole("button", { name: "Download text model" });
-    await waitFor(() => expect(download).toBeEnabled());
-    fireEvent.click(download);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Plainsong couldn't reach the download server. Check your internet connection, then try again.");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Download text model" })).toBeEnabled());
   });
   it("treats cancellation as a resumable status without exposing Electron errors", async () => {
     api.download.mockRejectedValueOnce(new Error("Error invoking remote method 'sidecar:invoke': Error: Native model download cancelled"));

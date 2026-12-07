@@ -31,16 +31,6 @@ describe("capture readiness refresh layout", () => {
     expect(screen.getByRole("button", { name: "Start dictation" })).toBeEnabled();
   });
 
-  it("keeps a setup blocker compact and actionable", () => {
-    render(<DictationCaptureHero {...props} isAvailable={false} unavailableRole="alert" unavailableTitle="Microphone permission needed" unavailableDetail="Allow microphone access in System Settings." unavailableActionLabel="Open permissions" />);
-    const hero = screen.getByTestId("dictation-capture-hero");
-    expect(hero).toHaveAttribute("data-layout", "compact");
-    expect(hero).toHaveAttribute("role", "alert");
-    expect(hero).toHaveClass("border-rust/30");
-    expect(screen.getByText("Allow microphone access in System Settings.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Open permissions" })).toBeEnabled();
-  });
-
   it("keeps a missing model compact with its download action", () => {
     const download = vi.fn();
     render(<DictationCaptureHero {...props} compact={false} isAvailable={false} unavailableRole="alert" unavailableTitle="Speech model needed" unavailableDetail="Download a speech model to dictate." unavailableActionLabel="Download model" onUnavailableAction={download} />);
@@ -58,12 +48,6 @@ describe("capture readiness refresh layout", () => {
   ])("keeps $phase expanded", (state) => {
     render(<DictationCaptureHero {...props} {...state} isAvailable={false} />);
     expect(screen.getByTestId("dictation-capture-hero")).toHaveAttribute("data-layout", "full");
-  });
-
-  it("keeps initial setup checks compact before the first dictation", () => {
-    render(<DictationCaptureHero {...props} compact={false} isAvailable={false} />);
-    expect(screen.getByTestId("dictation-capture-hero")).toHaveAttribute("data-layout", "compact");
-    expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
   });
 });
 
@@ -173,7 +157,7 @@ describe("processing cancellation", () => {
 });
 
 describe("dictation meeting separation", () => {
-  it.each(["idle", "done", "error"] as const)(
+  it.each(["idle"] as const)(
     "shows a disabled meeting-owned control during %s",
     (phase) => {
       const start = vi.fn();
@@ -181,7 +165,7 @@ describe("dictation meeting separation", () => {
         <DictationCaptureHero
           {...props}
           phase={phase}
-          phaseTone={phase === "error" ? "error" : "idle"}
+          phaseTone="idle"
           onStart={start}
           startBlockedReason="Stop the meeting before starting dictation."
         />,

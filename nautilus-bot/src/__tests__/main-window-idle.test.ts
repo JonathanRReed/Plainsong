@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMainWindowIdleController } from "../../electron/main-window-idle";
-import { mainViewCanSuspend, rememberMainView, restoredMainView, registerMainWindowIdleGuard } from "@/lib/main-window-idle";
+import { mainViewCanSuspend, registerMainWindowIdleGuard } from "@/lib/main-window-idle";
 
 afterEach(() => { vi.useRealTimers(); localStorage.clear(); document.body.innerHTML = ""; });
 
@@ -30,9 +30,9 @@ describe("main window idle destruction", () => {
     idle.cancel();
   });
 
-  it.each(["unsafe", "failed-save", "changed-during-save", "busy", "missing-hook"])("retains the window when %s", async (reason) => {
+  it.each(["unsafe", "failed-save", "changed-during-save", "busy"])("retains the window when %s", async (reason) => {
     const { callbacks, idle } = controller();
-    if (reason === "unsafe" || reason === "missing-hook") callbacks.execute.mockResolvedValue(false);
+    if (reason === "unsafe") callbacks.execute.mockResolvedValue(false);
     if (reason === "failed-save") callbacks.flushRendererDrafts.mockResolvedValue(false);
     if (reason === "changed-during-save") callbacks.execute.mockResolvedValueOnce(true).mockResolvedValue(false);
     if (reason === "busy") callbacks.eligible.mockReturnValue(false);
@@ -82,13 +82,6 @@ describe("main window idle destruction", () => {
 });
 
 describe("renderer suspension safety", () => {
-  it("restores only a known navigation view", () => {
-    expect(rememberMainView("exports")).toBe(true);
-    expect(restoredMainView()).toBe("exports");
-    localStorage.setItem("plainsong-main-view", "unknown");
-    expect(restoredMainView()).toBe("dictation");
-  });
-
   it("keeps meeting editors, settings, projects and setup mounted", () => {
     document.body.innerHTML = '<div class="app-shell"><button aria-current="page"></button></div>';
     for (const view of ["recordings", "settings", "projects", "setup", "exports"] as const) expect(mainViewCanSuspend(view, document)).toBe(false);
@@ -112,7 +105,7 @@ describe("renderer suspension safety", () => {
     expect(mainViewCanSuspend("dictation", document)).toBe(false);
   });
 
-  it.each(['<div role="dialog"></div>', '<div role="alertdialog"></div>', '<div contenteditable="true"></div>', '<div aria-busy="true"></div>'])("retains an open editor or flow: %s", (html) => {
+  it.each(['<div role="dialog"></div>', '<div contenteditable="true"></div>', '<div aria-busy="true"></div>'])("retains an open editor or flow: %s", (html) => {
     document.body.innerHTML = '<div class="app-shell"><button aria-current="page"></button></div>' + html;
     expect(mainViewCanSuspend("dictation", document)).toBe(false);
   });

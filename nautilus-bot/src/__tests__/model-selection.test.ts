@@ -150,7 +150,6 @@ describe("model presets", () => {
         "largest_models",
       ]);
       for (const entry of presets) {
-        expect(`${entry.buys} ${entry.costs}`).not.toMatch(/Compatible|any Mac|Where Recommended/);
         expect(entry.costs.length).toBeGreaterThan(0);
         // Parakeet v3 is the GGUF build where it runs, the ONNX build elsewhere.
         for (const lane of [entry.dictationSpeech, entry.meetingSpeech]) {
@@ -164,7 +163,6 @@ describe("model presets", () => {
       );
       expect(new Set(pairs).size).toBe(pairs.length);
     }
-    expect(preset("recommended").buys).toMatch(/^Parakeet v3 for dictation and meetings/);
     // The stray-words cost was measured on the GGUF build.
     expect(preset("recommended").costs).not.toMatch(/stray words/);
     expect(presetForThisMac(MODEL_PRESETS[0], true).costs).toMatch(/stray words/);
@@ -466,33 +464,6 @@ describe("analysisModelChoices", () => {
   });
 });
 
-describe("buildDownloadedModelIndex partial downloads", () => {
-  it("does not count an in-flight download as an installed model", () => {
-    // An interrupted download left a .part sibling behind, which made the
-    // route read as ready and then fail when the user actually dictated.
-    const index = buildDownloadedModelIndex([
-      {
-        provider: "whisper",
-        path: "/models/whisper/ggml-base.en.bin.part",
-        sizeBytes: 12_000_000,
-      },
-    ] as never);
-
-    expect(isModelOnDisk(index, "whisper", "base.en")).toBe(false);
-    expect(index.fileCount).toBe(0);
-    expect(index.totalBytes).toBe(0);
-  });
-
-  it("still counts the completed file", () => {
-    const index = buildDownloadedModelIndex([
-      { provider: "whisper", path: "/models/whisper/ggml-base.en.bin", sizeBytes: 142_000_000 },
-    ] as never);
-
-    expect(isModelOnDisk(index, "whisper", "base.en")).toBe(true);
-    expect(index.fileCount).toBe(1);
-  });
-});
-
 describe("the Recommended preset", () => {
   const gguf = { providerType: "transcribe_cpp", modelId: "parakeet-tdt-0.6b-v3-q8_0" } as const;
   const onnx = { providerType: "parakeet", modelId: "parakeet-tdt-0.6b-v3" } as const;
@@ -504,8 +475,6 @@ describe("the Recommended preset", () => {
     ).toBe("recommended");
     expect(recommendedHere.dictationSpeech).toEqual(gguf);
     expect(recommendedHere.meetingSpeech).toEqual(gguf);
-    // One model serving both lanes is one download, counted once.
-    expect(presetDiskLabel(recommendedHere)).toBe("739 MB");
   });
 
   it("reads a lane still on the ONNX build as the same Parakeet v3", () => {

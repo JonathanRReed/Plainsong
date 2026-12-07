@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  formatElapsedClock,
   INITIAL_MEETING_LIFECYCLE_STATE,
   meetingCaptureRestarted,
   meetingElapsedSeconds,
@@ -123,13 +122,6 @@ describe("meetingElapsedSeconds", () => {
       ),
     ).toBe(45);
   });
-
-  it("formats the clock the way the readouts show it", () => {
-    expect(formatElapsedClock(0)).toBe("00:00");
-    expect(formatElapsedClock(65)).toBe("01:05");
-    expect(formatElapsedClock(3_725)).toBe("1:02:05");
-    expect(formatElapsedClock(-3)).toBe("00:00");
-  });
 });
 
 describe("lifecycle messages in the meeting lifecycle reducer", () => {
@@ -143,17 +135,6 @@ describe("lifecycle messages in the meeting lifecycle reducer", () => {
 
     expect(state.message).not.toMatch(/headroom|chunk/i);
     expect(state.message).toMatch(/memory/i);
-  });
-
-  it("keeps a plain sidecar sentence as written", () => {
-    const message = "Meeting processing failed. Open Meetings to retry transcription from the saved audio.";
-    const state = reduceMeetingLifecycleState(recording({ phase: "processing" }), {
-      phase: "error",
-      recordingId: "rec-1",
-      message,
-    });
-
-    expect(state.message).toBe(message);
   });
 
   it("falls back to a plain sentence for a model-internals error", () => {

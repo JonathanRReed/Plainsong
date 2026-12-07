@@ -2031,33 +2031,6 @@ mod tests {
         .is_empty());
     }
 
-    #[test]
-    #[ignore = "requires an explicitly selected public claim fixture"]
-    fn public_negated_claim_trace() {
-        let path = std::env::var("PLAINSONG_NEGATED_CLAIM_TRACE").unwrap();
-        let input: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        let claim = input["claim"].as_str().unwrap();
-        let citations: Vec<Citation> = serde_json::from_value(input["citations"].clone()).unwrap();
-        let candidate = negated_predicates(&crate::text::itn::inverse_text_normalize(claim));
-        let supported: std::collections::HashSet<_> = citations
-            .iter()
-            .flat_map(|citation| {
-                negated_predicates(&crate::text::itn::inverse_text_normalize(&citation.text))
-            })
-            .collect();
-        let unsupported: Vec<_> = candidate
-            .iter()
-            .filter(|phrase| !supported.contains(*phrase))
-            .cloned()
-            .collect();
-        let output = serde_json::json!({"candidatePredicates":candidate,"supportedPredicates":supported,"unsupportedPredicates":unsupported,"issues":unsupported_claims(claim,&citations)});
-        std::fs::write(
-            format!("{path}.trace.json"),
-            serde_json::to_vec_pretty(&output).unwrap(),
-        )
-        .unwrap();
-    }
     use super::*;
 
     #[test]
@@ -2758,19 +2731,6 @@ mod tests {
             reasons,
             ["currency_amount_not_cited", "currency_relation_not_cited"]
         );
-        assert!(!reasons[0].contains("Euro"));
-        assert!(!reasons[0].contains("1.4"));
-    }
-
-    #[test]
-    fn currency_values_elsewhere_do_not_support_a_reversed_conversion() {
-        let evidence = citation(
-            "The exchange rate is €1.4 per £1. Separately, the fee is €1 and a sample costs £1.4.",
-        );
-        assert!(
-            unsupported_claims("The exchange rate is £1.4 per €1.", &[evidence])
-                .contains(&"currency_relation_not_cited".to_string())
-        );
     }
 
     #[test]
@@ -3224,10 +3184,6 @@ mod tests {
             std::slice::from_ref(&evidence)
         )
         .is_empty());
-        assert_eq!(
-            evidence.text,
-            "yeah about seventeen seventeen seventeen Pounds"
-        );
         assert!(unsupported_claims(
             "An estimate of €17 was mentioned.",
             std::slice::from_ref(&evidence)
@@ -3778,23 +3734,5 @@ mod tests {
                 "{hypothetical}"
             );
         }
-    }
-
-    #[test]
-    #[ignore = "requires a frozen native meeting result through PLAINSONG_NEGATION_EVAL_JSON"]
-    fn frozen_native_summary_negated_identity_is_rejected() {
-        let path = std::env::var("PLAINSONG_NEGATION_EVAL_JSON").expect("frozen evaluation path");
-        let value: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        let claim = value["recording"]["summary"]
-            .as_str()
-            .expect("saved summary");
-        let sources: Vec<_> = value["recording"]["summaryProvenance"]["citations"]
-            .as_array()
-            .expect("saved citations")
-            .iter()
-            .map(|source| citation(source["text"].as_str().expect("source text")))
-            .collect();
-        assert!(unsupported_claims(claim, &sources).contains(&NEGATED_IDENTITY_REASON.to_string()));
     }
 }

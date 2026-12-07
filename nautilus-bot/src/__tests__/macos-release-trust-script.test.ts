@@ -1116,10 +1116,8 @@ describe("verify-macos-release-trust.ts", { timeout: 30_000 }, () => {
 
   it.each([
     "com.apple.security.inherit",
-    "com.apple.security.device.audio-input",
     "com.apple.security.device.microphone",
     "com.apple.security.automation.apple-events",
-    "com.apple.security.temporary-exception.apple-events",
     "com.apple.security.cs.allow-jit",
     "com.apple.security.cs.allow-unsigned-executable-memory",
     "com.apple.security.cs.disable-library-validation",

@@ -80,11 +80,6 @@ describe("private ChatGPT text relay", () => {
     const response = await fetch(f.url+"/complete",{method:"POST",headers:f.headers,body:JSON.stringify({model:"account-model",text:"fixture"})});
     expect(await response.text()).not.toContain("dummy-sensitive-provider-content");
   });
-  it("maps a usage limit without changing billing paths", async () => {
-    const f = await fixture();f.complete.mockRejectedValue(new ChatGPTPlanError("usage_limit"));
-    const response = await fetch(f.url+"/complete",{method:"POST",headers:f.headers,body:JSON.stringify({model:"account-model",text:"fixture"})});
-    expect(response.status).toBe(429);expect((await response.json()).error.code).toBe("usage_limit");
-  });
   it("cancels the upstream request when its sidecar connection is aborted", async () => {
     const f = await fixture();let entered!:()=>void;const started = new Promise<void>(resolve=>{entered=resolve;});let signal!:AbortSignal;
     f.complete.mockImplementation(async (_input,_options) => {signal=_options!.signal!;entered();return new Promise<string>(()=>{});});

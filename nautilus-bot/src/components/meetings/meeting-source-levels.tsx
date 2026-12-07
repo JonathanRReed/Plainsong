@@ -13,7 +13,7 @@ const CEILING_DB = -12;
  * Map an RMS level (0 to 1) onto a 0 to 1 meter fill on a decibel scale, so
  * ordinary speech sits mid-meter instead of hugging the left edge.
  */
-export function meterFill(rms: number | null | undefined): number {
+function meterFill(rms: number | null | undefined): number {
   if (!rms || !Number.isFinite(rms) || rms <= 0) return 0;
   const db = 20 * Math.log10(rms);
   return Math.min(1, Math.max(0, (db - FLOOR_DB) / (CEILING_DB - FLOOR_DB)));

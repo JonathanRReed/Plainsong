@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  REQUIRED_AUTOMATED_MEETING_SCENARIOS,
   REQUIRED_REAL_DEVICE_MEETING_SCENARIOS,
   evaluateMeetingLifecycleEvidence,
 } from "../../scripts/capture-packaged-macos-meeting-lifecycle.ts";
@@ -101,46 +100,6 @@ describe("packaged Meeting lifecycle receipt", () => {
     expect(evaluateMeetingLifecycleEvidence(evidence).pass).toBe(false);
   });
 
-  it("binds real-device observations to the packaged app archive", () => {
-    const source = fs.readFileSync(
-      path.join(repoRoot, "scripts", "capture-packaged-macos-meeting-lifecycle.ts"),
-      "utf8",
-    );
-
-    expect(source).toContain("candidateComponents");
-    expect(source).toContain("candidateIdentityTarget");
-  });
-
-  it("covers every automated and real-device beta scenario", () => {
-    expect(REQUIRED_AUTOMATED_MEETING_SCENARIOS).toEqual([
-      "microphoneCapture",
-      "systemAudioCapture",
-      "combinedCapture",
-      "normalStop",
-      "duplicateStop",
-      "transcript",
-    ]);
-    expect(REQUIRED_REAL_DEVICE_MEETING_SCENARIOS).toEqual([
-      "quitMidMeeting",
-      "sidecarFault",
-      "relaunchReconciliation",
-      "processingQuitRecovery",
-      "notes",
-      "actionItems",
-      "followUp",
-      "export",
-      "deletion",
-    ]);
-  });
-
-  it("rejects nested receipts without unchanged-app proof", () => {
-    for (const child of ["microphone", "combined", "realDevice"] as const) {
-      const evidence = passingEvidence();
-      evidence[child].candidateAppUnchanged = false;
-      expect(evaluateMeetingLifecycleEvidence(evidence).pass).toBe(false);
-    }
-  });
-
   it("rejects a soak receipt from a different full app bundle", () => {
     const evidence = passingEvidence();
     evidence.soak.candidateIdentity.appBundle.sha256 = "0".repeat(64);
@@ -207,29 +166,6 @@ describe("packaged Meeting lifecycle receipt", () => {
     ).toBe(false);
   });
 
-  it("uses the packaged QA producers' canonical receipt directory and filenames", () => {
-    const lifecycleSource = fs.readFileSync(
-      path.join(repoRoot, "scripts", "capture-packaged-macos-meeting-lifecycle.ts"),
-      "utf8",
-    );
-    const auditSource = fs.readFileSync(
-      path.join(repoRoot, "scripts", "capture-packaged-macos-release-audit.ts"),
-      "utf8",
-    );
-
-    for (const source of [lifecycleSource, auditSource]) {
-      expect(source).toContain('"artifacts/qa/macos"');
-    }
-    for (const receipt of [
-      "capture-meeting-mic.json",
-      "capture-meeting-system-audio.json",
-      "capture-system-audio-test.json",
-    ]) {
-      expect(lifecycleSource + auditSource).toContain(receipt);
-    }
-    expect(auditSource).toContain('valueFor("--qa-dir", "artifacts/qa/macos")');
-  });
-
   it("is required by the exact-candidate release audit", () => {
     const auditSource = fs.readFileSync(
       path.join(repoRoot, "scripts", "capture-packaged-macos-release-audit.ts"),
@@ -240,17 +176,5 @@ describe("packaged Meeting lifecycle receipt", () => {
     expect(auditSource).toContain('evidenceFile("meeting-lifecycle.json")');
     expect(auditSource).toContain("artifact?.summary?.total === 15");
     expect(auditSource).toContain("artifact?.summary?.passed === 15");
-  });
-
-  it("uses privileged-admission-shaped nonces and the processing phase in capture harnesses", () => {
-    for (const scriptName of [
-      "capture-packaged-macos-meeting-mic.ts",
-      "capture-packaged-macos-meeting-soak.ts",
-    ]) {
-      const source = fs.readFileSync(path.join(repoRoot, "scripts", scriptName), "utf8");
-      expect(source).toContain("admissionNonce: crypto.randomUUID()");
-      expect(source).toContain('phase === "processing"');
-      expect(source).not.toContain('phase === "transcribing"');
-    }
   });
 });

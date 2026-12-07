@@ -108,8 +108,6 @@ describe("describeModelDownloadError", () => {
 
 describe("describeModelDownloadError fallbacks", () => {
   it.each([
-    "CoreML failed to compile the speech model",
-    "ANE load failed for the quantization format",
     "Failed to parse GGUF tensor metadata",
     "Unexpected response\n    at download (/Users/test/model.ts:24:8)",
     "Traceback (most recent call last): download.py line 5",

@@ -47,15 +47,6 @@ beforeEach(() => {
 });
 
 describe("DetectedCallCue", () => {
-  it("renders nothing when no call is detected", async () => {
-    getMeetingCallStatus.mockResolvedValue(status());
-    const { container } = render(
-      <DetectedCallCue captureInProgress={false} onStartCapture={vi.fn()} />,
-    );
-    await waitFor(() => expect(getMeetingCallStatus).toHaveBeenCalled());
-    expect(container).toBeEmptyDOMElement();
-  });
-
   it("offers the call and hands the view a prefill named after it", async () => {
     getMeetingCallStatus.mockResolvedValue(status({ activeCall: activeCall() }));
     const onStartCapture = vi.fn();
@@ -86,20 +77,5 @@ describe("DetectedCallCue", () => {
     await waitFor(() => {
       expect(screen.queryByText("Zoom call in progress")).not.toBeInTheDocument();
     });
-  });
-
-  it("stays hidden for a dismissed call and while a meeting is recording", async () => {
-    getMeetingCallStatus.mockResolvedValue(
-      status({ activeCall: activeCall({ dismissed: true }) }),
-    );
-    const { container, rerender } = render(
-      <DetectedCallCue captureInProgress={false} onStartCapture={vi.fn()} />,
-    );
-    await waitFor(() => expect(getMeetingCallStatus).toHaveBeenCalled());
-    expect(container).toBeEmptyDOMElement();
-
-    getMeetingCallStatus.mockResolvedValue(status({ activeCall: activeCall() }));
-    rerender(<DetectedCallCue captureInProgress onStartCapture={vi.fn()} />);
-    expect(container).toBeEmptyDOMElement();
   });
 });

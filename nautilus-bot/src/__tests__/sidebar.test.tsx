@@ -200,32 +200,6 @@ describe("Sidebar collapsed layout", () => {
     });
   });
 
-  it("exposes collapse and expand controls with stable labels", () => {
-    const onToggleCollapse = vi.fn();
-    const { rerender } = render(
-      <Sidebar
-        activeView="dashboard"
-        onToggleCollapse={onToggleCollapse}
-        onViewChange={vi.fn()}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Collapse sidebar" }));
-    expect(onToggleCollapse).toHaveBeenCalledTimes(1);
-
-    rerender(
-      <Sidebar
-        activeView="dashboard"
-        isCollapsed
-        onToggleCollapse={onToggleCollapse}
-        onViewChange={vi.fn()}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
-    expect(onToggleCollapse).toHaveBeenCalledTimes(2);
-  });
-
   it("opens keyboard shortcut help from the collapsed rail", async () => {
     render(
       <Sidebar
@@ -266,23 +240,6 @@ describe("Sidebar collapsed layout", () => {
     fireEvent.click(localStatus);
 
     expect(onViewChange).toHaveBeenCalledWith("settings");
-  });
-
-  it("derives privacy and shortcut labels from shared readiness settings without polling", () => {
-    render(
-      <Sidebar
-        activeView="dashboard"
-        onToggleCollapse={vi.fn()}
-        onViewChange={vi.fn()}
-      />,
-    );
-
-    expect(backendMocks.getSettings).not.toHaveBeenCalled();
-    expect(
-      screen.getByRole("button", {
-        name: /Local only\. Remote processing is disabled by policy\./,
-      }),
-    ).toBeInTheDocument();
   });
 
   it("does not claim local-only when cloud speech is permitted alongside local text models", () => {
@@ -407,59 +364,6 @@ describe("Sidebar collapsed layout", () => {
     expect(
       screen.queryByRole("button", { name: /^Setup needed\./ }),
     ).not.toBeInTheDocument();
-  });
-
-  it("surfaces the canonical blocker without cluttering a ready sidebar", () => {
-    readinessContext.productReadiness = {
-      ...readinessContext.productReadiness,
-      dictation: {
-        domain: "dictation",
-        state: "blocked",
-        cause: {
-          id: "dictation_route",
-          message: "Download the selected dictation model.",
-          action: {
-            id: "open_models",
-            label: "Review models",
-            destination: "models",
-          },
-        },
-      },
-      overall: {
-        domain: "overall",
-        state: "blocked",
-        cause: {
-          id: "dictation_route",
-          message: "Download the selected dictation model.",
-          action: {
-            id: "open_models",
-            label: "Review models",
-            destination: "models",
-          },
-        },
-      },
-    };
-    const settingsTabListener = vi.fn();
-    window.addEventListener(OPEN_SETTINGS_TAB_EVENT, settingsTabListener);
-
-    render(
-      <Sidebar
-        activeView="dashboard"
-        onToggleCollapse={vi.fn()}
-        onViewChange={vi.fn()}
-      />,
-    );
-
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Setup needed. Download the selected dictation model.",
-      }),
-    );
-    expect(
-      (settingsTabListener.mock.calls[0]?.[0] as CustomEvent).detail,
-    ).toEqual({ tab: "models" });
-
-    window.removeEventListener(OPEN_SETTINGS_TAB_EVENT, settingsTabListener);
   });
 
   it("keeps meeting audio warnings out of ready dictation but preserves them elsewhere", () => {

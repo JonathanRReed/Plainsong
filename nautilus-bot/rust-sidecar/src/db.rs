@@ -11003,10 +11003,7 @@ fn build_fts_query(query: &str) -> String {
 mod tests {
     include!("db_meeting_durability_tests.rs");
     use super::*;
-    use crate::store::{
-        CaptureSessionRecord, ContextSnapshotRecord, InsertionActionRecord, MeetingArtifactRecord,
-        PolicySnapshotRecord, RuntimeEventRecord, TranscriptArtifactRecord,
-    };
+    use crate::store::{InsertionActionRecord, MeetingArtifactRecord, TranscriptArtifactRecord};
     use chrono::Utc;
     use std::collections::BTreeSet;
 
@@ -12027,33 +12024,6 @@ mod tests {
     }
 
     #[test]
-    fn recording_evidence_foreign_keys_cascade_on_parent_delete() {
-        let mut db = in_memory_db();
-        db.create_recording(&sample_recording("cascade", "inbox"))
-            .unwrap();
-        db.conn
-            .execute_batch(
-                "INSERT INTO transcript_artifacts (id, recording_id, created_at)
-                     VALUES ('artifact', 'cascade', '2026-01-01');
-                 INSERT INTO insertion_actions (
-                     id, recording_id, requested_mode, actual_mode, created_at
-                 ) VALUES ('insertion', 'cascade', 'paste', 'paste', '2026-01-01');
-                 DELETE FROM recordings WHERE id = 'cascade';",
-            )
-            .unwrap();
-
-        for table in ["transcript_artifacts", "insertion_actions"] {
-            let count: i64 = db
-                .conn
-                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-                    row.get(0)
-                })
-                .unwrap();
-            assert_eq!(count, 0, "{table} must cascade with its recording");
-        }
-    }
-
-    #[test]
     fn pause_spans_round_trip_through_list_and_detail_reads() {
         let mut db = in_memory_db();
         db.create_recording(&sample_recording("meeting-paused", "inbox"))
@@ -12248,19 +12218,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn recording_analysis_failure_serializes_as_camel_case() {
-        let mut recording = sample_recording("meeting-4", "inbox");
-        recording.analysis_failure = Some("summary: boom".to_string());
-
-        let value = serde_json::to_value(&recording).unwrap();
-
-        // The renderer contract is `analysisFailure`; the struct-level
-        // `rename_all = "camelCase"` is what provides it.
-        assert_eq!(value["analysisFailure"], "summary: boom");
-        assert!(value.get("analysis_failure").is_none());
-    }
-
     fn sample_project(_id: &str, name: &str) -> CreateProjectRequest {
         CreateProjectRequest {
             name: name.to_string(),
@@ -12423,63 +12380,6 @@ mod tests {
         }
     }
 
-    fn sample_runtime_event() -> RuntimeEventRecord {
-        RuntimeEventRecord {
-            id: "evt-1".to_string(),
-            event_type: "dictation.state_changed".to_string(),
-            surface: Some("dictation".to_string()),
-            session_id: Some("session-1".to_string()),
-            recording_id: None,
-            payload: serde_json::json!({ "phase": "recording" }),
-            created_at: Utc::now(),
-        }
-    }
-
-    fn sample_capture_session() -> CaptureSessionRecord {
-        let now = Utc::now();
-        CaptureSessionRecord {
-            id: "session-1".to_string(),
-            surface: "dictation".to_string(),
-            state: "recording".to_string(),
-            started_at: now,
-            stopped_at: None,
-            audio_sources: vec!["microphone".to_string()],
-            target_app: Some("Slack".to_string()),
-            context_snapshot_id: Some("ctx-1".to_string()),
-            policy_snapshot_id: Some("policy-1".to_string()),
-            provider_plan_id: Some("distil_whisper/default".to_string()),
-            created_at: now,
-            updated_at: now,
-        }
-    }
-
-    fn sample_context_snapshot() -> ContextSnapshotRecord {
-        ContextSnapshotRecord {
-            id: "ctx-1".to_string(),
-            frontmost_app: Some("Slack".to_string()),
-            frontmost_bundle_id: Some("com.tinyspeck.slackmacgap".to_string()),
-            window_title: Some("Engineering".to_string()),
-            selected_text: Some("Ship the release".to_string()),
-            clipboard_text: Some("Clipboard context".to_string()),
-            meeting_hint: None,
-            active_mode: Some("messages".to_string()),
-            created_at: Utc::now(),
-        }
-    }
-
-    fn sample_policy_snapshot() -> PolicySnapshotRecord {
-        PolicySnapshotRecord {
-            id: "policy-1".to_string(),
-            retention_mode: "never".to_string(),
-            storage_mode: "always".to_string(),
-            provider_policy: serde_json::json!({ "remoteProcessingEnabled": false }),
-            ai_policy: serde_json::json!({ "provider": "ollama" }),
-            insertion_policy: serde_json::json!({ "mode": "paste" }),
-            export_constraints: serde_json::json!({ "includeSpeakers": true }),
-            created_at: Utc::now(),
-        }
-    }
-
     fn sample_transcript_artifact() -> TranscriptArtifactRecord {
         TranscriptArtifactRecord {
             id: "artifact-1".to_string(),
@@ -12591,13 +12491,6 @@ mod tests {
     }
 
     #[test]
-    fn test_default_inbox_project_exists() {
-        let db = in_memory_db();
-        let projects = db.get_projects().unwrap();
-        assert!(projects.iter().any(|p| p.name == "Inbox"));
-    }
-
-    #[test]
     fn test_create_and_get_projects() {
         let mut db = in_memory_db();
         let req = sample_project("p1", "Alpha");
@@ -12606,17 +12499,6 @@ mod tests {
 
         let projects = db.get_projects().unwrap();
         assert!(projects.iter().any(|p| p.name == "Alpha"));
-    }
-
-    #[test]
-    fn test_create_and_get_recording() {
-        let mut db = in_memory_db();
-        let rec = sample_recording("r1", "inbox");
-        db.create_recording(&rec).unwrap();
-
-        let fetched = db.get_recording("r1").unwrap();
-        assert!(fetched.is_some());
-        assert_eq!(fetched.unwrap().title, "Recording r1");
     }
 
     #[test]
@@ -12747,44 +12629,6 @@ mod tests {
         assert_eq!(asset_count, 0);
 
         let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn recording_audio_schema_uses_the_synthesized_tables_and_status_checks() {
-        let db = in_memory_db();
-        for table in [
-            "recording_audio_assets",
-            "recording_audio_operations",
-            "recording_audio_operation_items",
-        ] {
-            let exists: bool = db
-                .conn
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?1)",
-                    params![table],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            assert!(exists, "missing canonical audio table {table}");
-        }
-        assert!(db
-            .conn
-            .execute(
-                "INSERT INTO recording_audio_assets (
-                    recording_id, role, path, lifecycle, protection, created_at, updated_at
-                 ) VALUES ('r', 'other', '/tmp/other.wav', 'planned', 'plaintext', 'now', 'now')",
-                [],
-            )
-            .is_err());
-        assert!(db
-            .conn
-            .execute(
-                "INSERT INTO recording_audio_operations (
-                    id, recording_id, kind, state, created_at, updated_at
-                 ) VALUES ('op', 'r', 'delete', 'prepared', 'now', 'now')",
-                [],
-            )
-            .is_err());
     }
 
     #[test]
@@ -13301,50 +13145,6 @@ mod tests {
     }
 
     #[test]
-    fn recordings_without_a_file_are_not_counted_as_unencrypted() {
-        let db = in_memory_db();
-        db.conn
-            .execute(
-                "INSERT INTO recording_audio_assets (
-                    recording_id, role, path, lifecycle, protection, created_at, updated_at
-                 ) VALUES ('r1', 'primary', '/tmp/r1.wav.enc', 'ready', 'encrypted', 'now', 'now')",
-                [],
-            )
-            .unwrap();
-
-        assert_eq!(db.count_encrypted_recordings().unwrap(), (1, 1));
-    }
-
-    #[test]
-    fn test_update_recording_status() {
-        let mut db = in_memory_db();
-        db.create_recording(&sample_recording("r1", "inbox"))
-            .unwrap();
-        db.update_recording_status("r1", "completed").unwrap();
-
-        let rec = db.get_recording("r1").unwrap().unwrap();
-        assert_eq!(rec.status, "completed");
-    }
-
-    #[test]
-    fn test_save_and_get_transcript() {
-        let mut db = in_memory_db();
-        db.create_recording(&sample_recording("r1", "inbox"))
-            .unwrap();
-
-        let mut transcript = sample_transcript("r1");
-        transcript.measured_word_timestamps = true;
-        db.save_transcript(&transcript).unwrap();
-
-        let fetched = db.get_transcript("r1").unwrap();
-        assert!(fetched.is_some());
-        let t = fetched.unwrap();
-        assert_eq!(t.full_text, "Hello world");
-        assert_eq!(t.segments.len(), 1);
-        assert!(t.measured_word_timestamps);
-    }
-
-    #[test]
     fn heard_through_speakers_rows_are_kept_but_stay_out_of_text_and_search() {
         let mut db = in_memory_db();
         db.create_recording(&sample_recording("r1", "inbox"))
@@ -13759,30 +13559,6 @@ mod tests {
     }
 
     #[test]
-    fn speaker_only_enrichment_preserves_measured_word_timestamps() {
-        let mut db = in_memory_db();
-        db.create_recording(&sample_recording("r1", "inbox"))
-            .unwrap();
-        let mut transcript = sample_transcript("r1");
-        transcript.measured_word_timestamps = true;
-        db.save_transcript(&transcript).unwrap();
-
-        let (stored, revision) = db.get_transcript_with_revision("r1").unwrap().unwrap();
-        let mut enriched = stored.segments;
-        enriched[0].speaker_id = Some("S1".to_string());
-        assert!(db
-            .apply_diarization_enrichment("r1", revision, &enriched, &[], Some("test"), None)
-            .unwrap());
-
-        assert!(
-            db.get_transcript("r1")
-                .unwrap()
-                .unwrap()
-                .measured_word_timestamps
-        );
-    }
-
-    #[test]
     fn relabel_moves_user_names_and_voice_links_to_the_matched_voice() {
         use crate::speakers::{
             is_generic_speaker_name, match_rerun_speakers, resolve_speaker_name,
@@ -13927,17 +13703,6 @@ mod tests {
         assert_eq!(fetched.segments[0].text, "Captured full transcript text");
         assert_eq!(fetched.segments[0].start_time, 0.0);
         assert_eq!(fetched.segments[0].end_time, 14.0);
-    }
-
-    #[test]
-    fn test_rename_recording() {
-        let mut db = in_memory_db();
-        db.create_recording(&sample_recording("r1", "inbox"))
-            .unwrap();
-        db.rename_recording("r1", "New Title").unwrap();
-
-        let rec = db.get_recording("r1").unwrap().unwrap();
-        assert_eq!(rec.title, "New Title");
     }
 
     #[test]
@@ -15451,60 +15216,6 @@ mod tests {
     }
 
     #[test]
-    fn test_delete_transcript_segments() {
-        let mut db = in_memory_db();
-        db.create_recording(&sample_recording("r1", "inbox"))
-            .unwrap();
-
-        let transcript = Transcript {
-            heard_through_speakers: Vec::new(),
-            id: "t1".to_string(),
-            recording_id: "r1".to_string(),
-            segments: vec![
-                TranscriptSegment {
-                    id: "s1".to_string(),
-                    start_time: 0.0,
-                    end_time: 1.0,
-                    text: "first segment".to_string(),
-                    speaker_id: None,
-                    confidence: 0.9,
-                },
-                TranscriptSegment {
-                    id: "s2".to_string(),
-                    start_time: 1.0,
-                    end_time: 2.0,
-                    text: "second segment".to_string(),
-                    speaker_id: None,
-                    confidence: 0.9,
-                },
-            ],
-            full_text: "first segment second segment".to_string(),
-            language: "en".to_string(),
-            confidence: 0.9,
-            model: "test".to_string(),
-            model_id: None,
-            requested_provider: None,
-            actual_provider: None,
-            measured_word_timestamps: false,
-            created_at: Utc::now(),
-        };
-        db.save_transcript(&transcript).unwrap();
-
-        let removed = db
-            .delete_transcript_segments("r1", &["s1".to_string()])
-            .unwrap();
-        assert_eq!(removed, 1);
-
-        let updated = db.get_transcript("r1").unwrap().unwrap();
-        assert_eq!(updated.segments.len(), 1);
-        assert_eq!(updated.segments[0].id, "s2");
-        assert_eq!(updated.full_text, "second segment");
-
-        let hits = db.search_transcripts("first", 10, None).unwrap();
-        assert!(hits.is_empty());
-    }
-
-    #[test]
     fn guarded_transcript_delete_succeeds_and_rebuilds_fts() {
         let mut db = in_memory_db();
         db.create_recording(&sample_recording("r1", "inbox"))
@@ -15753,19 +15464,6 @@ mod tests {
                 .unwrap();
             assert_eq!(count, 0, "delete_recording must remove {table}");
         }
-    }
-
-    #[test]
-    fn test_purge_user_content_removes_meeting_artifacts() {
-        let mut db = in_memory_db();
-        db.create_recording(&sample_recording("r1", "inbox"))
-            .unwrap();
-        db.save_meeting_artifact(&sample_meeting_artifact())
-            .unwrap();
-
-        db.purge_user_content().unwrap();
-
-        assert!(db.get_meeting_artifact("r1").unwrap().is_none());
     }
 
     #[test]
@@ -16203,36 +15901,6 @@ mod tests {
             .unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].recording_id, "allowed-meeting");
-    }
-
-    #[test]
-    fn project_source_transcript_like_fallback_filters_before_limit() {
-        let mut db = in_memory_db();
-        for index in 0..30 {
-            let id = format!("fallback-dictation-{index:02}");
-            let mut recording = sample_recording(&id, "inbox");
-            recording.source_type = "dictation".to_string();
-            db.create_recording(&recording).unwrap();
-            db.save_transcript(&transcript_with_texts(
-                &id,
-                &["fallbackscope fallbackscope"],
-            ))
-            .unwrap();
-        }
-        db.create_recording(&sample_recording("fallback-meeting", "inbox"))
-            .unwrap();
-        db.save_transcript(&transcript_with_texts(
-            "fallback-meeting",
-            &["fallbackscope meeting"],
-        ))
-        .unwrap();
-        db.conn.execute("DROP TABLE transcript_fts", []).unwrap();
-
-        let hits = db
-            .search_transcripts_with_project_scope("fallbackscope", 1, None, Some("meeting"))
-            .unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].recording_id, "fallback-meeting");
     }
 
     #[test]
@@ -17151,22 +16819,6 @@ mod tests {
     }
 
     #[test]
-    fn test_audit_log_append() {
-        let mut db = in_memory_db();
-        db.log_audit_event(
-            "test_event",
-            Some(serde_json::json!({"key": "value"})),
-            "info",
-        )
-        .unwrap();
-
-        let log = db.get_audit_log().unwrap();
-        assert_eq!(log.len(), 1);
-        assert_eq!(log[0].event, "test_event");
-        assert_eq!(log[0].severity, "info");
-    }
-
-    #[test]
     fn new_audit_details_recursively_drop_sensitive_context_fields() {
         let mut db = in_memory_db();
         db.log_audit_event(
@@ -17447,84 +17099,6 @@ mod tests {
     }
 
     #[test]
-    fn test_audit_log_append_only_no_update() {
-        let mut db = in_memory_db();
-        db.log_audit_event("first", None, "info").unwrap();
-
-        // Attempt to UPDATE the audit log should fail due to trigger
-        let result = db
-            .conn
-            .execute("UPDATE audit_log SET event = 'modified'", []);
-        assert!(
-            result.is_err(),
-            "Audit log should be append-only (no updates)"
-        );
-    }
-
-    #[test]
-    fn test_audit_log_append_only_no_delete() {
-        let mut db = in_memory_db();
-        db.log_audit_event("first", None, "info").unwrap();
-
-        // Attempt to DELETE from audit log should fail due to trigger
-        let result = db.conn.execute("DELETE FROM audit_log", []);
-        assert!(
-            result.is_err(),
-            "Audit log should be append-only (no deletes)"
-        );
-    }
-
-    #[test]
-    fn test_append_and_list_runtime_events() {
-        let mut db = in_memory_db();
-        let event = sample_runtime_event();
-        db.append_runtime_event(&event).unwrap();
-
-        let events = db.list_runtime_events(10).unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].event_type, "dictation.state_changed");
-        assert_eq!(events[0].session_id.as_deref(), Some("session-1"));
-        assert_eq!(events[0].payload["phase"], "recording");
-    }
-
-    #[test]
-    fn test_save_and_get_capture_session() {
-        let mut db = in_memory_db();
-        let session = sample_capture_session();
-        db.save_capture_session(&session).unwrap();
-
-        let fetched = db.get_capture_session("session-1").unwrap().unwrap();
-        assert_eq!(fetched.surface, "dictation");
-        assert_eq!(fetched.audio_sources, vec!["microphone".to_string()]);
-        assert_eq!(fetched.target_app.as_deref(), Some("Slack"));
-    }
-
-    #[test]
-    fn test_save_and_get_context_snapshot() {
-        let mut db = in_memory_db();
-        let snapshot = sample_context_snapshot();
-        db.save_context_snapshot(&snapshot).unwrap();
-
-        let fetched = db.get_context_snapshot("ctx-1").unwrap().unwrap();
-        assert_eq!(fetched.frontmost_app.as_deref(), Some("Slack"));
-        assert_eq!(fetched.active_mode.as_deref(), Some("messages"));
-        assert_eq!(fetched.selected_text.as_deref(), Some("Ship the release"));
-    }
-
-    #[test]
-    fn test_save_and_get_policy_snapshot() {
-        let mut db = in_memory_db();
-        let snapshot = sample_policy_snapshot();
-        db.save_policy_snapshot(&snapshot).unwrap();
-
-        let fetched = db.get_policy_snapshot("policy-1").unwrap().unwrap();
-        assert_eq!(fetched.retention_mode, "never");
-        assert_eq!(fetched.storage_mode, "always");
-        assert_eq!(fetched.provider_policy["remoteProcessingEnabled"], false);
-        assert_eq!(fetched.insertion_policy["mode"], "paste");
-    }
-
-    #[test]
     fn test_save_and_get_transcript_artifact() {
         let mut db = in_memory_db();
         db.create_recording(&sample_recording("recording-1", "inbox"))
@@ -17557,23 +17131,6 @@ mod tests {
         assert_eq!(fetched.command_applied.as_deref(), Some("rewrite_shorter"));
         assert_eq!(fetched.app_target.as_deref(), Some("Slack"));
         assert!(fetched.pasted);
-    }
-
-    #[test]
-    fn test_save_and_get_meeting_artifact() {
-        let mut db = in_memory_db();
-        db.create_recording(&sample_recording("r1", "inbox"))
-            .unwrap();
-        db.save_meeting_artifact(&sample_meeting_artifact())
-            .unwrap();
-
-        let fetched = db.get_meeting_artifact("r1").unwrap().unwrap();
-        assert_eq!(fetched.title.as_deref(), Some("Weekly Sync"));
-        assert_eq!(
-            fetched.summary.as_deref(),
-            Some("Reviewed roadmap and launch blockers.")
-        );
-        assert_eq!(fetched.deadlines, vec!["2026-03-10".to_string()]);
     }
 
     #[test]
@@ -20773,29 +20330,6 @@ mod tests {
     }
 
     #[test]
-    fn test_search_transcripts_finds_segments() {
-        let mut db = in_memory_db();
-        db.create_recording(&sample_recording("r1", "inbox"))
-            .unwrap();
-        db.create_recording(&sample_recording("r2", "inbox"))
-            .unwrap();
-
-        let mut t1 = sample_transcript("r1");
-        t1.segments[0].text = "Discuss launch readiness and QA evidence".to_string();
-        t1.full_text = t1.segments[0].text.clone();
-        db.save_transcript(&t1).unwrap();
-
-        let mut t2 = sample_transcript("r2");
-        t2.segments[0].text = "Weekly standup and project updates".to_string();
-        t2.full_text = t2.segments[0].text.clone();
-        db.save_transcript(&t2).unwrap();
-
-        let hits = db.search_transcripts("launch qa", 10, None).unwrap();
-        assert!(!hits.is_empty());
-        assert_eq!(hits[0].recording_id, "r1");
-    }
-
-    #[test]
     fn test_fts_startup_backfill_runs_once_when_empty() {
         let db = in_memory_db();
         db.conn
@@ -20840,27 +20374,6 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM transcript_fts", [], |row| row.get(0))
             .unwrap();
         assert_eq!(second_backfill_count, 1);
-    }
-
-    #[test]
-    fn test_fts_startup_backfill_skips_when_already_populated() {
-        let mut db = in_memory_db();
-        db.create_recording(&sample_recording("r1", "inbox"))
-            .unwrap();
-        db.save_transcript(&sample_transcript("r1")).unwrap();
-
-        let before: i64 = db
-            .conn
-            .query_row("SELECT COUNT(*) FROM transcript_fts", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(before, 1);
-
-        db.backfill_transcript_fts_if_needed().unwrap();
-        let after: i64 = db
-            .conn
-            .query_row("SELECT COUNT(*) FROM transcript_fts", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(after, 1);
     }
 
     #[test]

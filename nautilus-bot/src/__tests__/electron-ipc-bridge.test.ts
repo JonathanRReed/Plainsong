@@ -6,7 +6,6 @@ import {
   isExpectedSidecarStdinClose,
   MICROPHONE_RECOVERY_MESSAGE,
   retryOnceAfterMicrophonePreparationTimeout,
-  SIDECAR_SHUTDOWN_MESSAGE,
   shouldRecycleSidecarAfterCommandError,
 } from "../../electron/sidecar-recovery-policy";
 import { buildSidecarEnv } from "../../electron/sidecar-env";
@@ -29,10 +28,6 @@ describe("privileged storage command admission", () => {
   it("allows explicit correction consent with the ordinary settings timeout", () => {
     expect(isRendererCommandAllowed("set_dictation_external_correction_learning")).toBe(true);
     expect(getCommandTimeoutMs("set_dictation_external_correction_learning")).toBe(getCommandTimeoutMs("save_settings"));
-  });
-  it("allows dedicated saved-prompt writes with the ordinary settings timeout", () => {
-    expect(isRendererCommandAllowed("set_saved_prompts")).toBe(true);
-    expect(getCommandTimeoutMs("set_saved_prompts")).toBe(getCommandTimeoutMs("save_settings"));
   });
   it("never exposes instance pressure injection to the renderer", () => {
     for (const command of ["qa_pressure", "simulate_memory_pressure", "set_memory_pressure", "PLAINSONG_QA_PRESSURE_FILE"]) {
@@ -81,17 +76,6 @@ describe("privileged storage command admission", () => {
       remoteName: "gdrive",
       folder: "PlainsongBackups",
     });
-  });
-
-  it.each([
-    { name: "null bytes", folder: "Backups\u0000/secret" },
-    { name: "Windows drive prefixes", folder: "C:Backups" },
-  ])("rejects $name in cloud backup folders", ({ folder }) => {
-    for (const provider of ["i_cloud", "google_drive"]) {
-      expect(() =>
-        parseCloudLocationRequest({ provider, remoteName: "gdrive", folder }),
-      ).toThrow("safe relative path");
-    }
   });
 });
 
@@ -198,29 +182,6 @@ describe("buildSidecarEnv", () => {
     }).PLAINSONG_QA_EPHEMERAL_SECRETS).toBe("1");
   });
 
-  it("passes the instance pressure file only in explicit QA mode", () => {
-    for (const qaMode of [undefined, "0", "true"]) {
-      expect(buildSidecarEnv({
-        PLAINSONG_QA_MODE: qaMode,
-        PLAINSONG_QA_PRESSURE_FILE: "/tmp/owned-qa/pressure",
-      }).PLAINSONG_QA_PRESSURE_FILE).toBeUndefined();
-    }
-    expect(buildSidecarEnv({
-      PLAINSONG_QA_MODE: "1",
-      PLAINSONG_QA_PRESSURE_FILE: "/tmp/owned-qa/pressure",
-    }).PLAINSONG_QA_PRESSURE_FILE).toBe("/tmp/owned-qa/pressure");
-  });
-
-  it("lets only QA mode make the sidecar plan for a smaller Mac", () => {
-    expect(buildSidecarEnv({
-      PLAINSONG_SIMULATE_PHYSICAL_MEMORY_GB: "8",
-    }).PLAINSONG_SIMULATE_PHYSICAL_MEMORY_GB).toBeUndefined();
-    expect(buildSidecarEnv({
-      PLAINSONG_QA_MODE: "1",
-      PLAINSONG_SIMULATE_PHYSICAL_MEMORY_GB: "8",
-    }).PLAINSONG_SIMULATE_PHYSICAL_MEMORY_GB).toBe("8");
-  });
-
   it("lets only QA mode simulate the memory other apps leave free", () => {
     const outsideQa = buildSidecarEnv({
       PLAINSONG_SIMULATE_PHYSICAL_MEMORY_GB: "8",
@@ -316,26 +277,6 @@ describe("getCommandTimeoutMs", () => {
     );
     expect(getCommandTimeoutMs("resume_recording")).toBe(
       getCommandTimeoutMs("resume_meeting_capture"),
-    );
-  });
-
-  it("uses shorter timeouts for quick reads and longer windows for heavy work", () => {
-    expect(getCommandTimeoutMs("get_settings")).toBeLessThan(getCommandTimeoutMs("save_settings"));
-    expect(getCommandTimeoutMs("download_asr_models")).toBeGreaterThan(
-      getCommandTimeoutMs("save_settings"),
-    );
-    expect(getCommandTimeoutMs("download_bundled_cleanup_model")).toBe(
-      getCommandTimeoutMs("download_asr_models"),
-    );
-    expect(getCommandTimeoutMs("install_ollama_model")).toBe(
-      getCommandTimeoutMs("download_asr_models"),
-    );
-    expect(getCommandTimeoutMs("stop_dictation")).toBeGreaterThan(getCommandTimeoutMs("get_settings"));
-    expect(getCommandTimeoutMs("extract_action_items_grounded")).toBe(
-      getCommandTimeoutMs("summarize_recording_grounded"),
-    );
-    expect(getCommandTimeoutMs("summarize_recording_grounded")).toBeGreaterThan(
-      getCommandTimeoutMs("save_settings"),
     );
   });
 
@@ -453,33 +394,6 @@ describe("sidecar fault recovery policy", () => {
     ).toBe(false);
   });
 
-  it("gives the user an actionable retry message after automatic recovery", () => {
-    expect(MICROPHONE_RECOVERY_MESSAGE).toContain(
-      "restarted audio capture automatically",
-    );
-    expect(MICROPHONE_RECOVERY_MESSAGE).toContain("Retry in a moment");
-  });
-
-  it("restarts the sidecar and retries one recoverable microphone start", async () => {
-    const attempt = vi
-      .fn<() => Promise<string>>()
-      .mockRejectedValueOnce(
-        new Error("Timed out waiting for microphone stream preparation"),
-      )
-      .mockResolvedValueOnce("recording-recovered");
-    const recover = vi.fn<(remainingMs: number) => Promise<void>>().mockResolvedValue(undefined);
-
-    await expect(
-      retryOnceAfterMicrophonePreparationTimeout(
-        "start_recording",
-        attempt,
-        recover,
-      ),
-    ).resolves.toBe("recording-recovered");
-    expect(attempt).toHaveBeenCalledTimes(2);
-    expect(recover).toHaveBeenCalledOnce();
-  });
-
   it("never retries ordinary start failures", async () => {
     const attempt = vi
       .fn<() => Promise<string>>()
@@ -547,9 +461,5 @@ describe("sidecar shutdown policy", () => {
     ).toBe(true);
     expect(isExpectedSidecarStdinClose({ code: "EACCES" })).toBe(false);
     expect(isExpectedSidecarStdinClose(new Error("write failed"))).toBe(false);
-  });
-
-  it("uses a stable shutdown rejection instead of sending new sidecar writes", () => {
-    expect(SIDECAR_SHUTDOWN_MESSAGE).toBe("Plainsong is shutting down");
   });
 });

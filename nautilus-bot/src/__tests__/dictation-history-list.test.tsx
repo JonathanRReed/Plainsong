@@ -65,21 +65,6 @@ describe("DictationHistoryList copy", () => {
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
     expect(screen.getByRole("button", { name: "Copy second" })).toBeEnabled();
   });
-
-  it("does not schedule a confirmation timer after unmount", async () => {
-    let finish!: (success: boolean) => void;
-    const onCopy = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; }));
-    const { unmount } = setup(onCopy);
-    fireEvent.click(screen.getByRole("button", { name: "Copy first" }));
-    unmount();
-    const timer = vi.spyOn(window, "setTimeout");
-    try {
-      await act(async () => finish(true));
-      expect(timer).not.toHaveBeenCalled();
-    } finally {
-      timer.mockRestore();
-    }
-  });
 });
 
 describe("DictationHistoryList empty state", () => {

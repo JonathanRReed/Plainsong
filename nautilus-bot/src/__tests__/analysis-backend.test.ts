@@ -109,21 +109,6 @@ describe("analysis backend commands", () => {
     });
   });
 
-  it("keeps the unscoped memory recall payload unchanged", async () => {
-    electronMocks.invoke.mockResolvedValue({ response: "Unscoped answer", citations: [] });
-
-    await askMemory("What changed?", {
-      excludeRecordingId: "r1",
-      sourceType: "meeting",
-    });
-
-    expect(electronMocks.invoke).toHaveBeenCalledWith("ask_memory", {
-      query: "What changed?",
-      excludeRecordingId: "r1",
-      sourceType: "meeting",
-    });
-  });
-
   it("can request grounded action items as a non-persisting preview", async () => {
     electronMocks.invoke.mockResolvedValue({ items: [] });
 

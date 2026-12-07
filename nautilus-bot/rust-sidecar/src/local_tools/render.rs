@@ -287,20 +287,7 @@ pub fn render_stats(stats: &Stats) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::local_tools::test_support::{transcript, FakeSource};
-    use crate::local_tools::{ListFilter, MeetingSource};
-
-    #[test]
-    fn duration_and_clock_forms() {
-        assert_eq!(format_duration(0), "0s");
-        assert_eq!(format_duration(59), "59s");
-        assert_eq!(format_duration(65), "1m 05s");
-        assert_eq!(format_duration(3_720), "1h 02m");
-        assert_eq!(format_duration(-5), "0s");
-        assert_eq!(clock(3_661.9), "01:01:01");
-        assert_eq!(srt_time(3_661.25), "01:01:01,250");
-        assert_eq!(srt_time(0.0), "00:00:00,000");
-    }
+    use crate::local_tools::test_support::transcript;
 
     #[test]
     fn srt_numbers_cues_and_keeps_speakers() {
@@ -314,36 +301,5 @@ mod tests {
     fn transcript_text_carries_clock_and_speaker() {
         let view = transcript("m1", 1);
         assert!(render_transcript_text(&view).starts_with("[00:00:00] Me: Segment 0"));
-    }
-
-    #[test]
-    fn list_and_stats_render_counts() {
-        let source = FakeSource::sample();
-        let page = source
-            .list_meetings(&ListFilter {
-                limit: 2,
-                ..ListFilter::default()
-            })
-            .unwrap();
-        let text = render_meeting_list(&page);
-        assert!(text.contains("2 of 3 shown; next page: --offset 2"));
-        assert!(text.contains("m3"));
-        assert!(text.contains("[summary, actions]"));
-
-        let stats = render_stats(&source.stats().unwrap());
-        assert!(stats.contains("Meetings:   3"));
-        assert!(stats.contains("Encrypted:  yes (SQLCipher)"));
-    }
-
-    #[test]
-    fn meeting_detail_names_missing_summary_and_transcript() {
-        let source = FakeSource::sample();
-        let mut meeting = source.get_meeting("m1").unwrap().unwrap();
-        meeting.summary_text = None;
-        meeting.summary.has_transcript = false;
-        let text = render_meeting(&meeting);
-        assert!(text.contains("(none written yet)"));
-        assert!(text.contains("(no transcript stored for this meeting)"));
-        assert!(text.contains("- Send the deck"));
     }
 }

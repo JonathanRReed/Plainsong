@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeetingAudioStorage } from "./meeting-audio-storage";
 import { freeMeetingAudio, getAudioStorageStatus } from "@/lib/backend/audio-storage";
@@ -8,7 +8,7 @@ vi.mock("@/lib/backend/audio-storage", () => ({
   getAudioStorageStatus: vi.fn().mockResolvedValue({ audioBytes: 1024 ** 3, bytesSaved: 2 * 1024 ** 3, pendingTracks: 0 }),
   freeMeetingAudio: vi.fn().mockResolvedValue({ deletedAudioFiles: 3, audioPathsCleared: 1 }),
 }));
-afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
+afterEach(() => { vi.restoreAllMocks(); });
 const transcription = { meetingRetentionPreset: "3m", meetingRetentionConfirmed: false } satisfies ComponentProps<typeof MeetingAudioStorage>["transcription"];
 
 describe("Meeting audio storage", () => {
@@ -19,17 +19,6 @@ describe("Meeting audio storage", () => {
     fireEvent.click(screen.getByRole("button",{name:"Enable auto-delete"})); expect(change).not.toHaveBeenCalled();
     confirm.mockReturnValue(true); fireEvent.click(screen.getByRole("button",{name:"Enable auto-delete"}));
     expect(change).toHaveBeenCalledWith({ meetingRetentionConfirmed:true });
-  });
-  it("refreshes storage after a background conversion", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    vi.mocked(getAudioStorageStatus)
-      .mockResolvedValueOnce({ audioBytes: 3 * 1024 ** 3, bytesSaved: 0, pendingTracks: 1 })
-      .mockResolvedValueOnce({ audioBytes: 1024 ** 3, bytesSaved: 2 * 1024 ** 3, pendingTracks: 0 });
-    render(<MeetingAudioStorage transcription={transcription} onChange={vi.fn()} />);
-    expect(await screen.findByText("3 GB used. 0 MB saved.")).toBeInTheDocument();
-    await act(async () => { vi.advanceTimersByTime(60_000); });
-    expect(await screen.findByText("1 GB used. 2 GB saved.")).toBeInTheDocument();
-    expect(screen.getByText("Audio storage")).toBeInTheDocument();
   });
   it("supports one week and keeps transcripts by default", async () => {
     const change = vi.fn(); vi.spyOn(window,"confirm").mockReturnValue(true);

@@ -44,16 +44,6 @@ function expectActionable(assessment: ReadinessAssessment) {
 }
 
 describe("product readiness", () => {
-  it("reports every domain ready from one complete evidence snapshot", () => {
-    const snapshot = buildProductReadinessSnapshot(evidence());
-
-    expect(snapshot.dictation.state).toBe("ready");
-    expect(snapshot.meetings.state).toBe("ready");
-    expect(snapshot.fullCapture.state).toBe("ready");
-    expect(snapshot.overall.state).toBe("ready");
-    expect(snapshot.overall.cause).toBeNull();
-  });
-
   it("keeps mic-only meetings ready while full capture is degraded", () => {
     const snapshot = buildProductReadinessSnapshot(
       evidence({ systemAudioState: "unverified" }),

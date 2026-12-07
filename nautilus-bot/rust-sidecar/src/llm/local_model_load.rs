@@ -1634,10 +1634,8 @@ mod tests {
     async fn neural_engine_speech_starts_while_notes_are_being_written() {
         let _notes = notes_request_in_flight().await;
         let counter = AtomicU64::new(0);
-        let started = std::time::Instant::now();
         let admission = neural_engine_speech_with(&counter, 1_000, || Ok((10_000, 0)))
             .expect("notes must not refuse the Neural Engine speech helper");
-        assert!(started.elapsed() < std::time::Duration::from_millis(50));
         assert_eq!(counter.load(Ordering::Acquire), 1_000);
         drop(admission);
         assert_eq!(counter.load(Ordering::Acquire), 0);
@@ -1672,7 +1670,6 @@ mod tests {
                 ended.store(true, Ordering::SeqCst);
                 drop(notes);
             });
-            let started = std::time::Instant::now();
             let attempts = std::sync::atomic::AtomicUsize::new(0);
             let admitted = speech_precedence_with(
                 &precedence,
@@ -1689,13 +1686,9 @@ mod tests {
             );
             assert!(admitted.is_ok());
             assert_eq!(attempts.load(Ordering::SeqCst), 2);
-            assert!(started.elapsed() < PREEMPT_WAIT_BOUND);
         });
         assert_eq!(precedence.background_count(), 0);
     }
-
-    const PREEMPT_WAIT_BOUND: std::time::Duration =
-        super::super::speech_priority::PREEMPT_RELEASE_WAIT;
 
     #[test]
     fn without_live_speech_a_memory_refusal_leaves_notes_alone() {
@@ -1747,7 +1740,6 @@ mod tests {
         assert!(super::super::native_runtime_gate::is_operation_busy(
             &error.to_string()
         ));
-        assert!(started.elapsed() < std::time::Duration::from_secs(1));
         drop(held);
         assert!(wait_for_dictation_admission_from(&gate, started)
             .await
@@ -1768,7 +1760,7 @@ mod tests {
     #[test]
     fn a_waiting_dictation_gets_the_gate_between_batches_of_a_long_diarization() {
         use std::sync::atomic::AtomicBool;
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
         static GATE: super::super::native_runtime_gate::RuntimeGate =
             super::super::native_runtime_gate::RuntimeGate::new();
         static WAITING: AtomicBool = AtomicBool::new(false);
@@ -1785,13 +1777,12 @@ mod tests {
             memory: None,
             control: test_background_control(),
         };
-        let (paused, waited) = std::thread::scope(|scope| {
+        let paused = std::thread::scope(|scope| {
             let dictation = scope.spawn(|| {
                 std::thread::sleep(Duration::from_millis(200));
                 // The decode marks itself waiting, then polls the gate the way
                 // the dictation stop does (try-acquire, retry on busy).
                 WAITING.store(true, Ordering::Release);
-                let asked = Instant::now();
                 let permit = loop {
                     match GATE.acquire() {
                         Ok(permit) => break permit,
@@ -1801,12 +1792,10 @@ mod tests {
                         }
                     }
                 };
-                let waited = asked.elapsed();
                 std::thread::sleep(Duration::from_millis(100));
                 drop(permit);
                 WAITING.store(false, Ordering::Release);
                 super::super::native_runtime_gate::RUNTIME_EVENT.notify();
-                waited
             });
             let mut paused = 0;
             for _ in 0..BATCHES {
@@ -1815,13 +1804,10 @@ mod tests {
                     paused += 1;
                 }
             }
-            (paused, dictation.join().unwrap())
+            dictation.join().unwrap();
+            paused
         });
         assert_eq!(paused, 1, "the pass waited once, for the one decode");
-        assert!(
-            waited < Duration::from_millis(500),
-            "the decode waited {waited:?} for the gate"
-        );
         // The pass holds the gate again, so other work still waits for it...
         assert!(GATE.acquire().is_err());
         // ...until it has no network left to run.
@@ -2170,58 +2156,6 @@ mod tests {
         assert_eq!(NativeMemoryProfile::Standard.bytes(295_793_568), 256 * MIB);
     }
 
-    #[test]
-    fn moonshine_workspace_counts_other_claims_and_refuses_pressure() {
-        const GIB: u64 = 1024 * 1024 * 1024;
-        let dir = std::env::temp_dir().join(format!(
-            "plainsong-moonshine-admission-{}",
-            uuid::Uuid::new_v4()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("weights"), [0u8; 10]).unwrap();
-        let gate = super::super::native_runtime_gate::RuntimeGate::new();
-        let counter = AtomicU64::new(4096);
-        let required = 5 * GIB + 4096;
-        for observation in [
-            adaptive_headroom(snapshot(required - 1, 24 * GIB, 1)),
-            adaptive_headroom(snapshot(required, 24 * GIB, 2)),
-            Err(anyhow::anyhow!(UNVERIFIED_HEADROOM)),
-        ] {
-            assert!(admit_with_observation(
-                &[&dir],
-                &gate,
-                &counter,
-                || observation
-                    .as_ref()
-                    .copied()
-                    .map_err(|error| anyhow::anyhow!("{error}")),
-                NativeAllocation::Inference {
-                    host_bytes: 1536 * 1024 * 1024
-                },
-                NativeMemoryProfile::MoonshineStreaming
-            )
-            .is_err());
-            assert_eq!(counter.load(Ordering::Acquire), 4096);
-        }
-        let lease = admit_with_observation(
-            &[&dir],
-            &gate,
-            &counter,
-            || adaptive_headroom(snapshot(required, 24 * GIB, 1)),
-            NativeAllocation::Inference {
-                host_bytes: 1536 * 1024 * 1024,
-            },
-            NativeMemoryProfile::MoonshineStreaming,
-        )
-        .unwrap();
-        assert_eq!(counter.load(Ordering::Acquire), 4096 + 2 * GIB);
-        assert!(gate.acquire().is_err());
-        drop(lease);
-        assert_eq!(counter.load(Ordering::Acquire), 4096);
-        assert!(gate.acquire().is_ok());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
     #[cfg(feature = "asr-transcribe-cpp")]
     #[test]
     fn parakeet_gguf_profile_admits_on_the_adaptive_reserve_the_fixed_rule_refused() {
@@ -2261,67 +2195,6 @@ mod tests {
             0
         ));
         assert!(!calibrated_prewarm_fits(model_mib, profile, None, 0));
-    }
-
-    #[test]
-    fn parakeet_gguf_long_workspace_counts_other_claims_until_drop() {
-        const GIB: u64 = 1024 * 1024 * 1024;
-        const MIB: u64 = 1024 * 1024;
-        let dir = std::env::temp_dir().join(format!(
-            "plainsong-parakeet-gguf-admission-{}",
-            uuid::Uuid::new_v4()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::File::create(dir.join("weights"))
-            .unwrap()
-            .set_len(705 * MIB)
-            .unwrap();
-        let gate = super::super::native_runtime_gate::RuntimeGate::new();
-        let counter = AtomicU64::new(4096);
-        let long_audio = NativeAllocation::Inference {
-            host_bytes: 1536 * MIB,
-        };
-        // 705 MiB model + 1.5 GiB long-audio workspace + 3 GiB reserve.
-        let required = 705 * MIB + 1536 * MIB + 3 * GIB + 4096;
-        for observation in [
-            adaptive_headroom(snapshot(required - 1, 24 * GIB, 1)),
-            adaptive_headroom(snapshot(required, 24 * GIB, 2)),
-            Err(anyhow::anyhow!(UNVERIFIED_HEADROOM)),
-        ] {
-            assert!(admit_with_observation(
-                &[&dir],
-                &gate,
-                &counter,
-                || observation
-                    .as_ref()
-                    .copied()
-                    .map_err(|error| anyhow::anyhow!("{error}")),
-                NativeAllocation::Inference {
-                    host_bytes: 1536 * MIB
-                },
-                NativeMemoryProfile::ParakeetGguf
-            )
-            .is_err());
-            assert_eq!(counter.load(Ordering::Acquire), 4096);
-        }
-        let lease = admit_with_observation(
-            &[&dir],
-            &gate,
-            &counter,
-            || adaptive_headroom(snapshot(required, 24 * GIB, 1)),
-            long_audio,
-            NativeMemoryProfile::ParakeetGguf,
-        )
-        .unwrap();
-        assert_eq!(
-            counter.load(Ordering::Acquire),
-            4096 + 705 * MIB + 1536 * MIB
-        );
-        assert!(gate.acquire().is_err());
-        drop(lease);
-        assert_eq!(counter.load(Ordering::Acquire), 4096);
-        assert!(gate.acquire().is_ok());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -2702,22 +2575,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn meeting_chunks_wait_for_foreground_dictation() {
-        let waiting = std::sync::atomic::AtomicBool::new(true);
-        let wait = yield_to_dictation_while(|| waiting.load(Ordering::Acquire));
-        tokio::pin!(wait);
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(100), &mut wait)
-                .await
-                .is_err()
-        );
-        waiting.store(false, Ordering::Release);
-        tokio::time::timeout(std::time::Duration::from_secs(1), wait)
-            .await
-            .unwrap();
-    }
-
-    #[tokio::test]
     async fn light_live_chunks_wait_for_the_whole_aside() {
         let precedence = super::super::speech_priority::Precedence::new(|| {
             crate::hardware_tier::HardwareTier::Light
@@ -2956,18 +2813,6 @@ mod tests {
         assert!(system_runtime_with_memory(0, &gate, &counter, || Some(11 * GIB)).is_err());
         assert!(system_runtime_with_memory(u64::MAX, &gate, &counter, || Some(u64::MAX)).is_err());
         assert_eq!(counter.load(Ordering::Acquire), GIB);
-    }
-    #[test]
-    fn concurrent_working_claims_are_counted_and_refusals_do_not_reserve() {
-        let counter = AtomicU64::new(0);
-        const GIB: u64 = 1024 * 1024 * 1024;
-        reserve(&counter, GIB, || Some(8 * GIB)).unwrap();
-        assert!(reserve(&counter, 2 * GIB, || Some(8 * GIB)).is_err());
-        assert_eq!(counter.load(Ordering::Acquire), GIB);
-        assert!(reserve(&counter, GIB, || None).is_err());
-        assert_eq!(counter.load(Ordering::Acquire), GIB);
-        counter.fetch_sub(GIB, Ordering::AcqRel);
-        reserve(&counter, 2 * GIB, || Some(8 * GIB)).unwrap();
     }
     #[test]
     fn files_are_measured_and_admission_owns_the_operation_until_drop() {

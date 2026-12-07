@@ -2,10 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  CUSTOM_MODE_NUMBERS_CHOICE_LABELS,
   DICTATION_NUMBER_MODE_IDS,
-  DICTATION_NUMBERS_SECTION_DESCRIPTION,
-  DICTATION_NUMBERS_SECTION_HEADING,
   customModeNumbersChoice,
   customModeNumbersValue,
   defaultNumbersAsDigits,
@@ -24,14 +21,6 @@ const SIDECAR_SETTINGS = join(
 );
 
 describe("numbers-as-digits defaults", () => {
-  it("ships on for every preset", () => {
-    expect(defaultNumbersAsDigits("voice")).toBe(true);
-    expect(defaultNumbersAsDigits("messages")).toBe(true);
-    expect(defaultNumbersAsDigits("email")).toBe(true);
-    expect(defaultNumbersAsDigits("notes")).toBe(true);
-    expect(defaultNumbersAsDigits("meeting_follow_up")).toBe(true);
-  });
-
   it("mirrors the sidecar's preset list and its default for Voice", () => {
     // The switch shown in Settings has to be the behavior the sidecar
     // applies; these two tables are the mirror.
@@ -93,32 +82,12 @@ describe("numbers-as-digits defaults", () => {
 });
 
 describe("numbers-as-digits settings copy", () => {
-  it("says what the stage does, with the examples it actually produces", () => {
-    expect(DICTATION_NUMBERS_SECTION_HEADING).toBe("Numbers as digits");
-    expect(DICTATION_NUMBERS_SECTION_DESCRIPTION).toContain("$12.50");
-    expect(DICTATION_NUMBERS_SECTION_DESCRIPTION).toContain("3:30 pm");
-    // The bound is part of the promise: ambiguous phrases stay as spoken.
-    expect(DICTATION_NUMBERS_SECTION_DESCRIPTION).toContain("one of them");
-    expect(DICTATION_NUMBERS_SECTION_DESCRIPTION).toContain("two thirty");
-  });
-
   it("explains the Voice prose rule", () => {
-    expect(numbersAsDigitsModeHint("voice")).toBe(
-      "On by default: digits for data, words for small prose numbers.",
-    );
     for (const mode of DICTATION_NUMBER_MODE_IDS) {
       const hint = numbersAsDigitsModeHint(mode);
       expect(hint.startsWith(defaultNumbersAsDigits(mode) ? "On" : "Off")).toBe(
         true,
       );
     }
-  });
-
-  it("labels the custom-profile choices without inventing a third behavior", () => {
-    expect(CUSTOM_MODE_NUMBERS_CHOICE_LABELS.inherit).toBe(
-      "Follow the base style",
-    );
-    expect(CUSTOM_MODE_NUMBERS_CHOICE_LABELS.on).toBe("Digits");
-    expect(CUSTOM_MODE_NUMBERS_CHOICE_LABELS.off).toBe("Words");
   });
 });

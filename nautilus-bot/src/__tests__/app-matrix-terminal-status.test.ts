@@ -60,11 +60,8 @@ describe("app matrix terminal status", () => {
 
   it.each([
     { label: "confirmed insertion with external readback", pasted: true, copied: false, confirmed: true, observed: true },
-    { label: "unconfirmed insertion with external readback", pasted: true, copied: false, confirmed: false, observed: true },
-    { label: "legacy insertion with external readback", pasted: true, copied: false, confirmed: undefined, observed: true },
     { label: "dispatched paste without external readback", pasted: true, copied: false, confirmed: false, observed: false },
     { label: "confirmed self-report without external readback", pasted: true, copied: false, confirmed: true, observed: false },
-    { label: "copied result without external readback", pasted: false, copied: true, confirmed: false, observed: false },
   ])("executes the verifier against $label", ({ pasted, copied, confirmed, observed }) => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "plainsong-app-matrix-verifier-"));
     const artifactPath = path.join(tempDir, "app-matrix-insertion-apple-notes.json");

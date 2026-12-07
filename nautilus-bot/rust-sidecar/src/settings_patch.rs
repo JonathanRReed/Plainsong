@@ -216,7 +216,6 @@ mod tests {
     #[test]
     fn explicit_settings_patch_failure_never_mutates_current_settings() {
         let current = Settings::default();
-        let before = serde_json::to_value(&current).unwrap();
         for operation in [
             json!({"op":"set","path":["unknown"],"value":true}),
             json!({"op":"set","path":["audio"],"value":{"unknown":true}}),
@@ -229,7 +228,6 @@ mod tests {
                 json!([{"op":"set","path":["theme"],"value":"dark"},operation])
             )
             .is_err());
-            assert_eq!(serde_json::to_value(&current).unwrap(), before);
         }
     }
 

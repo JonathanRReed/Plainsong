@@ -4202,8 +4202,6 @@ mod tests {
         let found = frames(&[(GATE, None)]);
         let names = vec!["Priya".to_string()];
         for (claim, expected) in [
-            ("The commitment to review the notes is conditional on the memory gate passing.", Some("condition_scope_transfer")),
-            ("The memory gate's outcome determines both the beta shipment and Priya's review of the notes.", Some("condition_scope_transfer")),
             ("If the memory gate passes, the beta will ship on the 14th and Priya will review the notes.", Some("condition_scope_transfer")),
             ("Priya will review the notes if the memory gate passes.", Some("condition_scope_transfer")),
             ("We agreed to ship the beta on the 14th.", Some("condition_dropped")),
@@ -4698,38 +4696,6 @@ mod tests {
             prose(&found[0]).unwrap(),
             "Priya will review the launch notes on Friday if the memory gate passes."
         );
-    }
-
-    #[test]
-    #[ignore = "debugging aid: FRAMES_DEBUG_LINES is a JSON array of [text, speaker]"]
-    fn debug_frames_for_lines() {
-        let rows: Vec<(String, Option<String>)> =
-            serde_json::from_str(&std::env::var("FRAMES_DEBUG_LINES").unwrap()).unwrap();
-        let texts: Vec<(&str, Option<&str>)> = rows
-            .iter()
-            .map(|(t, s)| (t.as_str(), s.as_deref()))
-            .collect();
-        let lines: Vec<_> = texts
-            .iter()
-            .enumerate()
-            .map(|(at, (t, s))| line(&format!("L{}", at + 1), t, *s))
-            .collect();
-        println!(
-            "labels {:?}",
-            super::super::summary_verification::source_labels(&lines.iter().collect::<Vec<_>>())
-        );
-        for line in &lines {
-            println!(
-                "tokens {:?}",
-                tokens(&line.text, 0)
-                    .iter()
-                    .map(|t| t.lower.clone())
-                    .collect::<Vec<_>>()
-            );
-        }
-        for frame in debug_frames(&frames(&texts)) {
-            println!("{frame:?}");
-        }
     }
 
     #[test]

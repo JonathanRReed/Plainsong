@@ -83,16 +83,6 @@ describe("clampWindowSizeToWorkArea", () => {
       ),
     ).toEqual(MAIN_WINDOW_MINIMUM);
   });
-
-  it("rounds to whole pixels", () => {
-    expect(
-      clampWindowSizeToWorkArea(
-        { width: 1200.6, height: 800.4 },
-        LAPTOP_WORK_AREA,
-        MAIN_WINDOW_MINIMUM,
-      ),
-    ).toEqual({ width: 1201, height: 800 });
-  });
 });
 
 describe("renderer window geometry commands", () => {

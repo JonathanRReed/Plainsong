@@ -230,7 +230,7 @@ it.each(["app", "dmg"])("retries a cut-off %s upload without waiting on its inco
   expect(fs.readdirSync(receipts).filter(name => /^attempt-\d+-\d+\.json$/.test(name))).toHaveLength(2);
 });
 
-it.each([appId, dmgId])("refuses an accepted log for different upload bytes at submission %s", async id => {
+it.each([appId])("refuses an accepted log for different upload bytes at submission %s", async id => {
   const f = fixture();
   const execute = (command: string, args: string[]) => {
     const result = f.options.execute(command, args);

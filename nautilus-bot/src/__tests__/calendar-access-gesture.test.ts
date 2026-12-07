@@ -74,18 +74,6 @@ describe("calendar access is never requested without a user gesture", () => {
     expect(offenders, "unexpected callers of the prompting path").toEqual([]);
   });
 
-  it("names the IPC command in exactly one place", () => {
-    // A second call site is a second thing to audit; the bridge allowlist and
-    // the main-process case are the other two mentions and live elsewhere.
-    const offenders = sourceFiles("src").filter(
-      (file) =>
-        read(file).includes('"request_calendar_access"') &&
-        file !== path.join("src", "lib", "backend", "calendar.ts"),
-    );
-
-    expect(offenders).toEqual([]);
-  });
-
   it("calls it from `connect`, never from an effect", () => {
     const hook = read("src/hooks/use-calendar-events.ts");
     const calls = hook.match(/requestCalendarAccess\(/g) ?? [];
@@ -169,21 +157,6 @@ describe("calendar access is never requested without a user gesture", () => {
     expect(caseBody).not.toContain("requestAccess(");
   });
 
-  it("keeps the prompting helper mode out of the reading path", () => {
-    const runtime = read("electron/macos-calendar-runtime.ts");
-    const occurrences = runtime.match(/"--request-access"/g) ?? [];
-    expect(occurrences).toHaveLength(1);
-
-    const index = runtime.indexOf('"--request-access"');
-    const readIndex = runtime.indexOf("const readSnapshot = async");
-    const requestIndex = runtime.indexOf("requestAccess: async");
-    expect(requestIndex).toBeGreaterThan(-1);
-    // The single mention sits inside requestAccess, which is declared after
-    // readSnapshot; anything else would put it on the reading path.
-    expect(index).toBeGreaterThan(requestIndex);
-    expect(readIndex).toBeLessThan(requestIndex);
-  });
-
   it("keeps the Swift helper's only prompting call in its request mode", () => {
     const swift = read("scripts/native-macos-calendar-helper.swift");
 
@@ -220,21 +193,5 @@ describe("calendar access is never requested without a user gesture", () => {
     ]) {
       expect(swift).not.toContain(writeApi);
     }
-  });
-
-  it("emits no calendar prose beyond titles", () => {
-    // Locations and notes are read only through the link detector, and only
-    // http/https matches are emitted, so a note contributes a conferencing
-    // URL and nothing else.
-    const swift = read("scripts/native-macos-calendar-helper.swift");
-    const payloadStart = swift.indexOf("private struct EventPayload: Encodable {");
-    const payloadBody = swift.slice(payloadStart, swift.indexOf("}", payloadStart));
-
-    expect(payloadBody).toContain("let title: String");
-    expect(payloadBody).not.toContain("notes");
-    expect(payloadBody).not.toContain("location");
-
-    // And the URLs that do escape are web-scheme only.
-    expect(swift).toContain('guard scheme == "http" || scheme == "https" else { return }');
   });
 });

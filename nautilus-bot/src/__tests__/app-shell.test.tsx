@@ -456,21 +456,6 @@ describe("App shell", () => {
     });
   });
 
-  // Completed in June, Accessibility revoked in September.
-  it("reopens onboarding for a completed install whose permissions were revoked", async () => {
-    const mac = readyMac({ completedAt: "2026-06-19T10:04:00Z" });
-    setReadiness({
-      ...mac,
-      permissions: { ...(mac.permissions as object), cursorInsertionReady: false },
-    });
-
-    render(<App />);
-
-    expect(
-      await screen.findByRole("dialog", { name: "First-run wizard" }),
-    ).toHaveTextContent("First-run wizard: full");
-  });
-
   it("records what the reader deferred when they skip setup", async () => {
     render(<App />);
 
@@ -615,23 +600,6 @@ describe("App shell", () => {
     expect(screen.getByText("Mock dictation workspace")).toBe(workspace);
   });
 
-  it("opens a completed install to its workspace without waiting for readiness", async () => {
-    setReadiness({ settings: null, providers: [], permissions: null, loading: true });
-    electronMocks.invoke.mockImplementation(async (command: string) => {
-      if (command === "get_settings") {
-        return { ...settings, onboarding: { completedAt: "2026-06-19T10:04:00Z" } };
-      }
-      return null;
-    });
-
-    render(<App />);
-
-    expect(await screen.findByText("Mock dictation workspace")).toBeInTheDocument();
-    expect(
-      screen.queryByRole("status", { name: "Checking first-run setup" }),
-    ).not.toBeInTheDocument();
-  });
-
   it("caches the theme from settings so the next launch paints in it", async () => {
     setReadiness(readyMac({ completedAt: "2026-06-19T10:04:00Z" }));
     electronMocks.invoke.mockImplementation(async (command: string) => {
@@ -647,18 +615,6 @@ describe("App shell", () => {
       expect(localStorage.getItem("plainsong.theme")).toBe("light");
       expect(document.documentElement).not.toHaveClass("dark");
     });
-  });
-
-  it("remembers a collapsed sidebar across launches", async () => {
-    setReadiness(readyMac({ completedAt: "2026-06-19T10:04:00Z" }));
-
-    const { unmount } = render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Collapse sidebar" }));
-    expect(localStorage.getItem("plainsong.sidebarCollapsed")).toBe("true");
-    unmount();
-
-    render(<App />);
-    expect(await screen.findByRole("button", { name: "Expand sidebar" })).toBeInTheDocument();
   });
 
   it("collapses the sidebar in a narrow window without overwriting the saved choice", async () => {

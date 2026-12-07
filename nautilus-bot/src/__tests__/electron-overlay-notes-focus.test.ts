@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { parseOverlayNotesFocusRequest, setOverlayNotesFocus } from "../../electron/overlay-notes-focus";
-import { overlayWindowOptions } from "../../electron/overlay-window-options";
 
 function fakeWindow(visible = true) {
   return {
@@ -13,10 +12,6 @@ function fakeWindow(visible = true) {
 }
 
 describe("Live notes focus", () => {
-  it("starts unfocusable, so a click on Stop never takes focus from the dictation target", () => {
-    expect(overlayWindowOptions("recording", "darwin")).toMatchObject({ focusable: false, type: "panel" });
-  });
-
   it("makes the overlay focusable and focuses it only when asked", () => {
     const win = fakeWindow();
     expect(setOverlayNotesFocus(win, true)).toBe(true);

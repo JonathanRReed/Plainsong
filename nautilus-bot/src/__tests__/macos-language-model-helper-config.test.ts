@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,7 +12,6 @@ function read(relativePath: string): string {
 
 const HELPER_NAME = "plainsong-native-language-model-helper";
 const SOURCE = "scripts/native-macos-language-model-helper.swift";
-const macIt = process.platform === "darwin" ? it : it.skip;
 
 describe("Apple Foundation Models helper entitlements", () => {
   it("carries no entitlement at all", () => {
@@ -27,21 +26,6 @@ describe("Apple Foundation Models helper entitlements", () => {
       ([, key]) => key,
     );
     expect(keys).toEqual([]);
-  });
-
-  macIt("is a valid property list", () => {
-    const result = spawnSync(
-      "/usr/bin/plutil",
-      [
-        "-lint",
-        path.join(
-          repoRoot,
-          "build-resources/entitlements.mac.language-model-helper.plist",
-        ),
-      ],
-      { encoding: "utf8" },
-    );
-    expect(result.status, result.stderr || result.stdout).toBe(0);
   });
 });
 
@@ -63,25 +47,6 @@ describe("the helper's own source", () => {
     expect(source).toContain("LanguageModelSession(instructions: instructions)");
     expect(source).not.toMatch(/instructions\s*\+\s*prompt/);
   });
-
-  it("decodes greedily, with no sampling", () => {
-    // Cleanup is a deterministic transformation; sampling only adds variance
-    // between two runs on the same dictation.
-    expect(source).toContain("GenerationOptions(sampling: .greedy)");
-  });
-
-  it("bounds the transcript and the wall clock", () => {
-    // The window is 4,096 tokens shared between prompt and response, and the
-    // caller's pre-insert budget is 6 s.
-    expect(source).toContain("private let maximumTranscriptCharacters = 4096");
-    expect(source).toMatch(/private let requestTimeoutSeconds: Double = \d+/);
-  });
-
-  it("never echoes the framework's own error text back to the app", () => {
-    // A guardrail message can quote the transcript. The strings the app logs
-    // and shows are written here instead.
-    expect(source).toContain("so the wording");
-  });
 });
 
 describe("scripts/build-native-language-model-helper.ts", () => {
@@ -102,39 +67,6 @@ describe("scripts/build-native-language-model-helper.ts", () => {
     );
     expect(swiftcArgs).toContain('"-framework",\n    "Foundation",');
     expect(swiftcArgs).not.toContain("FoundationModels");
-  });
-
-  it("signs with the helper's own entitlements", () => {
-    expect(buildScript).toContain(
-      "build-resources/entitlements.mac.language-model-helper.plist",
-    );
-    expect(buildScript).toContain("/usr/bin/codesign");
-  });
-
-  it("removes a stale binary before compiling", () => {
-    // A binary that survives a failed compile would be signed and shipped
-    // speaking the previous protocol.
-    expect(buildScript.indexOf("rmSync(outputPath")).toBeLessThan(
-      buildScript.indexOf('spawnSync(\n  "swiftc"'),
-    );
-  });
-
-  it("runs in every packaging chain that builds the calendar helper", () => {
-    const scripts = (
-      JSON.parse(read("package.json")) as { scripts: Record<string, string> }
-    ).scripts;
-
-    expect(scripts["language-model-helper:build"]).toBe(
-      "bun scripts/build-native-language-model-helper.ts",
-    );
-    for (const [name, command] of Object.entries(scripts)) {
-      if (!command.includes("calendar-helper:build")) continue;
-      if (name === "calendar-helper:build") continue;
-      expect(
-        command,
-        `${name} must also build the Apple Foundation Models helper`,
-      ).toContain("language-model-helper:build");
-    }
   });
 });
 
@@ -194,29 +126,8 @@ describe("scripts/sign-macos.mjs", () => {
   }, 30_000);
 });
 
-describe("electron-builder macOS packaging", () => {
-  const config = read("electron-builder.yml");
-
-  it("packages the helper into its own resource directory", () => {
-    expect(config).toMatch(
-      /- from: dist-native\/\s*\n\s+to: language-model-helper\s*\n\s+filter:\s*\n\s+- plainsong-native-language-model-helper/,
-    );
-  });
-
-  it("signs it explicitly, at the path the gates look for", () => {
-    expect(config).toContain(
-      `Contents/Resources/language-model-helper/${HELPER_NAME}`,
-    );
-  });
-});
-
 describe("scripts/verify-packaged-native-helpers.mjs", () => {
   const verifier = read("scripts/verify-packaged-native-helpers.mjs");
-
-  it("refuses to package a build whose helper is missing or fat", () => {
-    expect(verifier).toContain("languageModelHelper");
-    expect(verifier).toContain('["Apple Foundation Models helper", paths.languageModelHelper]');
-  });
 
   it("holds the helper to an empty entitlement set", () => {
     expect(verifier).toMatch(

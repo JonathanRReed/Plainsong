@@ -138,64 +138,6 @@ describe("useRecordingDetail", () => {
     expect(result.current.selectedTranscriptDetails?.qualityScore).toBe(0.91);
   });
 
-  it("reloads persisted analysis citations and provider metadata after analysis-ready", async () => {
-    const initialRecording = await backendMocks.getRecording("meeting-analysis");
-    backendMocks.getRecording
-      .mockResolvedValueOnce(initialRecording)
-      .mockResolvedValueOnce({
-        ...initialRecording,
-        summary: "Persisted grounded summary",
-        summaryProvenance: {
-          version: 1,
-          contentHash: "v1:sha256:summary",
-          actualProvider: "ollama",
-          actualModel: "llama3.2",
-          promptSource: "meeting_playbook:auto",
-          completedAt: "2026-07-25T12:00:00.000Z",
-          citations: [
-            {
-              text: "The release remains on track.",
-              startTime: 4,
-              endTime: 7,
-              recordingId: "meeting-analysis",
-              certainty: 1,
-            },
-          ],
-          grounded: true,
-        },
-      } as any);
-
-    const { result } = renderHook(() =>
-      useRecordingDetail({
-        isOpen: true,
-      })
-    );
-    await act(async () => {
-      await result.current.loadRecordingDetail(initialRecording);
-    });
-    await waitFor(() => {
-      expect(eventMocks.listeners.has("recording-analysis-ready")).toBe(true);
-    });
-
-    act(() => {
-      eventMocks.listeners.get("recording-analysis-ready")?.({
-        payload: { recordingId: "meeting-analysis", target: "summary" },
-      });
-    });
-
-    await waitFor(() => {
-      expect(result.current.selectedRecording?.summary).toBe(
-        "Persisted grounded summary"
-      );
-    });
-    expect(
-      result.current.selectedRecording?.summaryProvenance?.actualProvider
-    ).toBe("ollama");
-    expect(
-      result.current.selectedRecording?.summaryProvenance?.citations[0]?.text
-    ).toBe("The release remains on track.");
-  });
-
   it("refreshes an open transcript, details, and speaker aliases after diarization enrichment", async () => {
     const { result } = renderHook(() =>
       useRecordingDetail({

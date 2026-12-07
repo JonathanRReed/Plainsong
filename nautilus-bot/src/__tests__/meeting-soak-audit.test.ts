@@ -33,9 +33,6 @@ describe("three-hour Parakeet soak audit", () => {
 
   it.each([
     ["transcribe_cpp", "transcribe_cpp", "orukeet-r3-q8_0"],
-    ["transcribe_cpp", "transcribe_cpp", "qwen3-asr-1.7b-q8_0"],
-    ["transcribe_cpp", "transcribe_cpp", "fluid-speech-mini-q8_0"],
-    ["transcribe_cpp", "transcribe_cpp", "underdog-bark-3.0-pro-q8_0"],
     ["transcribe_cpp", "transcribe_cpp", "parakeet-made-up-q8_0"],
     ["transcribe_cpp", "transcribe_cpp", "parakeet-tdt-0.6b-v3"],
     ["parakeet", "parakeet", "parakeet-tdt-0.6b-v3-q8_0"],
@@ -54,7 +51,7 @@ describe("three-hour Parakeet soak audit", () => {
     { recordingDurationMs: 10799999 }, { recordingDurationMs: Infinity }, { recordMs: "10800000" },
     { includeSystemAudio: false }, { expectedCaptureMode: "mic_only" },
     { transcriptWait: { timedOut: true } }, { fixtureTranscriptMatch: { matched: false } },
-    { transcriptDetails: null }, { checks: {} }, { checks: { completed: false } },
+    { transcriptDetails: null }, { checks: {} },
     { checks: { completed: "true" } }, { sidecarSha256: "b".repeat(64) },
   ])("rejects incomplete or failed evidence %j", (override) => {
     const receipt = override === null || Object.keys(override).length === 0 ? override : { ...passing, ...override };

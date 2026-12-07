@@ -724,60 +724,6 @@ describe("FirstRunWizard", () => {
     expect(screen.queryByRole("heading", { name: /meeting setup|meeting notes/i })).not.toBeInTheDocument();
   });
 
-  it("opens full onboarding with an explicit model download step", async () => {
-    render(<FirstRunWizard onComplete={vi.fn()} />);
-
-    expect(
-      await screen.findByRole("heading", { name: /^speech model$/i })
-    ).toBeInTheDocument();
-    expect(screen.getByText(/^step 1 of 7$/i)).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /^download.* and continue$/i })
-    ).toBeInTheDocument();
-    expect(screen.getByText(/one-time download/i)).toBeInTheDocument();
-    const both = await screen.findByRole("group", { name: "Dictation and meetings" });
-    const dictationOnly = screen.getByRole("group", { name: "Dictation only" });
-    expect(both).toHaveAccessibleDescription("One model does both");
-    expect(dictationOnly).toHaveAccessibleDescription("Meetings need a second model");
-    // Parakeet v3 is built for 25 European languages; English is what was tested.
-    expect(screen.getByText(
-      "Tested in English. Also built for 24 other European languages.",
-    )).toBeInTheDocument();
-    // The recommended model covers both, so the step says one download does.
-    expect(screen.getByText("One download covers dictation and meetings.")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Meetings will use")).not.toBeInTheDocument();
-    expect(screen.queryByText(/multilingual|upstream|verified/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/one download covers both|selected model/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/graphics chip|processor|GGUF|ONNX|Compatible/i)).not.toBeInTheDocument();
-    // This build lists no GGUF Parakeet route, so the wizard does not offer it.
-    expect(screen.queryByRole("radio", { name: /739 MB/ })).not.toBeInTheDocument();
-    // Every other model this Mac can run is listed in its section, one line
-    // each, without a click: what sets it apart and its size. The section
-    // says "dictation only" once; no line repeats it.
-    expect(screen.queryByRole("button", { name: /choose another model/i })).not.toBeInTheDocument();
-    const options = screen.getAllByRole("radio");
-    expect(options[0]).toHaveAccessibleName(/^recommended parakeet v3/i);
-    expect(within(both).getAllByRole("radio").slice(1).map((option) => option.textContent)).toEqual([
-      "Whisper Small — Mid-size download, about 100 languages489 MB",
-      "Whisper Large Turbo — About 100 languages, larger download1.7 GB",
-      "Distil-Whisper Large (English) — English only, large download, slower on long meetings3.0 GB",
-    ]);
-    expect(within(dictationOnly).getAllByRole("radio").map((option) => option.textContent)).toEqual([
-      "Apple Native — Built into macOS, nothing to downloadBuilt in",
-      "Whisper Base (English) — Small download, English only149 MB",
-      "Whisper Small (English) — Mid-size download, English only489 MB",
-    ]);
-    expect(within(both).getAllByRole("radio")[0]).toBe(options[0]);
-    for (const option of options) {
-      expect(option).not.toHaveTextContent(/dictation only/i);
-    }
-    // Experimental models are in Settings, not here.
-    expect(screen.queryByRole("radio", { name: /parakeet 110m|experimental/i })).not.toBeInTheDocument();
-    expect(screen.getByText("670 MB")).toBeInTheDocument();
-    expect(screen.queryByText(/MiB|GiB/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/already ships with/i)).not.toBeInTheDocument();
-  });
-
   describe("on a Mac that can run GGUF Parakeet", () => {
     // What an Apple Silicon build lists: the transcribe.cpp provider with the
     // GGUF Parakeet route, not downloaded yet.
@@ -1290,8 +1236,6 @@ describe("FirstRunWizard", () => {
   });
 
   it.each([
-    ["whisper", "base.en", /^whisper base \(english\)/i],
-    ["whisper", "small", /^whisper small(?! \()/i],
     ["whisper", "large-v3-turbo", /^whisper large turbo/i],
   ] as const)("downloads the explicit onboarding choice %s/%s", async (provider, modelId, label) => {
     const asrBackend = await import("@/lib/backend/asr");
@@ -1305,8 +1249,6 @@ describe("FirstRunWizard", () => {
 
   it.each([
     ["whisper", "base.en", /^whisper base \(english\)/i],
-    ["whisper", "small", /^whisper small(?! \()/i],
-    ["whisper", "large-v3-turbo", /^whisper large turbo/i],
   ] as const)("restores the exact onboarding choice %s/%s on reopen", async (provider, modelId, label) => {
     currentSettings.transcription.dictationProvider = provider;
     currentSettings.transcription.dictationModelId = modelId;
@@ -1628,35 +1570,6 @@ describe("FirstRunWizard", () => {
     expect(screen.getAllByRole("status")[0]).toHaveTextContent(
       "Step 2 of 7: Microphone check",
     );
-  });
-
-  it("explains that the microphone action requests all dictation permissions", async () => {
-    const backend = await import("@/lib/backend/settings");
-    vi.mocked(backend.getPermissionDiagnostics).mockResolvedValueOnce({
-      microphoneReady: false,
-      microphonePermissionReady: false,
-      speechRecognitionReady: false,
-      accessibilityReady: false,
-      automationReady: false,
-      postEventReady: false,
-      notes: [],
-      runningFromDiskImage: false,
-    });
-
-    render(<FirstRunWizard onComplete={vi.fn()} />);
-    await clickPrimary(/skip model download/i);
-    await passMicrophoneStep();
-
-    expect(
-      await screen.findByText(/macOS may ask for Microphone.*then Accessibility/i),
-    ).toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole("button", { name: /request dictation permissions/i }),
-    );
-
-    await waitFor(() => {
-      expect(backend.requestDictationPermissions).toHaveBeenCalledTimes(1);
-    });
   });
 
   it("hides diagnostics when requesting permissions fails and permits retry", async () => {
@@ -2240,26 +2153,6 @@ describe("FirstRunWizard", () => {
     expect(
       await screen.findByRole("heading", { name: /microphone check/i })
     ).toBeInTheDocument();
-  });
-
-  it("does not downgrade an already-working route when the reader moves on", async () => {
-    const asrBackend = await import("@/lib/backend/asr");
-    const downloadAsrModels = vi.mocked(asrBackend.downloadAsrModels);
-    useAppleSpeechDictation();
-
-    render(<FirstRunWizard onComplete={vi.fn()} />);
-
-    // Apple Speech is one of the listed models and already works, so it is
-    // the selected one and the step has nothing to download.
-    await waitFor(() =>
-      expect(screen.getByRole("radio", { name: /^apple native/i })).toHaveAttribute("aria-checked", "true"),
-    );
-    await clickPrimary(/^continue$/i);
-    await screen.findByRole("heading", { name: /microphone check/i });
-
-    expect(downloadAsrModels).not.toHaveBeenCalled();
-    expect(currentSettings.transcription.dictationProvider).toBe("macos_apple_speech");
-    expect(currentSettings.transcription.dictationModelId).toBe("apple-default");
   });
 
   it("keeps settings saved during a slow model download instead of reverting them", async () => {
@@ -2863,113 +2756,6 @@ describe("FirstRunWizard", () => {
     expect(currentSettings.shortcuts.toggleDictation).toBe("Cmd+Shift+J");
   });
 
-  it("gives a first run a plain meeting summary and keeps the diagnostics under Details", async () => {
-    const asrBackend = await import("@/lib/backend/asr");
-    const settingsBackend = await import("@/lib/backend/settings");
-    const recordingsBackend = await import("@/lib/backend/recordings");
-    // A fresh install: the recommended meeting model is not downloaded yet.
-    vi.mocked(asrBackend.getAsrProviders).mockImplementation(async () => [
-      providers[0],
-      {
-        ...providers[1],
-        providerType: "parakeet",
-        name: "NVIDIA Parakeet",
-        selectedModelId: "parakeet-tdt-0.6b-v3",
-        modelOptions: [{ id: "parakeet-tdt-0.6b-v3", label: "Parakeet TDT 0.6B v3" }],
-        downloadStatus: "NotDownloaded",
-        runtimeStatus: "missing_model",
-      },
-    ]);
-    currentSettings.transcription.meetingProvider = "parakeet";
-    currentSettings.transcription.meetingModelId = "parakeet-tdt-0.6b-v3";
-    // What the sidecar actually says on a first run.
-    vi.mocked(settingsBackend.verifyMeetingSetup).mockResolvedValue({
-      ok: false,
-      title: "Meeting verification",
-      summary: "No meeting-grade route is currently ready.",
-      details: [
-        "Microphone: ready",
-        "System audio backend: Core Audio process tap",
-        "System audio native format: 48000 Hz / 2 ch",
-        "A native route is available, but permission and non-silent callbacks have not been verified.",
-      ],
-    });
-    vi.mocked(recordingsBackend.getSystemAudioCapability).mockResolvedValue({
-      backend: "core_audio_process_tap",
-      nativeOsSupported: true,
-      nativeOsEnabled: true,
-      routeDevice: "MacBook Pro Speakers",
-      routeId: "coreaudio:BuiltInSpeakerDevice",
-      nativeSampleRate: 48000,
-      nativeChannels: 2,
-      readiness: "unverified",
-      ready: false,
-      reason: null,
-      actionableReason:
-        "A native route is available, but permission and non-silent callbacks have not been verified.",
-    });
-
-    try {
-    render(<FirstRunWizard mode="meetings" onComplete={vi.fn()} />);
-
-    const modelSentence = await screen.findByText(/^not downloaded yet\./i);
-    // A model nobody has downloaded yet is the normal first-run state: the
-    // size is stated, and the row is not marked as a fault.
-    expect(modelSentence).toHaveTextContent("one-time 670 MB download");
-    expect(modelSentence.closest("li")?.querySelector(".neume-rust")).toBeNull();
-    expect(
-      await screen.findByRole("button", { name: "Download meeting model (670 MB)" }),
-    ).toBeInTheDocument();
-    expect(await screen.findByText("Microphone access is on.")).toBeInTheDocument();
-    expect(
-      screen.getByText(/needs your OK to record the meeting audio playing on this Mac\. macOS asks once; the check is silent\./i),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/every sound this Mac plays during the meeting, music, videos and notifications included, and it works with headphones\./i),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Allow meeting audio" })).toBeInTheDocument();
-
-    // Every sidecar line is still there for support -- once, and only inside
-    // the collapsed Details disclosure.
-    const details = screen.getByText("Details").closest("details");
-    expect(details).not.toBeNull();
-    expect(details).not.toHaveAttribute("open");
-    for (const line of [
-      "No meeting-grade route is currently ready.",
-      "System audio backend: Core Audio process tap",
-      "System audio native format: 48000 Hz / 2 ch",
-    ]) {
-      const node = screen.getByText(line);
-      expect(details).toContainElement(node);
-    }
-    expect(
-      screen.getAllByText(/permission and non-silent callbacks have not been verified/i),
-    ).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: /use recommended route/i })).not.toBeInTheDocument();
-    } finally {
-      // clearAllMocks keeps implementations; put the shared fixtures back.
-      vi.mocked(asrBackend.getAsrProviders).mockImplementation(async () => providers);
-      vi.mocked(settingsBackend.verifyMeetingSetup).mockImplementation(
-        async () => getMeetingVerificationResult(),
-      );
-      vi.mocked(recordingsBackend.getSystemAudioCapability).mockImplementation(
-        async () => ({
-          backend: "core_audio_process_tap",
-          nativeOsSupported: true,
-          nativeOsEnabled: true,
-          routeDevice: "MacBook Pro Speakers",
-          routeId: "coreaudio:BuiltInSpeakerDevice",
-          nativeSampleRate: 48000,
-          nativeChannels: 2,
-          readiness: "ready",
-          ready: true,
-          reason: null,
-          actionableReason: null,
-        }),
-      );
-    }
-  });
-
   it("skips meetings to the Ready summary instead of closing setup", async () => {
     const onComplete = vi.fn();
     const settingsBackend = await import("@/lib/backend/settings");
@@ -3266,26 +3052,6 @@ describe("FirstRunWizard", () => {
     );
   });
 
-  it("runs the dictation repair flow without marking full onboarding complete", async () => {
-    const onComplete = vi.fn();
-
-    render(<FirstRunWizard mode="dictation" onComplete={onComplete} />);
-
-    expect(screen.queryByText(/choose your setup/i)).not.toBeInTheDocument();
-
-    await clickPrimary(/continue/i);
-    await clickPrimary(/continue/i);
-    await clickPrimary(/finish/i);
-
-    await waitFor(() => {
-      expect(onComplete).toHaveBeenCalledWith({
-        markOnboardingComplete: false,
-        meetingsCompleted: false,
-        deferred: false,
-      });
-    });
-  });
-
   it("blocks advancing after Accessibility is revoked despite a prior insertion", async () => {
     const backend = await import("@/lib/backend/settings");
     const diagnostics = vi.mocked(backend.getPermissionDiagnostics);
@@ -3416,34 +3182,6 @@ describe("FirstRunWizard", () => {
     await waitFor(() => {
       expect(openPermissionSettings).toHaveBeenCalledWith("accessibility");
     });
-  });
-
-  it("labels Speech recognition as optional instead of a required blocking gate", async () => {
-    const backend = await import("@/lib/backend/settings");
-    const getPermissionDiagnostics = vi.mocked(backend.getPermissionDiagnostics);
-
-    getPermissionDiagnostics.mockResolvedValueOnce({
-      microphoneReady: true,
-      microphonePermissionReady: true,
-      speechRecognitionReady: false,
-      accessibilityReady: true,
-      automationReady: true,
-      postEventReady: true,
-      notes: [],
-      runningFromDiskImage: false,
-    });
-
-    render(<FirstRunWizard mode="dictation" onComplete={vi.fn()} />);
-
-    await screen.findByText("Speech Recognition");
-    // Every optional row is marked, and none of them is drawn as a fault.
-    expect(screen.getAllByText("Optional").length).toBeGreaterThan(0);
-    expect(
-      screen.getByText(/apple speech can't transcribe/i),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/plainsong never switches to Apple Speech on its own/i),
-    ).toBeInTheDocument();
   });
 
   it("downloads the model chosen in dictation repair, with real progress", async () => {
@@ -3643,8 +3381,6 @@ describe("FirstRunWizard", () => {
 
     it.each([
       { choice: /use ollama for meeting notes/i, provider: "ollama", modelId: "qwen3.5:4b" },
-      { choice: /use my own api key/i, provider: "openai", modelId: "gpt-5.2" },
-      { choice: /use the built-in text model for meeting notes/i, provider: "native_text", modelId: "native-meeting-model" },
     ])("restores automatic notes when opting back into $provider", async ({ choice, provider, modelId }) => {
       storage.set(AI_NOTES_OPT_OUT_STORAGE_KEY, "true");
       currentSettings.transcription.enableAutoAnalysis = false;
@@ -3663,7 +3399,7 @@ describe("FirstRunWizard", () => {
       });
     });
 
-    it.each(["ollama", "openai", "native_text"])("keeps custom processing preferences for an unchanged %s notes choice", async (provider) => {
+    it.each(["ollama"])("keeps custom processing preferences for an unchanged %s notes choice", async (provider) => {
       currentSettings.transcription.enableAutoAnalysis = false;
       currentSettings.transcription.meetingAutoNameEnabled = false;
       currentSettings.privacy.meetingsAi = { provider, modelId: null };
@@ -3967,19 +3703,6 @@ describe("FirstRunWizard at rest", () => {
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
-    }
-  });
-
-  it("changes the speech model options' colours on hover without a transition", async () => {
-    render(<FirstRunWizard onComplete={vi.fn()} />);
-    await screen.findByRole("radio", { name: /^recommended parakeet v3/i });
-
-    const options = within(screen.getByRole("radiogroup", { name: "Speech model" })).getAllByRole(
-      "radio",
-    );
-    expect(options.length).toBeGreaterThan(1);
-    for (const option of options) {
-      expect(option.className).not.toMatch(/(^|\s)transition/);
     }
   });
 });

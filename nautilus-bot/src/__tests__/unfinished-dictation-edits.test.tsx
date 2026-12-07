@@ -89,23 +89,6 @@ describe("UnfinishedDictationEdits draft recovery", () => {
     expect(screen.getByRole("button", { name: "Copy draft" })).toBeEnabled();
   });
 
-  it("allows only one clipboard write at a time across all rows", () => {
-    const pending = deferred<void>();
-    writeText.mockReturnValueOnce(pending.promise);
-    renderEdits([
-      draft(),
-      draft({ recordingId: "draft-2", title: "Second", text: "Second draft" }),
-    ]);
-
-    const buttons = screen.getAllByRole("button", { name: "Copy draft" });
-    fireEvent.click(buttons[0]);
-    fireEvent.click(buttons[1]);
-
-    expect(writeText).toHaveBeenCalledTimes(1);
-    expect(buttons[0]).toBeDisabled();
-    expect(buttons[1]).toBeDisabled();
-  });
-
   it("offers the full-draft disclosure as the manual fallback after a rejected write", async () => {
     writeText.mockRejectedValueOnce(new Error("clipboard unavailable"));
     renderEdits();
@@ -115,15 +98,6 @@ describe("UnfinishedDictationEdits draft recovery", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Couldn't copy the draft. Open View full draft and copy the text manually.",
     );
-  });
-
-  it("does not offer or attempt clipboard writes for a whitespace-only draft", () => {
-    renderEdits([draft({ text: " \n\t  " })]);
-
-    const button = screen.getByRole("button", { name: "Copy draft" });
-    expect(button).toBeDisabled();
-    fireEvent.click(button);
-    expect(writeText).not.toHaveBeenCalled();
   });
 
   it("ignores a late clipboard acknowledgement after the row text changes", async () => {
@@ -142,21 +116,6 @@ describe("UnfinishedDictationEdits draft recovery", () => {
         onDiscard={vi.fn()}
       />,
     );
-    await act(async () => pending.resolve());
-
-    expect(screen.queryByText("Draft copied.")).not.toBeInTheDocument();
-  });
-
-  it("ignores a late clipboard acknowledgement after discard", async () => {
-    const pending = deferred<void>();
-    const onDiscard = vi.fn();
-    writeText.mockReturnValueOnce(pending.promise);
-    renderEdits([draft()], { onDiscard });
-
-    fireEvent.click(screen.getByRole("button", { name: "Copy draft" }));
-    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
-    fireEvent.click(screen.getByRole("button", { name: "Discard unfinished edit" }));
-    expect(onDiscard).toHaveBeenCalledTimes(1);
     await act(async () => pending.resolve());
 
     expect(screen.queryByText("Draft copied.")).not.toBeInTheDocument();
@@ -189,17 +148,5 @@ describe("UnfinishedDictationEdits draft recovery", () => {
     expect(screen.getByRole("button", { name: "Discard unfinished edit" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Discard unfinished edit" }));
     expect(onDiscard).not.toHaveBeenCalled();
-  });
-
-  it("does not publish a late clipboard result after unmount", async () => {
-    const pending = deferred<void>();
-    writeText.mockReturnValueOnce(pending.promise);
-    const view = renderEdits();
-
-    fireEvent.click(screen.getByRole("button", { name: "Copy draft" }));
-    view.unmount();
-    await act(async () => pending.resolve());
-
-    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
   });
 });

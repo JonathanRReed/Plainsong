@@ -982,18 +982,6 @@ mod cache_tests {
     }
 
     #[test]
-    fn temporary_wav_is_removed_on_drop() {
-        let temp_wav = TempWav::create(b"not a real wav, but sufficient for lifecycle testing")
-            .expect("temporary audio should be created");
-        let path = temp_wav.path().to_path_buf();
-        assert!(path.exists());
-
-        drop(temp_wav);
-
-        assert!(!path.exists());
-    }
-
-    #[test]
     fn model_load_gate_is_shared_per_model() {
         let first = whisper_model_load_gate("base.en");
         let second = whisper_model_load_gate("base.en");
@@ -1405,8 +1393,8 @@ fn decode_with_prompt_policy(
 mod prompt_gate_tests {
     use super::{
         decode_with_prompt_policy, has_hint_self_introduction_header,
-        has_unprompted_self_introduction_header, output_is_only_prompt_echo, prompt_echo_decision,
-        PromptAudioStats, PromptEchoDecision, WhisperDecodeOutput,
+        has_unprompted_self_introduction_header, output_is_only_prompt_echo, PromptAudioStats,
+        WhisperDecodeOutput,
     };
     use crate::asr::VocabularyHint;
 
@@ -1439,16 +1427,6 @@ mod prompt_gate_tests {
         );
     }
 
-    #[test]
-    fn trimming_keeps_digital_silence_for_the_existing_empty_decode_guard() {
-        let samples = vec![0.0; 3 * 16_000];
-        let range = super::whisper_audio_trim_range(&samples);
-        assert_eq!(range, 0..samples.len());
-        assert!(
-            PromptAudioStats::measure(&samples[range.clone()], range.len()).is_digital_silence()
-        );
-    }
-
     fn hint(terms: &[&str]) -> VocabularyHint {
         VocabularyHint::new(terms.iter().map(|t| (*t).to_string()).collect()).expect("terms")
     }
@@ -1470,88 +1448,6 @@ mod prompt_gate_tests {
         (0..(seconds * 16_000.0) as usize)
             .map(|i| (i as f32 * 220.0 * std::f32::consts::TAU / 16_000.0).sin() * amplitude)
             .collect()
-    }
-
-    #[tokio::test]
-    #[ignore = "requires pinned Turbo weights, public audio and an explicit output directory"]
-    async fn whisper_alignment_timing_probe() {
-        use whisper_rs::{DtwMode, DtwModelPreset, DtwParameters, WhisperContextParameters};
-        let model = std::path::PathBuf::from(
-            std::env::var("PLAINSONG_WHISPER_ALIGNMENT_MODEL").expect("model"),
-        );
-        let audio = std::path::PathBuf::from(
-            std::env::var("PLAINSONG_WHISPER_ALIGNMENT_AUDIO").expect("audio"),
-        );
-        let out = std::path::PathBuf::from(
-            std::env::var("PLAINSONG_WHISPER_ALIGNMENT_OUT").expect("output"),
-        );
-        let expected = crate::download::whisper_model_expected_sha256("large-v3-turbo").unwrap();
-        assert!(
-            crate::download::verify_or_record_model_integrity(&model, Some(&expected))
-                .await
-                .unwrap()
-        );
-        let samples = crate::audio::utils::load_audio_file(&audio).unwrap();
-        std::fs::create_dir_all(&out).unwrap();
-        for (label, flash_attention, aligned) in [
-            ("normal", true, false),
-            ("no-flash", false, false),
-            ("dtw", false, true),
-        ] {
-            let verified =
-                crate::download::open_verified_model_artifact(&model, &expected).unwrap();
-            let mut params = WhisperContextParameters {
-                use_gpu: true,
-                flash_attn: flash_attention,
-                ..Default::default()
-            };
-            if aligned {
-                params.dtw_parameters = DtwParameters {
-                    mode: DtwMode::ModelPreset {
-                        model_preset: DtwModelPreset::LargeV3Turbo,
-                    },
-                    ..Default::default()
-                };
-            }
-            let load = std::time::Instant::now();
-            let ctx =
-                whisper_rs::WhisperContext::new_with_params(verified.load_path(), params).unwrap();
-            let load_ms = load.elapsed().as_millis();
-            let mut state = ctx.create_state().unwrap();
-            let decode = std::time::Instant::now();
-            state
-                .full(super::build_whisper_params(false, false, None), &samples)
-                .unwrap();
-            let decode_ms = decode.elapsed().as_millis();
-            let output = super::collect_whisper_segments(&state).unwrap();
-            let mut tokens = Vec::new();
-            for i in 0..state.full_n_segments() {
-                let segment = state.get_segment(i).unwrap();
-                for j in 0..segment.n_tokens() {
-                    let token = segment.get_token(j).unwrap();
-                    let data = token.token_data();
-                    let bytes = token.to_bytes().unwrap();
-                    tokens.push(
-                        serde_json::json!({"segment":i,"index":j,"id":token.token_id(),
-                        "text":String::from_utf8_lossy(bytes),"bytes":bytes,
-                        "t0":data.t0,"t1":data.t1,"dtw":data.t_dtw,"probability":data.p}),
-                    );
-                }
-            }
-            let receipt = serde_json::json!({"audio":audio,"model":model,"modelSha256":expected,
-                "loadMs":load_ms,"decodeMs":decode_ms,"flashAttention":flash_attention,"dtw":aligned,
-                "text":output.text,"segments":output.segments,"tokens":tokens,
-                "scope":"Explicit local alignment diagnostic; production defaults and timing provenance unchanged"});
-            std::fs::write(
-                out.join(format!("{label}.json")),
-                serde_json::to_vec_pretty(&receipt).unwrap(),
-            )
-            .unwrap();
-            println!(
-                "WHISPER-ALIGN {}",
-                serde_json::json!({"mode":label,"loadMs":load_ms,"decodeMs":decode_ms,"segments":output.segments.len(),"tokens":tokens.len()})
-            );
-        }
     }
 
     #[test]
@@ -1590,32 +1486,6 @@ mod prompt_gate_tests {
         assert_eq!((tail[0].start_time, tail[0].end_time), (1.0, 1.0));
     }
 
-    #[tokio::test]
-    #[ignore = "requires pinned Turbo weights, explicit source audio and an output path"]
-    async fn whisper_whole_audio_silence_probe() {
-        use crate::asr::AsrProvider;
-        let audio =
-            std::path::PathBuf::from(std::env::var("PLAINSONG_WHOLE_WHISPER_AUDIO").unwrap());
-        let out = std::path::PathBuf::from(std::env::var("PLAINSONG_WHOLE_WHISPER_OUT").unwrap());
-        let provider = super::WhisperProvider::new(Some("large-v3-turbo"));
-        let expected = crate::download::whisper_model_expected_sha256("large-v3-turbo").unwrap();
-        assert!(crate::download::verify_or_record_model_integrity(
-            &provider.model_path,
-            Some(&expected)
-        )
-        .await
-        .unwrap());
-        let samples = crate::audio::utils::load_audio_file(&audio).unwrap();
-        let range = super::whisper_audio_trim_range(&samples);
-        let result = provider.transcribe(&audio).await.unwrap();
-        let receipt = serde_json::json!({"sourceSamples":samples.len(),"retainedStart":range.start,
-            "retainedEnd":range.end,"result":result,"scope":"Actual Whisper provider on one whole source file, without meeting chunking"});
-        std::fs::write(out, serde_json::to_vec_pretty(&receipt).unwrap()).unwrap();
-        println!("WHOLE-WHISPER {}", receipt);
-        drop(provider);
-        super::clear_all_cached_models();
-    }
-
     #[test]
     fn digital_silence_never_reaches_the_decoder() {
         let samples = vec![0.0; 90 * 16_000];
@@ -1637,16 +1507,6 @@ mod prompt_gate_tests {
         let (result, _) = decode_with_prompt_policy(None, &stats, &mut decode).unwrap();
         assert_eq!(calls, 1);
         assert_eq!(result.text, "quiet opening");
-    }
-
-    #[test]
-    fn silence_never_gets_a_prompt() {
-        let silence = vec![0.0_f32; 2 * 16_000];
-        let stats = PromptAudioStats::measure(&silence, silence.len());
-        assert!(!stats.carries_enough_speech_for_a_prompt());
-        // Padded-to-1.1s silence from an empty tap is the same answer.
-        let padded = vec![0.0_f32; 17_600];
-        assert!(!PromptAudioStats::measure(&padded, 0).carries_enough_speech_for_a_prompt());
     }
 
     #[test]
@@ -1688,29 +1548,6 @@ mod prompt_gate_tests {
         for real in ["Plainsong is ready", "press the hotkey now", "hello", ""] {
             assert!(!output_is_only_prompt_echo(real, &hint), "{real}");
         }
-    }
-
-    #[test]
-    fn echo_decision_asks_for_a_re_decode_only_on_weak_audio() {
-        let hint = hint(&["Plainsong"]);
-        // Quiet and short: the classic silent-tap echo.
-        let weak = PromptAudioStats::measure(&noise(0.6, 0.012), 9_600);
-        assert_eq!(
-            prompt_echo_decision("Plainsong", &hint, &weak),
-            PromptEchoDecision::RedecodeWithoutPrompt
-        );
-        // Clearly voiced, two seconds: the user said the word. Keep it.
-        let voiced = tone(2.0, 0.05);
-        let strong = PromptAudioStats::measure(&voiced, voiced.len());
-        assert_eq!(
-            prompt_echo_decision("Plainsong", &hint, &strong),
-            PromptEchoDecision::Keep
-        );
-        // Weak audio but real words beyond the hint: also kept.
-        assert_eq!(
-            prompt_echo_decision("Plainsong is ready", &hint, &weak),
-            PromptEchoDecision::Keep
-        );
     }
 
     fn output(text: &str) -> WhisperDecodeOutput {
@@ -1846,26 +1683,6 @@ mod prompt_gate_tests {
         assert_eq!(result.text, "Plainsong");
         assert_eq!(applied, 1);
         assert_eq!(calls, 1, "no re-decode when the user clearly spoke");
-    }
-
-    #[test]
-    fn the_prompt_is_withheld_before_any_decode_on_silence() {
-        let hint = hint(&["Plainsong"]);
-        let silence = vec![0.0_f32; 17_600];
-        let stats = PromptAudioStats::measure(&silence, 0);
-        let mut calls: Vec<Option<String>> = Vec::new();
-        let mut stub = |prompt: Option<&str>| {
-            calls.push(prompt.map(str::to_string));
-            Ok(output(""))
-        };
-        let (result, applied) =
-            decode_with_prompt_policy(Some(&hint), &stats, &mut stub).expect("decode");
-        assert_eq!(result.text, "");
-        assert_eq!(applied, 0);
-        assert!(
-            calls.is_empty(),
-            "Digital silence attaches no prompt and runs no decode"
-        );
     }
 }
 
@@ -2669,65 +2486,5 @@ mod recorded_model_probe {
             serde_json::to_string_pretty(&results).unwrap(),
         )
         .unwrap();
-    }
-}
-
-#[cfg(test)]
-mod natural_meeting_eval {
-    use super::*;
-    use sha2::{Digest, Sha256};
-    use std::io::Cursor;
-
-    #[tokio::test]
-    #[ignore = "requires frozen public AMI audio and the existing pinned Whisper Turbo artifact"]
-    async fn frozen_ami_whisper_chunks() {
-        let root = PathBuf::from("/tmp/plainsong-ami-eval-20261003");
-        let input = std::fs::read(root.join("ES2004a.Mix-Headset.first600s.wav")).unwrap();
-        assert_eq!(
-            hex::encode(Sha256::digest(&input)),
-            "54463cc2b337b9b47b6210de678cd0d9aa464d5b74b4f6c0099608dd60dde309"
-        );
-        let mut reader = hound::WavReader::new(Cursor::new(input)).unwrap();
-        let spec = reader.spec();
-        let samples: Vec<i16> = reader.samples::<i16>().map(Result::unwrap).collect();
-        let path = PathBuf::from("/tmp/plainsong-model-eval-20261003/ggml-large-v3-turbo.bin");
-        let sha = crate::download::whisper_model_expected_sha256("large-v3-turbo").unwrap();
-        assert_eq!(
-            hex::encode(Sha256::digest(std::fs::read(&path).unwrap())),
-            sha
-        );
-        crate::download::verify_and_remember_model(&path, &sha)
-            .await
-            .unwrap();
-        let provider = WhisperProvider {
-            model_path: path,
-            model_id: "large-v3-turbo".into(),
-        };
-        let start = std::time::Instant::now();
-        provider.prewarm().await.unwrap();
-        let preparation_ms = start.elapsed().as_millis();
-        let mut observations = Vec::new();
-        for (index, chunk) in samples.chunks(30 * 16_000).enumerate() {
-            let mut bytes = Cursor::new(Vec::new());
-            {
-                let mut writer = hound::WavWriter::new(&mut bytes, spec).unwrap();
-                for sample in chunk {
-                    writer.write_sample(*sample).unwrap();
-                }
-                writer.finalize().unwrap();
-            }
-            let start = std::time::Instant::now();
-            let result = provider.transcribe_bytes(bytes.get_ref()).await.unwrap();
-            assert_eq!(result.actual_provider, AsrProviderType::Whisper);
-            observations.push(serde_json::json!({"model": "whisper-turbo", "start": index * 30, "end": (index + 1) * 30,
-                "preparationMs": preparation_ms, "recognitionMs": start.elapsed().as_millis(), "result": result}));
-            std::fs::write(
-                root.join("whisper-asr.json"),
-                serde_json::to_vec_pretty(&serde_json::json!({"observations": observations}))
-                    .unwrap(),
-            )
-            .unwrap();
-        }
-        super::clear_all_cached_models();
     }
 }

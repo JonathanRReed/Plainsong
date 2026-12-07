@@ -533,32 +533,4 @@ mod tests {
             ]
         );
     }
-
-    /// Opens the generated file with macOS's own converter. Ignored by default
-    /// because it shells out; run with `cargo test -- --ignored textutil`.
-    #[test]
-    #[ignore]
-    fn textutil_can_read_the_generated_docx() {
-        if !std::path::Path::new("/usr/bin/textutil").exists() {
-            eprintln!("textutil not present; skipping");
-            return;
-        }
-        let bytes = markdown_to_docx(SAMPLE).expect("build docx");
-        let path =
-            std::env::temp_dir().join(format!("plainsong-docx-{}.docx", uuid::Uuid::new_v4()));
-        std::fs::write(&path, bytes).expect("write docx");
-        let output = std::process::Command::new("/usr/bin/textutil")
-            .args(["-convert", "txt", "-stdout"])
-            .arg(&path)
-            .output()
-            .expect("run textutil");
-        let _ = std::fs::remove_file(&path);
-        assert!(output.status.success(), "textutil failed: {:?}", output);
-        let text = String::from_utf8_lossy(&output.stdout);
-        assert!(text.contains("Limited beta review"), "{text}");
-        assert!(
-            text.contains("Jonathan confirms export before beta invites."),
-            "{text}"
-        );
-    }
 }

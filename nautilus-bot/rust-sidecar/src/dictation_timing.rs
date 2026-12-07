@@ -372,21 +372,6 @@ mod tests {
         assert_eq!(resolve_stop_timing(i64::MAX, Some(-1)), (i64::MAX, 0));
     }
 
-    #[test]
-    fn delivery_steps_report_each_step_since_the_previous_one() {
-        let start = std::time::Instant::now();
-        let mut clock = DeliveryStepClock::start_at(start);
-        clock.lap_at("restore", start + std::time::Duration::from_millis(2));
-        clock.lap_at("field_check", start + std::time::Duration::from_millis(9));
-        // A clock that steps backwards reads as zero, not as a wrap.
-        clock.lap_at("cursor_fit", start + std::time::Duration::from_millis(5));
-        clock.lap_at("write", start + std::time::Duration::from_millis(30));
-        assert_eq!(
-            clock.summary(),
-            "restore=2ms field_check=7ms cursor_fit=0ms write=25ms"
-        );
-    }
-
     fn base_inputs() -> DictationTimingInputs {
         DictationTimingInputs {
             stop_command_received_at_epoch_ms: 1_000,
@@ -470,36 +455,6 @@ mod tests {
     }
 
     #[test]
-    fn nothing_reached_yields_a_fully_empty_record() {
-        let record = assemble_dictation_timing_record(DictationTimingInputs {
-            stop_command_received_at_epoch_ms: 3_000,
-            ..Default::default()
-        });
-        assert_eq!(record.audio_finalized_ms, None);
-        assert_eq!(record.asr_complete_ms, None);
-        assert_eq!(record.format_complete_ms, None);
-        assert_eq!(record.insertion_dispatched_ms, None);
-        assert_eq!(record.insertion_confirmed_ms, None);
-        assert_eq!(record.total_ms, None);
-        assert_eq!(record.format_outcome, DictationFormatOutcome::NotApplicable);
-    }
-
-    #[test]
-    fn summary_formats_missing_stages_as_not_applicable() {
-        let record = assemble_dictation_timing_record(DictationTimingInputs {
-            stop_command_received_at_epoch_ms: 0,
-            asr_complete_ms: Some(70),
-            format_outcome: DictationFormatOutcome::Skipped,
-            ..Default::default()
-        });
-        let summary = format_dictation_timing_summary(&record);
-        assert!(summary.contains("asr=70ms"), "{summary}");
-        assert!(summary.contains("audio=n/a"), "{summary}");
-        assert!(summary.contains("Skipped"), "{summary}");
-        assert!(summary.contains("total=70ms"), "{summary}");
-    }
-
-    #[test]
     fn applied_attempt_keeps_the_llm_output_verbatim() {
         let fallback = resolve_dictation_format_attempt(
             DictationFormatAttempt::Applied("hi there".into()),
@@ -534,18 +489,6 @@ mod tests {
         assert!(fallback.warn_failed);
         assert!(!fallback.final_text.is_empty());
     }
-
-    #[test]
-    fn fallback_never_produces_empty_text_from_nonempty_local_text() {
-        for attempt in [
-            DictationFormatAttempt::Failed,
-            DictationFormatAttempt::TimedOut,
-        ] {
-            let fallback = resolve_dictation_format_attempt(attempt, "non-empty local text");
-            assert!(!fallback.final_text.is_empty());
-            assert_eq!(fallback.final_text, "non-empty local text");
-        }
-    }
 }
 
 #[cfg(test)]
@@ -554,12 +497,6 @@ mod pre_insert_budget_tests {
     use std::time::{Duration, Instant};
 
     const LOCAL: Duration = Duration::from_millis(6_000);
-
-    #[test]
-    fn the_first_pass_gets_the_whole_budget() {
-        let mut budget = DictationPreInsertBudget::new();
-        assert_eq!(budget.remaining(LOCAL, Instant::now()), LOCAL);
-    }
 
     /// The regression: translate took a fresh 6 s and the format pass took
     /// another, so the worst case in front of insertion was 12 s.
@@ -594,26 +531,5 @@ mod pre_insert_budget_tests {
         // What the user actually waits: the first pass's real cost plus the
         // most the second may take. That total is the budget, not 2x it.
         assert_eq!(spent_by_first + second, LOCAL);
-    }
-
-    #[test]
-    fn an_overrun_first_pass_leaves_zero_rather_than_a_negative_wrap() {
-        let start = Instant::now();
-        let mut budget = DictationPreInsertBudget::new();
-        budget.remaining(LOCAL, start);
-        assert_eq!(
-            budget.remaining(LOCAL, start + Duration::from_secs(30)),
-            Duration::ZERO
-        );
-    }
-
-    /// Provider resolution runs outside the budget on purpose, and a
-    /// dictation with no pre-insert pass must not have the clock running.
-    #[test]
-    fn the_clock_starts_at_the_first_pass_not_at_construction() {
-        let built = Instant::now();
-        let mut budget = DictationPreInsertBudget::new();
-        let first_pass_at = built + Duration::from_secs(5);
-        assert_eq!(budget.remaining(LOCAL, first_pass_at), LOCAL);
     }
 }

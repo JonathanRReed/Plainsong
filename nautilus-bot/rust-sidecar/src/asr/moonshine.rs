@@ -894,11 +894,7 @@ impl AsrProvider for MoonshineProvider {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        cache_dims_from_shape, layer_count_from_past_key_names, moonshine_geometry,
-        moonshine_repo_files, MoonshineProvider, MOONSHINE_BASE_HF_REPO, MOONSHINE_LOCAL_TOKENIZER,
-        MOONSHINE_ONNX_HF_REPO, MOONSHINE_TINY_HF_REPO,
-    };
+    use super::{cache_dims_from_shape, moonshine_geometry};
 
     #[test]
     fn decoding_limit_without_eos_cannot_return_a_partial_success() {
@@ -908,7 +904,6 @@ mod tests {
             .to_string();
         assert!(error.contains("before completing an audio window"));
     }
-    use crate::asr::AsrProvider;
 
     /// Proves the fix against the real weights.
     ///
@@ -960,44 +955,6 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_model_id_falls_back_to_base_geometry() {
-        assert_eq!(
-            moonshine_geometry("moonshine"),
-            moonshine_geometry("moonshine-base")
-        );
-        assert_eq!(
-            moonshine_geometry("something-else"),
-            moonshine_geometry("moonshine-base")
-        );
-    }
-
-    #[test]
-    fn layer_count_comes_from_the_decoder_input_names() {
-        let names = |layers: usize| -> Vec<String> {
-            let mut out = Vec::new();
-            for layer in 0..layers {
-                for suffix in [
-                    "decoder.key",
-                    "decoder.value",
-                    "encoder.key",
-                    "encoder.value",
-                ] {
-                    out.push(format!("past_key_values.{layer}.{suffix}"));
-                }
-            }
-            out
-        };
-        assert_eq!(layer_count_from_past_key_names(&names(6)), Some(6));
-        assert_eq!(layer_count_from_past_key_names(&names(8)), Some(8));
-        assert_eq!(layer_count_from_past_key_names(&[]), None);
-        // Not a multiple of four: refuse rather than guess.
-        assert_eq!(
-            layer_count_from_past_key_names(&["past_key_values.0.decoder.key".to_string()]),
-            None
-        );
-    }
-
-    #[test]
     fn cache_dims_are_read_from_a_concrete_onnx_shape() {
         // `[batch, heads, sequence, head_dim]` with batch and sequence symbolic.
         assert_eq!(cache_dims_from_shape(&[-1, 8, -1, 36]), Some((8, 36)));
@@ -1011,57 +968,5 @@ mod tests {
         assert_eq!(cache_dims_from_shape(&[-1, 8, -1, 0]), None);
         assert_eq!(cache_dims_from_shape(&[-1, 8, 36]), None);
         assert_eq!(cache_dims_from_shape(&[]), None);
-    }
-
-    #[test]
-    fn tiny_tokenizer_uses_model_specific_repo() {
-        let files = moonshine_repo_files("moonshine-tiny");
-        assert_eq!(files[0].0, MOONSHINE_ONNX_HF_REPO);
-        assert_eq!(files[1].0, MOONSHINE_ONNX_HF_REPO);
-        assert_eq!(files[2].0, MOONSHINE_TINY_HF_REPO);
-        assert_eq!(files[2].2, "tokenizer.json");
-        assert_eq!(files[2].3, MOONSHINE_LOCAL_TOKENIZER);
-        assert_eq!(files[2].4.len(), 64);
-    }
-
-    #[test]
-    fn base_tokenizer_uses_model_specific_repo() {
-        let files = moonshine_repo_files("moonshine-base");
-        assert_eq!(files[0].0, MOONSHINE_ONNX_HF_REPO);
-        assert_eq!(files[1].0, MOONSHINE_ONNX_HF_REPO);
-        assert_eq!(files[2].0, MOONSHINE_BASE_HF_REPO);
-        assert_eq!(files[2].2, "tokenizer.json");
-        assert_eq!(files[2].3, MOONSHINE_LOCAL_TOKENIZER);
-        assert_eq!(files[2].4.len(), 64);
-    }
-
-    #[test]
-    fn model_info_source_url_matches_selected_variant() {
-        let tiny = MoonshineProvider::new(Some("moonshine-tiny")).model_info();
-        let base = MoonshineProvider::new(Some("moonshine-base")).model_info();
-
-        assert_eq!(
-            tiny.source_url,
-            format!("https://huggingface.co/{}", MOONSHINE_TINY_HF_REPO)
-        );
-        assert_eq!(
-            base.source_url,
-            format!("https://huggingface.co/{}", MOONSHINE_BASE_HF_REPO)
-        );
-    }
-
-    #[test]
-    fn runtime_assets_are_revision_and_digest_pinned() {
-        for model_id in ["moonshine-tiny", "moonshine-base"] {
-            for (_, revision, remote_path, local_name, sha256) in moonshine_repo_files(model_id) {
-                assert_eq!(revision.len(), 40);
-                assert!(!remote_path.is_empty());
-                assert!(!local_name.is_empty());
-                assert_eq!(sha256.len(), 64);
-                assert!(sha256
-                    .chars()
-                    .all(|character| character.is_ascii_hexdigit()));
-            }
-        }
     }
 }

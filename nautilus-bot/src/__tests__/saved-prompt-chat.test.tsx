@@ -1,6 +1,6 @@
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useSavedPromptChat } from "@/components/prompts/use-saved-prompt-chat";
 import { BUILTIN_SAVED_PROMPTS } from "@/lib/saved-prompts";
@@ -108,28 +108,6 @@ describe("the saved prompt picker in a chat box", () => {
     expect(screen.getByRole("group", { name: "Saved prompts" })).toBeTruthy();
   });
 
-  it("offers only the prompts scoped to this surface", async () => {
-    render(<ChatHarness scope="meeting" />);
-    await waitFor(() => expect(backendMocks.getSettings).toHaveBeenCalled());
-    fireEvent.change(screen.getByLabelText("Ask"), { target: { value: "/" } });
-
-    const picker = screen.getByRole("group", { name: "Saved prompts" });
-    expect(within(picker).getByText("Follow-up draft")).toBeTruthy();
-    expect(within(picker).queryByText("Budget asks")).toBeNull();
-    // Both-scoped starters are still offered.
-    expect(within(picker).getByText("Decisions made")).toBeTruthy();
-  });
-
-  it("filters as the reader keeps typing after the slash", async () => {
-    render(<ChatHarness scope="memory" />);
-    await waitFor(() => expect(backendMocks.getSettings).toHaveBeenCalled());
-    fireEvent.change(screen.getByLabelText("Ask"), { target: { value: "/budget" } });
-
-    const picker = screen.getByRole("group", { name: "Saved prompts" });
-    expect(within(picker).getByText("Budget asks")).toBeTruthy();
-    expect(within(picker).queryByText("Decisions made")).toBeNull();
-  });
-
   it("fills the input with the chosen prompt instead of sending the slash query", async () => {
     render(<ChatHarness scope="meeting" />);
     await waitFor(() => expect(backendMocks.getSettings).toHaveBeenCalled());
@@ -198,15 +176,6 @@ describe("the saved prompt picker in a chat box", () => {
     expect(screen.getByRole("group", { name: "Saved prompts" })).toBeTruthy();
   });
 
-  it("tells the reader how to close it", async () => {
-    render(<ChatHarness scope="meeting" />);
-    await waitFor(() => expect(backendMocks.getSettings).toHaveBeenCalled());
-    fireEvent.change(screen.getByLabelText("Ask"), { target: { value: "/" } });
-
-    const picker = screen.getByRole("group", { name: "Saved prompts" });
-    expect(within(picker).getByText(/Esc closes this/)).toBeTruthy();
-  });
-
   it.each(["delayed load", "failed load and retry"])("preserves the saved library and seeded prompt after %s", async (mode) => {
     let finishLoad = (_settings: Settings) => {};
     const pending = new Promise<Settings>((resolve) => { finishLoad = resolve; });
@@ -243,34 +212,6 @@ describe("the saved prompt picker in a chat box", () => {
       expect.objectContaining({ name: "Who owns the migration?", prompt: "Who owns the migration?", scope: "meeting" }),
       ...BUILTIN_SAVED_PROMPTS.map((prompt) => expect.objectContaining({ id: prompt.id })),
     ]));
-  });
-
-  it("opens the manage dialog on a new prompt seeded from a sent message", async () => {
-    render(<ChatHarness scope="meeting" />);
-    await waitFor(() => expect(backendMocks.getSettings).toHaveBeenCalled());
-
-    fireEvent.click(screen.getByRole("button", { name: "Save as prompt" }));
-
-    const nameField = (await screen.findByLabelText("Name")) as HTMLInputElement;
-    expect(nameField.value).toBe("Who owns the migration?");
-    expect((screen.getByLabelText("Prompt") as HTMLTextAreaElement).value).toBe(
-      "Who owns the migration?",
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Save prompt" }));
-
-    await waitFor(() => expect(backendMocks.setSavedPrompts).toHaveBeenCalledOnce());
-    const saved = backendMocks.setSavedPrompts.mock.calls[0][0];
-    expect(saved).toEqual(expect.arrayContaining([expect.objectContaining({
-      name: "Who owns the migration?",
-      prompt: "Who owns the migration?",
-      scope: "meeting",
-      builtIn: false,
-    })]));
-    // Every starter is written back too, because order is now a stored fact.
-    for (const builtin of BUILTIN_SAVED_PROMPTS) {
-      expect(saved.some((prompt) => prompt.id === builtin.id)).toBe(true);
-    }
   });
 });
 

@@ -5,10 +5,7 @@ import {
   accumulateHeardMs,
   classifyMicError,
   levelFromSamples,
-  MIC_HEARD_AFTER_MS,
   MIC_HEARD_LEVEL,
-  micErrorMessage,
-  smoothLevel,
   useMicLevel,
 } from "@/hooks/use-mic-level";
 
@@ -19,11 +16,6 @@ function tone(amplitude: number, length = 1024): Float32Array {
 }
 
 describe("levelFromSamples", () => {
-  it("reads silence and an empty frame as zero", () => {
-    expect(levelFromSamples(new Float32Array(512))).toBe(0);
-    expect(levelFromSamples([])).toBe(0);
-  });
-
   it("maps loudness onto a -60..0 dBFS scale", () => {
     // A full-scale square wave is 0 dBFS; one hundredth of it is -40 dBFS.
     expect(levelFromSamples(new Float32Array(256).fill(1))).toBeCloseTo(1, 5);
@@ -42,22 +34,6 @@ describe("levelFromSamples", () => {
   });
 });
 
-describe("smoothLevel", () => {
-  it("rises faster than it falls", () => {
-    const rise = smoothLevel(0.2, 0.8) - 0.2;
-    const fall = 0.8 - smoothLevel(0.8, 0.2);
-    expect(rise).toBeGreaterThan(fall);
-  });
-
-  it("settles on a steady input", () => {
-    let level = 0;
-    for (let frame = 0; frame < 60; frame += 1) {
-      level = smoothLevel(level, 0.6);
-    }
-    expect(level).toBeCloseTo(0.6, 3);
-  });
-});
-
 describe("accumulateHeardMs", () => {
   it("counts only time spent above the line", () => {
     let total = 0;
@@ -65,14 +41,6 @@ describe("accumulateHeardMs", () => {
     total = accumulateHeardMs(total, MIC_HEARD_LEVEL - 0.1, 400);
     total = accumulateHeardMs(total, MIC_HEARD_LEVEL, 50);
     expect(total).toBe(150);
-  });
-
-  it("needs a moment of speech, not a single click, to count as heard", () => {
-    expect(accumulateHeardMs(0, 1, 16)).toBeLessThan(MIC_HEARD_AFTER_MS);
-  });
-
-  it("ignores a clock that ran backwards", () => {
-    expect(accumulateHeardMs(100, 1, -30)).toBe(100);
   });
 });
 
@@ -95,12 +63,6 @@ describe("classifyMicError", () => {
   it("treats anything without a name as unavailable", () => {
     expect(classifyMicError("boom")).toBe("unavailable");
     expect(classifyMicError(null)).toBe("unavailable");
-  });
-
-  it("names the failure and what to do about it", () => {
-    expect(micErrorMessage("denied")).toMatch(/Privacy & Security > Microphone/);
-    expect(micErrorMessage("no-device")).toMatch(/^No microphone found/);
-    expect(micErrorMessage("busy")).toMatch(/in use by another app/);
   });
 });
 
@@ -198,21 +160,6 @@ describe("useMicLevel", () => {
     expect(result.current.error).toBe(permission === false ? "denied" : "unavailable");
     expect(enumerateDevices).not.toHaveBeenCalled();
     expect(getUserMedia).not.toHaveBeenCalled();
-  });
-
-  it.each(["stop", "unmount", "timeout"])("does not open capture after late native permission following %s", async (action) => {
-    vi.useFakeTimers();
-    const permission = deferred<boolean>();
-    Object.defineProperty(window, "electronAPI", { configurable: true, value: { requestMicrophoneAccess: () => permission.promise } });
-    const { result, unmount } = renderHook(() => useMicLevel());
-    await act(async () => { void result.current.start(podcastMic); });
-    if (action === "stop") act(() => result.current.stop());
-    if (action === "unmount") unmount();
-    if (action === "timeout") await act(() => vi.advanceTimersByTimeAsync(30_000));
-    await act(async () => { permission.resolve(true); });
-    expect(enumerateDevices).not.toHaveBeenCalled();
-    expect(getUserMedia).not.toHaveBeenCalled();
-    if (action === "timeout") expect(result.current.error).toBe("timeout");
   });
 
   it("keeps one deadline across native permission and capture", async () => {

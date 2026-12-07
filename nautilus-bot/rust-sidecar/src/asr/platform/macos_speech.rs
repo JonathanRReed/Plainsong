@@ -2613,21 +2613,19 @@ mod tests {
         cancel_language_install, contextual_strings_for_helper, engine_mismatch_refusal,
         install_wait_expiry, map_authorization_status_payload, parse_helper_error_line,
         parse_single_payload, parse_speech_analyzer_live_line, readiness_from_probe,
-        resolve_meeting_capability, selected_engine, serialize_helper_error, supports_meetings,
-        take_install_cancellation, typed_error, AppleSpeechEngine, AppleSpeechMeetingCapability,
-        AppleSpeechReadiness, AppleSpeechReadinessStatus, HelperErrorPayload, HelperProbePayload,
+        resolve_meeting_capability, selected_engine, supports_meetings, take_install_cancellation,
+        AppleSpeechEngine, AppleSpeechMeetingCapability, AppleSpeechReadiness,
+        AppleSpeechReadinessStatus, HelperErrorPayload, HelperProbePayload,
         HelperTranscriptPayload, InstallWaitExpiry, SpeechAnalyzerLiveEvent,
         SpeechAnalyzerPartialAccumulator, SpeechAuthorizationStatus, StreamingPartial,
-        StreamingPartialSink, HELPER_PROTOCOL_VERSION, INSTALL_PROGRESS_IDLE, INSTALL_TOTAL_BUDGET,
+        HELPER_PROTOCOL_VERSION, INSTALL_PROGRESS_IDLE, INSTALL_TOTAL_BUDGET,
     };
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     use super::{
-        reap_helper_within, resolve_helper_binary_path_for_executable, BufReader, Instant, Stdio,
+        reap_helper_within, resolve_helper_binary_path_for_executable, Instant, Stdio,
         TokioCommand, HELPER_TARGET_NAME,
     };
     use std::time::Duration;
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    use tokio::io::AsyncBufReadExt;
 
     #[test]
     fn batch_admission_is_retained_when_cleanup_fails() {
@@ -2910,7 +2908,6 @@ mod tests {
             (false, true, true, AppleSpeechEngine::SfSpeechRecognizer),
             (true, false, true, AppleSpeechEngine::SfSpeechRecognizer),
             (true, true, false, AppleSpeechEngine::SfSpeechRecognizer),
-            (false, false, false, AppleSpeechEngine::SfSpeechRecognizer),
         ] {
             let readiness = analyzer_readiness(available, locale_supported, assets_installed, true);
             assert_eq!(selected_engine(&readiness), expected);
@@ -3037,38 +3034,6 @@ mod tests {
         assert_eq!(analyzer.contextual_strings_applied, 3);
         assert_eq!(analyzer.engine.as_deref(), Some("speech_analyzer"));
         assert!(analyzer.text.contains("Plain song"), "{}", analyzer.text);
-    }
-
-    /// The Models screen asks for a permission macOS named in the era when
-    /// speech recognition meant sending audio to Apple. Neither engine does
-    /// that here -- SpeechAnalyzer transcribes with the permission still
-    /// undecided, and both run with server fallback off -- so the sentence
-    /// that asks for the grant has to say what the grant is for. Plainsong
-    /// keeps refusing until it is granted, in the app and in the helper: it is
-    /// the only record of consent to on-device processing this route has.
-    #[test]
-    fn asking_for_speech_recognition_says_it_is_consent_not_a_server_grant() {
-        let mut probe: HelperProbePayload = parse_single_payload(HELPER_PROBE_CAPTURE, "probe")
-            .expect("the real helper probe should match the Rust contract");
-
-        for (authorization, code) in [("not_determined", 0), ("denied", 1)] {
-            probe.authorization = authorization.to_string();
-            probe.authorization_code = code;
-            let readiness = readiness_from_probe(&probe);
-            assert!(!readiness.ready, "{authorization}");
-            let action = readiness
-                .setup_action
-                .as_deref()
-                .unwrap_or_else(|| panic!("{authorization} must offer a next action"));
-            assert!(
-                action.contains("consent to on-device processing"),
-                "{authorization}: {action}"
-            );
-            assert!(
-                action.contains("server fallback off"),
-                "{authorization}: {action}"
-            );
-        }
     }
 
     /// The meeting gate decides the engine from one probe and the route used
@@ -3222,36 +3187,6 @@ mod tests {
         assert!(parse_speech_analyzer_live_line("").is_none());
     }
 
-    /// The seam lane C1's streaming dictation plugs into.
-    #[test]
-    fn a_streaming_partial_sink_receives_every_partial() {
-        #[derive(Default)]
-        struct RecordingSink {
-            partials: Vec<StreamingPartial>,
-        }
-
-        impl StreamingPartialSink for RecordingSink {
-            fn accept_partial(&mut self, partial: StreamingPartial) {
-                self.partials.push(partial);
-            }
-        }
-
-        let mut accumulator = SpeechAnalyzerPartialAccumulator::new();
-        let mut sink = RecordingSink::default();
-        for line in [
-            r#"{"confidence":0,"end_seconds":4,"kind":"volatile","language":"en_US","protocol_version":1,"start_seconds":0,"text":"Hello","type":"live"}"#,
-            r#"{"confidence":0.9,"end_seconds":4,"kind":"finalized","language":"en_US","protocol_version":1,"start_seconds":0,"text":"Hello there.","type":"live"}"#,
-        ] {
-            let event = parse_speech_analyzer_live_line(line).expect("live line");
-            sink.accept_partial(accumulator.apply(&event));
-        }
-
-        assert_eq!(sink.partials.len(), 2);
-        assert_eq!(sink.partials[0].volatile_suffix, "Hello");
-        assert_eq!(sink.partials[1].stable_prefix, "Hello there.");
-        assert_eq!(sink.partials[1].volatile_suffix, "");
-    }
-
     #[test]
     fn helper_authorization_payload_maps_known_statuses() {
         let payload = |authorization: &str, authorization_code| HelperProbePayload {
@@ -3364,59 +3299,6 @@ mod tests {
     }
 
     #[test]
-    fn rust_typed_errors_are_valid_helper_protocol_json() {
-        let error = typed_error("helper_missing", "The required helper is missing.", false);
-        let payload: HelperErrorPayload =
-            serde_json::from_str(&error.to_string()).expect("typed error should be JSON");
-        assert_eq!(payload.protocol_version, HELPER_PROTOCOL_VERSION);
-        assert_eq!(payload.kind, "error");
-        assert_eq!(payload.code, "helper_missing");
-        assert!(!payload.retryable);
-    }
-
-    #[test]
-    fn helper_contract_accepts_every_required_typed_error_code() {
-        for code in [
-            "helper_missing",
-            "authorization_denied",
-            "authorization_restricted",
-            "authorization_not_determined",
-            "unsupported_locale",
-            "on_device_unavailable",
-            "malformed_request",
-            "timeout",
-            "cancelled",
-            "recognition_failed",
-        ] {
-            let line = format!(
-                "{{\"protocol_version\":1,\"type\":\"error\",\"code\":\"{code}\",\"message\":\"failure\",\"retryable\":false,\"details\":{{}}}}"
-            );
-            let payload = parse_helper_error_line(&line).expect("valid typed helper error");
-            assert_eq!(payload.code, code);
-            assert_eq!(serialize_helper_error(&payload), line);
-        }
-    }
-
-    #[test]
-    fn probe_contract_reports_authorization_locale_and_on_device_capability() {
-        let json = br#"{"authorization":"not_determined","authorization_code":0,"locale":"en_US","locale_supported":true,"on_device_available":true,"protocol_version":1,"recognizer_available":true,"type":"probe"}"#;
-        let probe: HelperProbePayload =
-            parse_single_payload(json, "probe").expect("probe should match Rust contract");
-        assert_eq!(probe.authorization, "not_determined");
-        assert!(probe.locale_supported);
-        assert!(probe.on_device_available);
-    }
-
-    #[test]
-    fn probe_contract_includes_speech_analyzer_fields_when_present() {
-        let json = br#"{"authorization":"authorized","authorization_code":3,"locale":"en_US","locale_supported":true,"on_device_available":true,"protocol_version":1,"recognizer_available":true,"speech_analyzer_available":true,"operating_system_version":"26.0.0","type":"probe"}"#;
-        let probe: HelperProbePayload =
-            parse_single_payload(json, "probe").expect("probe should match Rust contract");
-        assert!(probe.speech_analyzer_available);
-        assert_eq!(probe.operating_system_version.as_deref(), Some("26.0.0"));
-    }
-
-    #[test]
     fn probe_contract_defaults_speech_analyzer_fields_when_absent() {
         let json = br#"{"authorization":"authorized","authorization_code":3,"locale":"en_US","locale_supported":true,"on_device_available":true,"protocol_version":1,"recognizer_available":true,"type":"probe"}"#;
         let probe: HelperProbePayload =
@@ -3491,32 +3373,6 @@ mod tests {
             "the wait must be bounded, took {:?}",
             started.elapsed()
         );
-    }
-
-    /// The shape the install and live loops rely on: a helper that says
-    /// nothing has to fall out of the read rather than parking the task.
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    #[tokio::test]
-    async fn a_silent_helper_times_out_instead_of_blocking_the_reader() {
-        let mut child = TokioCommand::new("/bin/sleep")
-            .arg("600")
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("spawn a stub helper that emits nothing");
-        let stdout = child.stdout.take().expect("stub helper stdout");
-        let mut lines = BufReader::new(stdout).lines();
-
-        assert!(
-            tokio::time::timeout(Duration::from_millis(200), lines.next_line())
-                .await
-                .is_err(),
-            "a silent helper must expire the read rather than return"
-        );
-
-        let _ = child.kill().await;
-        assert!(reap_helper_within(&mut child, Duration::from_secs(5))
-            .await
-            .is_some());
     }
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

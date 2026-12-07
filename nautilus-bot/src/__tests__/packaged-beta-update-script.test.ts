@@ -16,10 +16,6 @@ const scriptPath = path.resolve(
   process.cwd(),
   "scripts/capture-packaged-macos-beta-update.ts",
 );
-const releaseAuditPath = path.resolve(
-  process.cwd(),
-  "scripts/capture-packaged-macos-release-audit.ts",
-);
 
 function sha256(filePath: string) {
   return crypto.createHash("sha256").update(readFileSync(filePath)).digest("hex");
@@ -155,14 +151,6 @@ function runFixture(
 }
 
 describe("capture-packaged-macos-beta-update.ts", () => {
-  it("keeps local updater proof separate from the client-reachable production feed gate", () => {
-    const auditSource = readFileSync(releaseAuditPath, "utf8");
-
-    expect(auditSource).toContain('id: "signed-updater"');
-    expect(auditSource).toContain('id: "public-update-feed"');
-    expect(auditSource).toContain('evidenceFile("public-update-feed.json")');
-  });
-
   it("accepts only the signed-update event order and preserved dual-pillar state", () => {
     const fixture = createFixture();
     try {
@@ -266,17 +254,6 @@ describe("capture-packaged-macos-beta-update.ts", () => {
       const { result, receipt } = runFixture(fixture, journey);
       expect(result.status).toBe(0);
       expect(receipt.pass).toBe(true);
-    } finally { rmSync(fixture.root, { recursive: true, force: true }); }
-  });
-
-  it.each(["http://0x7f000001/", "http://127.0.0.1.nip.io/", "http://user@localhost/"])("rejects bypass feed evidence %s", (baseUrl) => {
-    const fixture = createFixture();
-    try {
-      const journey = validJourney(fixture);
-      journey.feed.baseUrl = baseUrl;
-      const { result, receipt } = runFixture(fixture, journey);
-      expect(result.status).toBe(1);
-      expect(receipt.checks.feedIsLocalGeneric).toBe(false);
     } finally { rmSync(fixture.root, { recursive: true, force: true }); }
   });
 

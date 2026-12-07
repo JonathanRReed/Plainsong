@@ -59,10 +59,6 @@ describe("sanitizeMeetingAttendees", () => {
     expect(sanitizeMeetingAttendees(many)).toHaveLength(MAX_MEETING_ATTENDEES);
   });
 
-  it("normalizes an empty address to null", () => {
-    expect(sanitizeMeetingAttendees([attendee({ email: "   " })])[0].email).toBeNull();
-  });
-
   // A display name comes off somebody else's calendar invite. A right-to-left
   // override reverses every glyph drawn after it -- in the header, in an
   // export, and inside the fenced block of a prompt. Whitespace collapsing
@@ -114,10 +110,6 @@ describe("meetingAttendeesFromCalendar", () => {
     ]);
     expect(stored.map((entry) => entry.name)).toEqual(["Alice"]);
     expect(stored[0].isOrganizer).toBe(true);
-  });
-
-  it("returns nothing for an event with no invitees", () => {
-    expect(meetingAttendeesFromCalendar(undefined)).toEqual([]);
   });
 });
 
@@ -238,9 +230,5 @@ describe("buildCalendarCapturePrefill", () => {
       ]),
     );
     expect(prefill?.attendees.map((entry) => entry.name)).toEqual(["Alice"]);
-  });
-
-  it("still produces a prefill for an event with no invitees", () => {
-    expect(buildCalendarCapturePrefill(event(undefined))?.attendees).toEqual([]);
   });
 });

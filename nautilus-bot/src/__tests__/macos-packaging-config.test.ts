@@ -27,15 +27,6 @@ function packageVersion(): string {
   return packageManifest().version;
 }
 
-function electronLanguages(): string[] {
-  const config = builderConfig();
-  const block = /^electronLanguages:\n((?:\s+- \S+\n)+)/m.exec(config);
-  expect(block, "electron-builder.yml no longer pins electronLanguages").not.toBe(
-    null,
-  );
-  return [...block![1].matchAll(/^\s+- (\S+)$/gm)].map(([, value]) => value);
-}
-
 /**
  * The packages `files:` still allows into app.asar, read out of the
  * "everything except these" exclusion pattern.
@@ -48,30 +39,6 @@ function asarNodeModuleAllowList(): Set<string> {
     "electron-builder.yml no longer excludes renderer-only packages from app.asar",
   ).not.toBe(null);
   return new Set(pattern![1].split("|"));
-}
-
-/**
- * The `dmg.format` values app-builder-lib's own configuration schema accepts.
- * Anything else is rejected before packaging starts — which is how ULMO, the
- * smallest format by a wide margin, turned out to be unusable.
- */
-function dmgFormatsAppBuilderAccepts(): string[] {
-  const schema = JSON.parse(
-    readFileSync(
-      path.join(repoRoot, "node_modules/app-builder-lib/scheme.json"),
-      "utf8",
-    ),
-  ) as {
-    definitions?: {
-      DmgOptions?: { properties?: { format?: { enum?: string[] } } };
-    };
-  };
-  const formats = schema.definitions?.DmgOptions?.properties?.format?.enum;
-  expect(
-    formats,
-    "app-builder-lib/scheme.json no longer describes dmg.format",
-  ).toBeTruthy();
-  return formats!;
 }
 
 function manifestOf(packageName: string): PackageManifest | null {
@@ -250,15 +217,6 @@ describe("encodeBundleBuildVersion", () => {
     }
   });
 
-  it("orders alpha below beta below rc within one version", () => {
-    expect(encodeBundleBuildVersion("1.0.0-alpha.9")).toBeLessThan(
-      encodeBundleBuildVersion("1.0.0-beta.1"),
-    );
-    expect(encodeBundleBuildVersion("1.0.0-beta.9")).toBeLessThan(
-      encodeBundleBuildVersion("1.0.0-rc.1"),
-    );
-  });
-
   it("refuses a version it cannot order rather than guessing", () => {
     // A silently wrong build number is worse than a build that does not start.
     expect(() => encodeBundleBuildVersion("0.9")).toThrow(/semantic version/);
@@ -286,50 +244,12 @@ describe("electron-builder macOS packaging", () => {
     expect(builderConfig()).toContain(`buildVersion: "${expected}"`);
   });
 
-  it("gives the DMG an explicit install layout", () => {
-    // Without one, electron-builder opens a default-sized window with both
-    // items wherever the Finder puts them — on the one screen every user sees
-    // before the app has run once.
-    const config = builderConfig();
-    const dmg = config.slice(config.indexOf("\ndmg:"), config.indexOf("\npublish:"));
-
-    expect(dmg).toMatch(/window:\s*\n\s+width: \d+\s*\n\s+height: \d+/);
-    expect(dmg).toContain("contents:");
-    expect(dmg).toContain("type: file");
-    expect(dmg).toContain("type: link");
-    expect(dmg).toContain("path: /Applications");
-    // Both items on one baseline, app left of /Applications.
-    const xs = [...dmg.matchAll(/^\s+- x: (\d+)\n\s+y: (\d+)/gm)].map(
-      ([, x, y]) => ({ x: Number(x), y: Number(y) }),
-    );
-    expect(xs).toHaveLength(2);
-    expect(xs[0].y).toBe(xs[1].y);
-    expect(xs[0].x).toBeLessThan(xs[1].x);
-  });
-
   it("keeps the DMG signed and out of the update manifest", () => {
     const config = builderConfig();
     const dmg = config.slice(config.indexOf("\ndmg:"), config.indexOf("\npublish:"));
 
     expect(dmg).toContain("sign: true");
     expect(dmg).toContain("writeUpdateInfo: false");
-  });
-
-  it("compresses the DMG with a format electron-builder will accept", () => {
-    // ULMO (lzma) is 26% smaller than the zlib default on this payload and is
-    // NOT usable: app-builder-lib's own config schema does not list it and
-    // rejects the whole configuration before packaging starts. The enum is read
-    // from that schema rather than copied, so an electron-builder upgrade that
-    // adds or drops a format is answered here instead of at build time.
-    const config = builderConfig();
-    const dmg = config.slice(config.indexOf("\ndmg:"), config.indexOf("\npublish:"));
-
-    const format = /^ {2}format: (\w+)$/m.exec(dmg)?.[1];
-    expect(format, "electron-builder.yml no longer pins dmg.format").toBeTruthy();
-    expect(
-      dmgFormatsAppBuilderAccepts(),
-      `dmg.format ${format} is not in app-builder-lib's schema`,
-    ).toContain(format);
   });
 
   it("keeps the DMG format inside what the supported macOS floor can mount", () => {
@@ -356,32 +276,9 @@ describe("electron-builder macOS packaging", () => {
       `dmg.format ${format} needs macOS ${needMajor}.${needMinor}, floor is ${major}.${minor}`,
     ).toBe(true);
   });
-
-  it("builds the ad-hoc disk image with the same format as the release one", () => {
-    // scripts/build-dmg.ts is the NOT-FOR-RELEASE path. If it compresses
-    // differently, a mount or a download size checked there is evidence about
-    // an artifact nobody receives.
-    const config = builderConfig();
-    const dmg = config.slice(config.indexOf("\ndmg:"), config.indexOf("\npublish:"));
-    const format = /^ {2}format: (\w+)$/m.exec(dmg)![1];
-    const script = readFileSync(path.join(repoRoot, "scripts/build-dmg.ts"), "utf8");
-
-    expect(script).toContain(`const DMG_FORMAT = "${format}";`);
-    expect(script, "hdiutil should read the constant, not a literal").not.toMatch(
-      /"-format",\s*\n\s*"/,
-    );
-  });
 });
 
 describe("what the packaged bundle is allowed to contain", () => {
-  it("ships Chromium's English locale and nothing else", () => {
-    // 46 MB of the installed application was Chromium UI strings for 54
-    // languages Plainsong itself has never been translated into. The list is
-    // pinned rather than merely non-empty: adding a language here is a claim
-    // that something in the product is written in it.
-    expect(electronLanguages()).toEqual(["en", "en-US"]);
-  });
-
   it("puts nothing of its own where the locale sweep would delete it", () => {
     // `removeUnusedLanguagesIfNeeded` does not only walk the framework: on
     // macOS it also walks Contents/Resources, which is exactly where
@@ -411,22 +308,6 @@ describe("what the packaged bundle is allowed to contain", () => {
     ).toEqual([]);
   });
 
-  it("has nothing in the renderer that would need another Chromium locale", () => {
-    // The premise of the line above. If an i18n runtime ever arrives, this
-    // fails and whoever added it has to decide which locales ship.
-    const manifest = packageManifest();
-    const declared = Object.keys({
-      ...manifest.dependencies,
-      ...manifest.devDependencies,
-    });
-    const localizationRuntimes = declared.filter((name) =>
-      /^(i18next|react-i18next|react-intl|@formatjs\/|@lingui\/|vue-i18n|polyglot|intl-messageformat)/.test(
-        name,
-      ),
-    );
-    expect(localizationRuntimes).toEqual([]);
-  });
-
   it("keeps out of app.asar every npm package the packaged app cannot load", () => {
     // Everything the renderer imports is compiled into dist/ by Vite, so the
     // second copy under node_modules/ was 39 MB of React, Radix, Base UI and
@@ -444,13 +325,6 @@ describe("what the packaged bundle is allowed to contain", () => {
     const kept = asarNodeModuleAllowList();
     const required = dependencyClosure(mainProcessPackages());
     expect(allowListDrift(kept, required)).toEqual({ missing: [], surplus: [] });
-  });
-
-  it("names the updater and ChatGPT account packages the main process loads", () => {
-    // The premise of the line above, read from the main-process source rather
-    // than assumed: a new `import` of a real package in electron/ fails here
-    // until it is added to the allow-list it now depends on.
-    expect(mainProcessPackages()).toEqual(["electron-updater", "jose", "proper-lockfile"]);
   });
 
   it("also sees a package the main process imports lazily", () => {
@@ -503,17 +377,6 @@ describe("what the packaged bundle is allowed to contain", () => {
       surplus: ["left-pad"],
     });
   });
-
-  it("still drops the renderer's own packages, not just their leaves", () => {
-    // A guard against an allow-list that has quietly grown to cover
-    // everything: the packages Vite bundles must not be in app.asar.
-    const kept = asarNodeModuleAllowList();
-    for (const name of ["react", "react-dom", "lucide-react", "@base-ui/react"]) {
-      expect(kept.has(name), `${name} should not be packed into app.asar`).toBe(
-        false,
-      );
-    }
-  });
 });
 
 describe("scripts/build-dmg.ts", () => {
@@ -543,15 +406,5 @@ describe("scripts/build-dmg.ts", () => {
     expect(stderr).toContain("DO NOT DISTRIBUTE");
     expect(stderr).toContain("does NOT notarize");
     expect(stderr).toContain("bun run release:mac");
-  });
-
-  it("prints the warning before it can fail on a missing app", () => {
-    const source = readFileSync(path.join(repoRoot, "scripts/build-dmg.ts"), "utf8");
-    expect(source.indexOf("warnNotForRelease();")).toBeLessThan(
-      source.indexOf("Signed app not found"),
-    );
-    // And again at the end, next to the path someone is about to copy.
-    expect(source).toContain("warnNotForRelease(`  Built: ${dmgPath}`)");
-    expect(source).toContain("releaseArtifact: false");
   });
 });

@@ -34,7 +34,7 @@ export interface VocabularyTerm {
  * unique in the other direction too -- two words for one concept is the same
  * failure as one word for two concepts, just quieter.
  */
-export const SETTINGS_VOCABULARY: readonly VocabularyTerm[] = [
+const SETTINGS_VOCABULARY: readonly VocabularyTerm[] = [
   {
     term: "profile",
     concept: "dictation-profile",

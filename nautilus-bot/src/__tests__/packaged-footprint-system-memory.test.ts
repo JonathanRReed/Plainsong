@@ -7,7 +7,6 @@ import {
   gatePassed,
   parseFootprintOutput,
   parseProcessTable,
-  renderFootprintMarkdown,
   type StateResult,
 } from "../../scripts/lib/footprint-gate";
 import {
@@ -19,7 +18,6 @@ import {
   neuralEngineServiceName,
   parseTopMemory,
   parseVmStat,
-  renderSystemMemoryMarkdown,
   serviceTotalBytes,
   speechModelKeepReadyMs,
   summarizeSystemState,
@@ -311,21 +309,6 @@ describe("system memory report", () => {
     expect(report.states.find((row) => row.state === "post-call")!.peakWiredDeltaBytes).toBe(1800 * MIB);
   });
 
-  it("renders the effective column in the receipt's state table", () => {
-    const markdown = renderFootprintMarkdown({
-      generatedAt: "now", pass: false, appPath: "/tmp/Plainsong.app", simulateGb: 8, tier: "light",
-      simulationReachedSidecar: true, states: [appState("dictation", 563)], launchPeakBytes: null, reopenFromHiddenMs: null,
-      notes: [], systemMemory: run(36),
-    }, "cmd");
-    expect(markdown).toContain("## System memory attributed to speech");
-    expect(markdown).toContain("| dictation | dictation | 1024 MiB | 563 MiB | 0 MiB | - | PASS | +638 MiB | 1201 MiB | FAIL (attributed) |");
-    const without = renderFootprintMarkdown({
-      generatedAt: "now", pass: false, appPath: "/tmp/Plainsong.app", simulateGb: 8, tier: "light",
-      simulationReachedSidecar: true, states: [appState("dictation", 563)], launchPeakBytes: null, reopenFromHiddenMs: null, notes: [],
-    }, "cmd");
-    expect(without).toContain("| PASS | - | - | not measured |");
-  });
-
   it("warns when the helper never released while sampling", () => {
     clock = 0;
     const baseline = [sample("baseline", 0, false)];
@@ -360,14 +343,6 @@ describe("system memory report", () => {
     expect(report.baseline).toBeNull();
     expect(summarizeSystemState("dictation", [], systemBaseline([]))).toMatchObject({ samples: 0, peakWiredDeltaBytes: null });
     expect(report.warnings[0]).toContain("No pre-launch system baseline");
-  });
-
-  it("renders the section with the shared-Mac caveat and the effective column", () => {
-    const markdown = renderSystemMemoryMarkdown(run(36));
-    expect(markdown).toContain("include other apps' activity");
-    expect(markdown).toContain("| dictation | attributed | +628 MiB | 638 MiB | 563 MiB | 1201 MiB | 1024 MiB | FAIL |");
-    expect(markdown).toContain("| dictation | 3 | +700 MiB | +660 MiB | +660 MiB | +50 MiB | +10 MiB | 3 |");
-    expect(renderSystemMemoryMarkdown(undefined)).toBe("Not recorded.");
   });
 });
 

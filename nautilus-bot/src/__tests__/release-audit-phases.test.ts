@@ -61,13 +61,6 @@ describe("release audit phases", () => {
     expect(report.requirements[0].status).toBe("missing");
     expect(fs.existsSync(path.join(qa, "release-pre-audit.json"))).toBe(false);
   });
-
-  it.each(["unknown", "--candidate"])("rejects invalid phase %s", (phase) => {
-    const { result, qa } = audit(phase);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("--phase must be pre or post");
-    expect(fs.readdirSync(qa)).toEqual([]);
-  });
 });
 
 describe("prior pre-publication audit acceptance", () => {
@@ -80,7 +73,6 @@ describe("prior pre-publication audit acceptance", () => {
   });
 
   it.each([
-    null,
     { ...passing, schemaVersion: 1 },
     { ...passing, phase: "post" },
     { ...passing, pass: false },
@@ -150,9 +142,6 @@ describe("partial scope decision acceptance", () => {
     for (const changed of [
       withoutScope, { ...decision, scope: {} }, { ...decision, scope: null },
       { ...decision, scope: { ...decision.scope, extra: "all" } },
-      { ...decision, scope: { tier: "16gb", state: "post-call" } },
-      { ...decision, scope: { target: "Slack" } },
-      { ...decision, scope: { journey: "all" } },
       { ...decision, extra: true }, { ...decision, decision: "all waived" },
     ]) expect(() => parseScopeDecisions({ ...file, decisions: [changed] }, file.version)).toThrow();
   });

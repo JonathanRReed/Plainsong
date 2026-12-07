@@ -46,15 +46,6 @@ describe("TranscriptViewer playback keys", () => {
     fireEvent.keyDown(edit, { key: " " });
     expect(onTogglePlayback).not.toHaveBeenCalled();
   });
-
-  it("does nothing with the keys when no player is wired", () => {
-    render(<TranscriptViewer segments={SEGMENTS} />);
-    const region = screen.getByRole("group", { name: "Transcript turns" });
-    // No handler, no throw, and the default is not prevented.
-    const event = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
-    region.dispatchEvent(event);
-    expect(event.defaultPrevented).toBe(false);
-  });
 });
 
 describe("TranscriptViewer follows the playhead", () => {

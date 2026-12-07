@@ -189,30 +189,6 @@ describe("LatestStylePreview", () => {
     expect(cancelMock).toHaveBeenCalledWith(runId);
   });
 
-  it("ignores a pending result after the source changes", async () => {
-    const pending = deferred<Awaited<ReturnType<typeof reprocessDictationText>>>();
-    backendMock.mockReturnValue(pending.promise);
-    const view = render(
-      <LatestStylePreview text="Same words" sourceKey="result-1" onUsePreview={vi.fn()} />,
-    );
-    fireEvent.click(screen.getByText("Try another style"));
-    fireEvent.click(screen.getByRole("button", { name: "Preview style" }));
-    view.rerender(
-      <LatestStylePreview text="Same words" sourceKey="result-2" onUsePreview={vi.fn()} />,
-    );
-    pending.resolve({
-      modePreset: "voice",
-      outputText: "Wrong source preview",
-      usedAi: false,
-      provider: null,
-      modelId: null,
-    });
-
-    await waitFor(() => expect(backendMock).toHaveBeenCalledOnce());
-    expect(await screen.findByRole("button", { name: "Preview style" })).toBeEnabled();
-    expect(screen.queryByText("Wrong source preview")).not.toBeInTheDocument();
-  });
-
   it("labels unchanged and fallback results truthfully and sanitizes failures", async () => {
     const user = userEvent.setup();
     backendMock

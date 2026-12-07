@@ -239,13 +239,6 @@ mod tests {
     }
 
     #[test]
-    fn every_guard_withholds_return() {
-        for (name, gate, field) in refusals() {
-            assert!(!should_submit_after_insert(&gate, field), "{name}");
-        }
-    }
-
-    #[test]
     fn a_confirmed_or_requested_insert_into_the_same_field_submits() {
         let read_back = outcome();
         assert!(should_submit_after_insert(

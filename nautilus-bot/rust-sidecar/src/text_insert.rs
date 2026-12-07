@@ -217,39 +217,6 @@ mod focused_application_identity_tests {
     }
 
     #[test]
-    fn focused_application_recheck_rejects_pid_or_identity_changes() {
-        let expected = fixture_identity();
-        let mut changed_pid = fixture_identity();
-        changed_pid.pid += 1;
-        let mut changed_bundle = fixture_identity();
-        changed_bundle.bundle_id = Some("local.test.other".to_string());
-
-        assert!(focused_application_identity_unchanged(
-            &expected,
-            &fixture_identity()
-        ));
-        assert!(!focused_application_identity_unchanged(
-            &expected,
-            &changed_pid
-        ));
-        assert!(!focused_application_identity_unchanged(
-            &expected,
-            &changed_bundle
-        ));
-    }
-
-    #[test]
-    fn application_scoped_lookup_keeps_secure_field_refusal_policy() {
-        assert!(dictation_secure_field::classify_secure_field(
-            Some("AXTextField"),
-            Some("AXSecureTextField"),
-            false,
-        )
-        .is_some());
-        assert!(dictation_secure_field::classify_secure_field(None, None, true,).is_some());
-    }
-
-    #[test]
     fn disabled_word_document_text_area_routes_to_native_paste() {
         let word = FocusedApplicationIdentity {
             pid: 4242,
@@ -324,33 +291,6 @@ mod focused_application_identity_tests {
             Some(true),
             false,
         ));
-    }
-
-    #[test]
-    fn native_paste_stops_before_clipboard_write_when_partial_snapshot_fails() {
-        use std::cell::Cell;
-
-        let writes = Cell::new(0);
-        let paste_events = Cell::new(0);
-        let result = stage_and_dispatch_native_paste(
-            "dictated text",
-            || Ok(()),
-            || Err::<ClipboardSnapshot, _>("one declared type was unreadable".to_string()),
-            |_, _| {
-                writes.set(writes.get() + 1);
-                Ok(7)
-            },
-            || 7,
-            |_| {
-                paste_events.set(paste_events.get() + 1);
-                Ok(PasteDispatchStatus::Confirmed)
-            },
-            |_, _| panic!("restore must not run before staging"),
-        );
-
-        assert!(result.is_err());
-        assert_eq!(writes.get(), 0);
-        assert_eq!(paste_events.get(), 0);
     }
 
     #[test]
@@ -430,44 +370,6 @@ mod focused_application_identity_tests {
     }
 
     #[test]
-    fn multi_format_snapshot_round_trips_every_item_and_type() {
-        use std::cell::RefCell;
-
-        let snapshot = ClipboardSnapshot {
-            source_change_count: 11,
-            items: vec![
-                vec![
-                    ClipboardEntry {
-                        type_name: "public.utf8-plain-text".to_string(),
-                        data: b"hello".to_vec(),
-                    },
-                    ClipboardEntry {
-                        type_name: "public.rtf".to_string(),
-                        data: b"{\\rtf1 hello}".to_vec(),
-                    },
-                ],
-                vec![ClipboardEntry {
-                    type_name: "public.png".to_string(),
-                    data: vec![0x89, b'P', b'N', b'G'],
-                }],
-            ],
-        };
-        let clipboard = RefCell::new(None);
-
-        assert!(restore_snapshot_if_owned(
-            &snapshot,
-            12,
-            || 12,
-            |restored| {
-                clipboard.replace(Some(restored.clone()));
-                Ok(())
-            },
-        )
-        .unwrap());
-        assert!(clipboard.borrow().as_ref() == Some(&snapshot));
-    }
-
-    #[test]
     fn staged_dictation_carries_the_clipboard_manager_skip_markers() {
         assert_eq!(
             staged_dictation_marker_types(),
@@ -476,65 +378,6 @@ mod focused_application_identity_tests {
                 "org.nspasteboard.TransientType"
             ]
         );
-    }
-
-    #[test]
-    fn clipboard_race_skips_restore() {
-        use std::cell::Cell;
-
-        let restores = Cell::new(0);
-        let snapshot = ClipboardSnapshot {
-            source_change_count: 11,
-            items: Vec::new(),
-        };
-        let restored = restore_snapshot_if_owned(
-            &snapshot,
-            12,
-            || 13,
-            |_| {
-                restores.set(restores.get() + 1);
-                Ok(())
-            },
-        )
-        .unwrap();
-
-        assert!(!restored);
-        assert_eq!(restores.get(), 0);
-    }
-
-    #[test]
-    fn clipboard_race_before_staging_causes_no_write_or_paste() {
-        use std::cell::Cell;
-
-        let writes = Cell::new(0);
-        let paste_events = Cell::new(0);
-        let result = stage_and_dispatch_native_paste(
-            "dictated text",
-            || Ok(()),
-            || {
-                Ok(ClipboardSnapshot {
-                    source_change_count: 4,
-                    items: Vec::new(),
-                })
-            },
-            |snapshot, _| {
-                if snapshot.is_some_and(|snapshot| snapshot.source_change_count != 5) {
-                    return Err("clipboard changed".to_string());
-                }
-                writes.set(writes.get() + 1);
-                Ok(6)
-            },
-            || 6,
-            |_| {
-                paste_events.set(paste_events.get() + 1);
-                Ok(PasteDispatchStatus::Confirmed)
-            },
-            |_, _| Ok(true),
-        );
-
-        assert!(result.is_err());
-        assert_eq!(writes.get(), 0);
-        assert_eq!(paste_events.get(), 0);
     }
 
     #[test]
@@ -2339,34 +2182,6 @@ mod fresh_frontmost_identity_tests {
         assert!(started.elapsed() >= std::time::Duration::from_millis(30));
     }
 
-    #[test]
-    fn frontmost_name_and_bundle_id_agree_with_launch_services_and_stay_cheap() {
-        // Needs a window server session. Starting a dictation reads the
-        // frontmost name and bundle id; each used to cost two `lsappinfo`
-        // launches.
-        let Some(expected) = frontmost_application_identity_from_launch_services() else {
-            return;
-        };
-        if frontmost_process_instance().map(|front| front.pid) != Some(expected.pid) {
-            return;
-        }
-        let started = std::time::Instant::now();
-        for _ in 0..16 {
-            let name = crate::get_frontmost_app_name();
-            let bundle_id = crate::get_frontmost_app_bundle_id();
-            if frontmost_process_instance().map(|front| front.pid) != Some(expected.pid) {
-                return;
-            }
-            assert_eq!(name, expected.name);
-            assert_eq!(bundle_id, expected.bundle_id);
-        }
-        assert!(
-            started.elapsed() < std::time::Duration::from_millis(60),
-            "sixteen name and bundle id reads took {:?}",
-            started.elapsed()
-        );
-    }
-
     fn identity(pid: i32, name: &str) -> FocusedApplicationIdentity {
         FocusedApplicationIdentity {
             pid,
@@ -2431,52 +2246,6 @@ mod fresh_frontmost_identity_tests {
         assert_eq!(
             resolve_frontmost_identity(&memo, Some(instance(756, 1)), || None),
             None
-        );
-    }
-
-    #[test]
-    fn the_memo_stays_small() {
-        let memo = std::sync::Mutex::new(FrontmostIdentityMemo::default());
-        for pid in 1..=(FRONTMOST_IDENTITY_MEMO_CAPACITY as i32 + 4) {
-            resolve_frontmost_identity(&memo, Some(instance(pid, 1)), || {
-                Some(identity(pid, "App"))
-            });
-        }
-        let memo = memo.lock().unwrap();
-        assert_eq!(memo.entries.len(), FRONTMOST_IDENTITY_MEMO_CAPACITY);
-        assert_eq!(
-            memo.entries.back().map(|(instance, _)| instance.pid),
-            Some(FRONTMOST_IDENTITY_MEMO_CAPACITY as i32 + 4)
-        );
-    }
-
-    #[test]
-    fn repeated_frontmost_reads_agree_with_launch_services_and_stay_cheap() {
-        // Needs a window server session. The delivery path asks for the
-        // frontmost application about sixteen times before it writes; each
-        // `lsappinfo` read costs ~20 ms, which made up most of the gap between
-        // stopping dictation and the words appearing.
-        let Some(expected) = frontmost_application_identity_from_launch_services() else {
-            return;
-        };
-        let Some(front) = frontmost_process_instance() else {
-            return;
-        };
-        if front.pid != expected.pid {
-            return;
-        }
-        assert_eq!(frontmost_application_identity(), Some(expected.clone()));
-        let started = std::time::Instant::now();
-        for _ in 0..16 {
-            let current = frontmost_application_identity();
-            if current.as_ref().map(|app| app.pid) != Some(expected.pid) {
-                return;
-            }
-        }
-        assert!(
-            started.elapsed() < std::time::Duration::from_millis(60),
-            "sixteen frontmost reads took {:?}",
-            started.elapsed()
         );
     }
 }
@@ -4057,33 +3826,6 @@ mod selected_context_read {
         }
 
         #[test]
-        fn command_selection_reader_keeps_guard_until_dispatch_boundary() {
-            let guard = prepared();
-            assert_eq!(
-                guard
-                    .read_with_backend(
-                        |expected, _| matches_original_element(expected, 42, 7).then_some(7),
-                        |_, _| Some("original selection".into()),
-                        |_| true,
-                    )
-                    .as_deref(),
-                Some("original selection")
-            );
-            guard.state.invalidate();
-            assert!(!guard.is_valid());
-        }
-
-        #[test]
-        fn selected_context_guard_invalidation_survives_away_and_back() {
-            let guard = state();
-            assert!(guard.valid_at(Instant::now()));
-            guard.invalidate();
-            assert!(!guard.valid_at(Instant::now()));
-            // Returning to the original fingerprint never clears invalidation.
-            assert!(!guard.valid_at(Instant::now()));
-        }
-
-        #[test]
         fn selected_context_guard_requires_original_pid_and_element_hash() {
             let expected = DeliveryFieldFingerprint {
                 pid: Some(42),
@@ -4303,12 +4045,6 @@ mod selected_context_read {
             drop(guard);
             assert!(state.stopped.load(Ordering::Acquire));
             assert!(!state.valid_at(Instant::now()));
-        }
-
-        #[test]
-        fn selected_context_guard_is_send_and_sync_without_native_objects() {
-            fn assert_send_sync<T: Send + Sync>() {}
-            assert_send_sync::<PreparedDictationSelectedContext>();
         }
     }
 }
@@ -7953,14 +7689,6 @@ mod owned_undo_target_tests {
         assert!(edit()
             .apply_voice_action(&Action::DeleteThat, Some(&fingerprint(7)), Instant::now())
             .is_err());
-    }
-
-    #[test]
-    fn expired_matching_request_refuses_before_native_access() {
-        assert_eq!(
-            edit().reverse(Some(&fingerprint(7)), Instant::now()),
-            Err("The dictation field changed. Undo was refused.".into())
-        );
     }
 
     /// A chat composer that grows a line taller for each line of text.

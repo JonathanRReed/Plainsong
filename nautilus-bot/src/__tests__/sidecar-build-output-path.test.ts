@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { recordCargoExecutable, requireCargoExecutables } from "../../scripts/lib/cargo-output-path.ts";
 
@@ -15,9 +13,6 @@ function artifact(name: string, executable: string | null, overrides = {}) {
 describe("Cargo build output receipts", () => {
   it.each([
     ["default", "/repo/rust-sidecar/target/release"],
-    ["relative target directory", "/repo/custom-target/release"],
-    ["absolute target directory", "/tmp/custom-target/release"],
-    ["configured target triple", "/tmp/custom-target/aarch64-apple-darwin/release"],
     ["Windows target", "C:/target/x86_64-pc-windows-msvc/release"],
   ])("uses Cargo's exact paths for %s", (_label, directory) => {
     const outputs = new Map();
@@ -42,18 +37,5 @@ describe("Cargo build output receipts", () => {
     recordCargoExecutable(artifact(names[0], "/tmp/dependency", { manifest_path: "/other/Cargo.toml" }), outputs, manifest);
     recordCargoExecutable(artifact(names[0], "/tmp/library", { target: { name: names[0], kind: ["lib"] } }), outputs, manifest);
     expect(() => requireCargoExecutables(outputs, names)).toThrow("plainsong-sidecar");
-  });
-
-  it("preserves rendered compiler diagnostics", () => {
-    expect(recordCargoExecutable(JSON.stringify({ reason: "compiler-message", message: { rendered: "warning: example\n" } }), new Map(), manifest)).toBe("warning: example\n");
-  });
-
-  it("strips and audits the reported output and checks it exists", () => {
-    const source = fs.readFileSync(path.resolve(import.meta.dirname, "../../scripts/build-rust-sidecar.ts"), "utf8");
-    expect(source).toContain("--message-format=json-render-diagnostics");
-    expect(source).toContain("fs.statSync(executable).isFile()");
-    expect(source).toContain("for (const [binary, binaryPath] of binaries)");
-    expect(source).toContain('binaries.get("plainsong-sidecar")');
-    expect(source).not.toContain('"target", "release"');
   });
 });

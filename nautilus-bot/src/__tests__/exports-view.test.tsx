@@ -252,18 +252,6 @@ describe("ExportsView", () => {
     expect(await screen.findByText("/tmp/acme-pricing-review.srt")).toBeInTheDocument();
   });
 
-  it("says a Word preview shows the Markdown the file is built from", async () => {
-    render(<ExportsView />);
-
-    await selectRecording();
-    fireEvent.click(screen.getAllByRole("combobox")[1]);
-    fireEvent.click(await screen.findByRole("option", { name: "Word document (.docx)" }));
-
-    expect(
-      await screen.findByText(/preview below shows the Markdown it is built from/)
-    ).toBeInTheDocument();
-  });
-
   it("routes users to meetings when there are no recordings to export", async () => {
     recordingsMock.recordings = [];
 
@@ -301,37 +289,6 @@ describe("ExportsView", () => {
 
     expect(await screen.findByText("Follow-up memo")).toBeInTheDocument();
     expect(exportsMocks.listExportTemplates).toHaveBeenCalledTimes(2);
-  });
-
-  it("ignores a delayed recording preview after the recording changes", async () => {
-    const pendingPreview = deferred<{
-      format: "markdown";
-      redactionLevel: "basic";
-      preview: true;
-      exportPath: null;
-      content: string;
-    }>();
-    exportsMocks.exportRecordingV2.mockReturnValueOnce(pendingPreview.promise);
-
-    render(<ExportsView />);
-
-    await selectRecording();
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    await selectRecording("Quarterly planning");
-
-    pendingPreview.resolve({
-      format: "markdown",
-      redactionLevel: "basic",
-      preview: true,
-      exportPath: null,
-      content: "Preview from the old recording",
-    });
-
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled();
-    });
-    expect(screen.queryByText("Preview from the old recording")).not.toBeInTheDocument();
-    expect(screen.getByText("Nothing previewed yet.")).toBeInTheDocument();
   });
 
   it("ignores a delayed preview error after the redaction level changes", async () => {

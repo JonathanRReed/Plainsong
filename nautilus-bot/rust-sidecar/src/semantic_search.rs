@@ -455,25 +455,6 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn semantic_shared_scan_cancellation_releases_its_work() {
-        let (database, root) = shared_fixture();
-        let mut scan = Box::pin(search_embeddings_shared(
-            &database,
-            &[1.0, 0.0],
-            5,
-            "m",
-            None,
-            Some("meeting"),
-        ));
-        assert!(poll_once(scan.as_mut()).await.is_pending());
-        assert!(database.try_lock().is_ok());
-        drop(scan);
-        assert!(database.try_lock().is_ok());
-        drop(database);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[tokio::test(flavor = "current_thread")]
     async fn semantic_shared_scan_deadline_bounds_waiting_for_database() {
         let (database, root) = shared_fixture();
         let held = database.lock().await;

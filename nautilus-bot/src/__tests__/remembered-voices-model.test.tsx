@@ -102,13 +102,6 @@ describe("remembered voices under another speaker model", () => {
     expect(notice).not.toHaveTextContent("remembered with ECAPA-TDNN 512");
   });
 
-  it("says nothing in the fallback case when every voice matches the model that runs", async () => {
-    voices.splice(0, voices.length, voice("Dana", "ecapa_tdnn_speaker"));
-    renderWith("pyannote_community1", "ecapa_tdnn_speaker");
-    await screen.findByText(/· ECAPA-TDNN 512/);
-    expect(screen.queryByTestId("remembered-voices-model-notice")).toBeNull();
-  });
-
   it("says plainly when no speaker model is downloaded at all", () => {
     expect(
       rememberedVoicesModelNote({

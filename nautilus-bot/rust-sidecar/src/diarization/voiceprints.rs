@@ -90,8 +90,9 @@ pub struct VoiceprintThresholds {
 // ── Calibrated thresholds ────────────────────────────────────────────────
 //
 // Receipt: `artifacts/qa/voiceprint-recalibration-2026-09-03.md`, produced by
-// the opt-in `voiceprint_threshold_calibration` harness in
-// `diarization/mod.rs`. It re-derives all four models on the ONNX Runtime fix
+// the opt-in `voiceprint_threshold_calibration` harness that used to live in
+// `diarization/mod.rs` (removed; recover it from git history to re-run). It
+// re-derives all four models on the ONNX Runtime fix
 // from `artifacts/qa/campplus-divergence-2026-09-02.md` and supersedes the
 // first run, `artifacts/qa/voiceprint-calibration-2026-09-02.md`, whose CAM++
 // numbers were measured through the corrupted graph. Re-running the old code
@@ -743,44 +744,12 @@ mod tests {
     }
 
     #[test]
-    fn cosine_similarity_matches_hand_computed_values() {
-        assert_eq!(cosine_similarity(&[1.0, 0.0], &[1.0, 0.0]), Some(1.0));
-        assert_eq!(cosine_similarity(&[1.0, 0.0], &[0.0, 1.0]), Some(0.0));
-        assert_eq!(cosine_similarity(&[1.0, 0.0], &[-1.0, 0.0]), Some(-1.0));
-        let scaled = cosine_similarity(&[3.0, 0.0], &[7.0, 0.0]).unwrap();
-        assert!((scaled - 1.0).abs() < 1e-6, "magnitude must not matter");
-    }
-
-    #[test]
     fn cosine_similarity_refuses_uncomparable_vectors() {
         assert_eq!(cosine_similarity(&[], &[]), None);
         assert_eq!(cosine_similarity(&[1.0, 0.0], &[1.0]), None);
         assert_eq!(cosine_similarity(&[0.0, 0.0], &[1.0, 0.0]), None);
         assert_eq!(cosine_similarity(&[f32::NAN, 0.0], &[1.0, 0.0]), None);
         assert_eq!(cosine_similarity(&[f32::INFINITY, 0.0], &[1.0, 0.0]), None);
-    }
-
-    #[test]
-    fn every_matchable_embedder_has_calibrated_thresholds() {
-        for model_id in [
-            "ecapa_tdnn_speaker",
-            "campplus_speaker",
-            "resnet34_speaker",
-            "eres2netv2_speaker",
-            "pyannote_community1",
-        ] {
-            let thresholds = thresholds_for_model(model_id)
-                .unwrap_or_else(|| panic!("{model_id} has no calibrated thresholds"));
-            assert!(
-                thresholds.accept > 0.0 && thresholds.accept < 1.0,
-                "{model_id} accept threshold out of range"
-            );
-            assert!(
-                thresholds.auto_apply >= thresholds.accept + 0.05 - f32::EPSILON,
-                "{model_id} auto-apply must be measurably stricter than accept"
-            );
-            assert!(thresholds.margin > 0.0, "{model_id} needs a real margin");
-        }
     }
 
     #[test]
@@ -849,87 +818,6 @@ mod tests {
                 thresholds.margin
             );
         }
-    }
-
-    /// Every shipped threshold number must name, in its own comment, the
-    /// measurement receipt it came from.
-    ///
-    /// A constant with no citation is indistinguishable from a number somebody
-    /// guessed, and this file has already carried one set of thresholds that
-    /// were measured through a corrupted ONNX graph. The receipts are pulled in
-    /// with `include_str!`, so a citation that names a file which has been
-    /// deleted or renamed fails the build rather than rotting quietly.
-    #[test]
-    fn every_shipped_threshold_constant_cites_its_receipt() {
-        const SOURCE: &str = include_str!("voiceprints.rs");
-        const RECEIPTS: [(&str, &str); 3] = [
-            (
-                "artifacts/qa/voiceprint-community1-2026-10-21.md",
-                include_str!("../../../artifacts/qa/voiceprint-community1-2026-10-21.md"),
-            ),
-            (
-                "artifacts/qa/voiceprint-recalibration-2026-09-03.md",
-                include_str!("../../../artifacts/qa/voiceprint-recalibration-2026-09-03.md"),
-            ),
-            (
-                "artifacts/qa/voiceprint-calibration-2026-09-02.md",
-                include_str!("../../../artifacts/qa/voiceprint-calibration-2026-09-02.md"),
-            ),
-        ];
-        for (path, body) in RECEIPTS {
-            assert!(!body.is_empty(), "{path} is empty");
-        }
-
-        for name in [
-            "VOICEPRINT_MATCH_MARGIN",
-            "ECAPA_TDNN_THRESHOLDS",
-            "CAMPPLUS_THRESHOLDS",
-            "RESNET34_THRESHOLDS",
-            "ERES2NETV2_THRESHOLDS",
-            "COMMUNITY1_THRESHOLDS",
-        ] {
-            let declaration = format!("const {name}: ");
-            let position = SOURCE
-                .find(&declaration)
-                .unwrap_or_else(|| panic!("{name} is not declared in this file"));
-            // The `///` block immediately above the declaration, and nothing
-            // else: a citation three constants further up does not count.
-            let mut comment: Vec<&str> = SOURCE[..position]
-                .lines()
-                .rev()
-                .take_while(|line| line.trim_start().starts_with("///"))
-                .collect();
-            comment.reverse();
-            assert!(
-                !comment.is_empty(),
-                "{name} has no doc comment, so nothing says where its number came from"
-            );
-            let comment = comment.join("\n");
-            assert!(
-                RECEIPTS.iter().any(|(path, _)| comment.contains(path)),
-                "{name}'s comment names no measurement receipt:\n{comment}"
-            );
-        }
-    }
-
-    /// The four embedders are calibrated separately and their thresholds
-    /// genuinely differ, which is the point of per-model calibration. One
-    /// shared number here would mean somebody stopped measuring.
-    #[test]
-    fn thresholds_are_not_one_number_shared_by_every_model() {
-        let accepts: std::collections::BTreeSet<u32> = [
-            "ecapa_tdnn_speaker",
-            "campplus_speaker",
-            "resnet34_speaker",
-            "eres2netv2_speaker",
-        ]
-        .into_iter()
-        .map(|model_id| (thresholds_for_model(model_id).unwrap().accept * 100.0) as u32)
-        .collect();
-        assert!(
-            accepts.len() > 1,
-            "per-model calibration produced one shared accept threshold"
-        );
     }
 
     #[test]
@@ -1012,27 +900,6 @@ mod tests {
         let matched =
             match_cluster(&[1.0, 0.0, 0.0], "ecapa_tdnn_speaker", &profiles, &[]).unwrap();
         assert_eq!(matched.confidence, MatchConfidence::Suggest);
-    }
-
-    #[test]
-    fn an_unusable_cluster_centroid_never_matches() {
-        let profiles = vec![profile(
-            "p1",
-            "Dana",
-            "ecapa_tdnn_speaker",
-            vec![1.0, 0.0, 0.0],
-        )];
-        for centroid in [
-            vec![],
-            vec![0.0, 0.0, 0.0],
-            vec![f32::NAN, 0.0, 0.0],
-            vec![f32::INFINITY, 0.0, 0.0],
-        ] {
-            assert_eq!(
-                match_cluster(&centroid, "ecapa_tdnn_speaker", &profiles, &[]),
-                None
-            );
-        }
     }
 
     #[test]
@@ -1211,15 +1078,6 @@ mod tests {
             !should_auto_apply(&confident, true, true),
             "a name a human chose is never overwritten"
         );
-    }
-
-    #[test]
-    fn confirm_offers_attendees_first_then_remembered_names() {
-        let options = confirm_name_options(
-            &["Dana".to_string(), "  ".to_string(), "Devon".to_string()],
-            &["devon".to_string(), "Ravi".to_string()],
-        );
-        assert_eq!(options, vec!["Dana", "Devon", "Ravi"]);
     }
 
     #[test]

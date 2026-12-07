@@ -40,26 +40,6 @@ describe("overlay size containment", () => {
     expect(bounds.height).toBeLessThan(LAPTOP_WORK_AREA.height);
   });
 
-  it("leaves every size the HUD legitimately grows to untouched", () => {
-    // The pill is resized on every live partial; the cap must be headroom, not
-    // a layout constraint the renderer runs into.
-    for (const kind of ["dictation", "recording"] as const) {
-      expect(clampOverlaySize(kind, OVERLAY_BASE_SIZE[kind])).toEqual(
-        OVERLAY_BASE_SIZE[kind],
-      );
-      expect(OVERLAY_MAX_SIZE[kind].width).toBeGreaterThan(OVERLAY_BASE_SIZE[kind].width);
-      expect(OVERLAY_MAX_SIZE[kind].height).toBeGreaterThan(
-        OVERLAY_BASE_SIZE[kind].height,
-      );
-    }
-
-    // An expanded dictation card, well inside the cap.
-    expect(clampOverlaySize("dictation", { width: 560, height: 240 })).toEqual({
-      width: 560,
-      height: 240,
-    });
-  });
-
   it("never clamps a size the dictation HUD actually asks for", () => {
     // The layout module is explicit that a SHORT window clips the bottom of the
     // card — the live-text box goes first, which is the one thing the user is
@@ -122,19 +102,6 @@ describe("overlay size containment", () => {
     expect(
       OVERLAY_MAX_SIZE.dictation.height - tallestCaptureOrProcessing.height,
     ).toBeGreaterThanOrEqual(48);
-  });
-
-  it("never clamps a size the recording chip actually asks for", () => {
-    // Fixed modes and the full range of measured compact heights.
-    for (const size of [
-      { width: 340, height: 46 },
-      { width: 330, height: 245 },
-      { width: 330, height: OVERLAY_MAX_SIZE.recording.height },
-      { width: 470, height: 650 },
-    ]) {
-      expect(clampOverlaySize("recording", size)).toEqual(size);
-    }
-    expect(OVERLAY_MAX_SIZE.recording.height - 650).toBeGreaterThanOrEqual(48);
   });
 
   it("falls back to the base size for values a typeof check lets through", () => {

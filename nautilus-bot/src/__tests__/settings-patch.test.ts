@@ -40,16 +40,6 @@ describe("settings changes", () => {
     expect(current).toEqual({ ...before, unrelated: "newer", models: { old: "model", recent: "latest" } });
   });
 
-  it("keeps the final off action when the saved baseline was also off", () => {
-    const off = { audio: { keep: false }, theme: "light" };
-    const on = { ...off, audio: { keep: true } };
-    const changes = mergeSettingsPatches(diffSettings(off, on), diffSettings(on, off));
-    expect(applySettingsPatch({ ...on, theme: "dark" }, changes)).toEqual({
-      audio: { keep: false }, theme: "dark",
-    });
-    expect(changes.operations).toHaveLength(1);
-  });
-
   it("retains parent initialization before child edits and drops overwritten children", () => {
     const initialized = { route: { provider: "local", model: "old" } };
     const changed = { route: { provider: "local", model: "new" } };

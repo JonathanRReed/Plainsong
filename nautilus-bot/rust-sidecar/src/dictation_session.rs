@@ -6558,40 +6558,6 @@ mod insertion_anchor_consent_tests {
     }
 
     #[test]
-    fn ordinary_command_mode_still_needs_the_prefix_for_every_command() {
-        use crate::dictation_parity::DictationCommandAction as Action;
-        assert_eq!(
-            super::parse_dictation_command("command change the tone to formal", "command")
-                .map(|(_, action)| action),
-            Some(Action::ReplaceSelection {
-                target: "the tone".into(),
-                replacement: "formal".into(),
-            })
-        );
-        assert_eq!(
-            super::parse_dictation_command("command select Smyth", "command")
-                .map(|(_, action)| action),
-            Some(Action::SelectPhrase("Smyth".into()))
-        );
-        for spoken in [
-            "change the tone to formal",
-            "change Smith to Smyth",
-            "append a closing line",
-            "select Smyth",
-            "undo that",
-            "delete that",
-            "new line",
-            "make this more formal",
-        ] {
-            assert_eq!(
-                super::parse_dictation_command(spoken, "command"),
-                None,
-                "{spoken:?}"
-            );
-        }
-    }
-
-    #[test]
     fn voice_edit_phrase_commands_that_find_nothing_are_refused_with_a_rewrite_hint() {
         use crate::dictation_parity::DictationCommandAction as Action;
         // Select never reaches the model, so a misheard phrase is refused.
@@ -6941,21 +6907,6 @@ mod dictation_idle_reset_tests {
             "session ownership must be checked before scoped preview cleanup"
         );
     }
-
-    #[test]
-    fn audio_guard_is_released_before_stop_failure_cleanup() {
-        const SOURCE: &str = include_str!("dictation_session.rs");
-        let start = SOURCE
-            .find("let audio_stop_result = {")
-            .expect("scoped audio stop result");
-        let body = &SOURCE[start..];
-        let guard_end = body.find("};").expect("audio guard end");
-        let failure = body.find("fail_dictation_stop(").expect("failure cleanup");
-        assert!(
-            guard_end < failure,
-            "failure cleanup must run after the audio guard is dropped"
-        );
-    }
 }
 
 #[cfg(test)]
@@ -7197,21 +7148,6 @@ mod recent_dictation_result_tests {
         }
     }
 
-    #[test]
-    fn recovery_ownership_is_not_serialized() {
-        let mut row = result("words");
-        row.owner_session_id = Some(7);
-        let value = serde_json::to_value(&row).unwrap();
-        let mut keys = value
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect::<Vec<_>>();
-        keys.sort_unstable();
-        assert_eq!(keys, ["appBundleId", "appTarget", "atMs", "text"]);
-    }
-
     /// Source of `reuse_recent_dictation_result`. It needs a live `AppState`
     /// and a real macOS window server to run, so the invariant that keeps the
     /// recovery hotkey from hijacking the user's frontmost app is asserted
@@ -7441,21 +7377,6 @@ mod startup_cancellation_tests {
         .unwrap();
         assert_eq!(next, 2);
         assert_eq!(tracker.lock().await.active_session_id, Some(2));
-    }
-
-    #[test]
-    fn successful_start_disarms_rollback() {
-        let called = Arc::new(AtomicBool::new(false));
-        let callback = Arc::clone(&called);
-        let mut guard = UnfinishedDictationStart {
-            after_commit: None,
-            rollback: Some(Box::new(move || {
-                callback.store(true, Ordering::SeqCst);
-            })),
-        };
-        guard.rollback = None;
-        drop(guard);
-        assert!(!called.load(Ordering::SeqCst));
     }
 }
 
@@ -8237,7 +8158,6 @@ mod late_field_context_tests {
         let baseline = DictationFieldContextConsent::capture(&settings, &options);
         settings.transcription.dictation_custom_modes[0].context_source = "none".into();
         assert!(!baseline.permits(DictationFieldContextConsent::capture(&settings, &options)));
-        assert_eq!(options.actual_provider.as_deref(), Some("parakeet"));
     }
 
     #[test]

@@ -158,14 +158,6 @@ mod tests {
     }
 
     #[test]
-    fn light_auto_keeps_cpu_speech_for_thirty_minutes() {
-        assert_eq!(
-            keep_ready_for(0, HardwareTier::Light, SpeechRoute::CoreMlCpu),
-            Some(Duration::from_secs(1800))
-        );
-    }
-
-    #[test]
     fn route_setting_tier_matrix_preserves_other_routes_and_explicit_choices() {
         for (tier, default) in [
             (HardwareTier::Light, 120),

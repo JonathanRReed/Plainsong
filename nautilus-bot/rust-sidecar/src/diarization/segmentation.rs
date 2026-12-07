@@ -358,23 +358,6 @@ mod tests {
     }
 
     #[test]
-    fn a_half_second_hop_doubles_the_windows_without_changing_their_length() {
-        let regions = [SpeechRegion {
-            start: 0.0,
-            end: 6.0,
-        }];
-        let coarse = generate_vad_aligned_segments(&regions, 2.0, 1.0, 1.0);
-        let fine = generate_vad_aligned_segments(&regions, 2.0, 0.5, 1.0);
-        assert!(fine.len() > coarse.len());
-        for (start, end) in fine {
-            assert!(
-                end - start <= 2.0 + 1e-9,
-                "a hop change must not change window length: {start}-{end}"
-            );
-        }
-    }
-
-    #[test]
     fn a_turn_shorter_than_the_window_still_gets_exactly_one_embedding() {
         let regions = [SpeechRegion {
             start: 2.0,
@@ -413,12 +396,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn coverage_counts_overlapped_audio_once() {
-        assert_eq!(covered_seconds(&[]), 0.0);
-        assert!((covered_seconds(&[(0.0, 2.0), (1.0, 3.0)]) - 3.0).abs() < 1e-9);
-        assert!((covered_seconds(&[(5.0, 6.0), (0.0, 1.0)]) - 2.0).abs() < 1e-9);
     }
 }

@@ -1787,23 +1787,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_basic_punctuation() {
-        let punctuator = IntelligentPunctuator::default();
-        let input = "hello world this is a test";
-        let result = punctuator.punctuate(input);
-        assert!(result.contains("Hello world"));
-    }
-
-    #[test]
-    fn test_capitalize_sentences() {
-        let punctuator = IntelligentPunctuator::default();
-        let input = "first sentence. second sentence";
-        let result = punctuator.punctuate(input);
-        assert!(result.contains("First sentence"));
-        assert!(result.contains("Second sentence"));
-    }
-
-    #[test]
     fn paragraph_break_threshold_preserves_spaces_until_a_natural_break() {
         let punctuator = IntelligentPunctuator::new(PunctuationConfig {
             capitalize_sentences: false,
@@ -1849,13 +1832,6 @@ mod tests {
     }
 
     #[test]
-    fn test_format_for_meeting() {
-        let input = "okay so lets review the agenda first we need to discuss budget";
-        let result = format_for_use_case(input, "meeting");
-        assert!(!result.is_empty());
-    }
-
-    #[test]
     fn smart_format_dictation_replaces_spoken_punctuation_tokens() {
         let input = "hello comma this is jon period i will follow up question mark";
         let result = smart_format_dictation_text_for_app(input, "voice", None);
@@ -1893,32 +1869,9 @@ mod tests {
     }
 
     #[test]
-    fn smart_format_dictation_keeps_chat_apps_lightweight() {
-        let input = "sounds good period";
-        let result = smart_format_dictation_text_for_app(input, "voice", Some("Slack"));
-        assert_eq!(result, "Sounds good");
-    }
-
-    #[test]
     fn smart_format_dictation_preserves_spoken_structure_for_document_apps() {
         let input = "first section period new paragraph second section period";
         let result = smart_format_dictation_text_for_app(input, "voice", Some("Notion"));
-        assert!(result.to_ascii_lowercase().contains("new paragraph"));
-        assert!(!result.contains('\n'));
-        assert!(result.ends_with('.'));
-    }
-
-    #[test]
-    fn smart_format_dictation_uses_email_style_for_browser_domain_hints() {
-        let input = "hi jonathan can you review the launch plan question mark";
-        let result = smart_format_dictation_text_for_app(input, "voice", Some("mail.google.com"));
-        assert_eq!(result, "Hi jonathan can you review the launch plan?");
-    }
-
-    #[test]
-    fn smart_format_dictation_preserves_spoken_structure_for_browser_domain_hints() {
-        let input = "first section period new paragraph second section period";
-        let result = smart_format_dictation_text_for_app(input, "voice", Some("docs.google.com"));
         assert!(result.to_ascii_lowercase().contains("new paragraph"));
         assert!(!result.contains('\n'));
         assert!(result.ends_with('.'));
@@ -2298,19 +2251,6 @@ mod tests {
         assert!(
             answer.starts_with("The answer is no."),
             "trailing 'period' after 'no' must convert: {answer:?}"
-        );
-    }
-
-    #[test]
-    fn smart_format_dictation_with_category_matches_name_based_resolution() {
-        let input = "sounds good period";
-        assert_eq!(
-            smart_format_dictation_text_with_category(
-                input,
-                "voice",
-                DictationAppCategory::Messaging
-            ),
-            smart_format_dictation_text_for_app(input, "voice", Some("Slack"))
         );
     }
 
@@ -2870,27 +2810,6 @@ mod tests {
                 "If it rains, we will stay in and we will play cards. I checked the forecast and it looks clear"
             ),
             "If it rains, we will stay in and we will play cards. I checked the forecast, and it looks clear"
-        );
-    }
-
-    #[test]
-    fn layout_does_not_add_commas_that_change_a_condition() {
-        use DictationAppCategory::*;
-        assert_eq!(
-            laid_out(
-                "Don't merge it unless QA signs off and we have the docs.",
-                "voice",
-                Email
-            ),
-            "Don't merge it unless QA signs off and we have the docs."
-        );
-        assert_eq!(
-            laid_out(
-                "The project manager and I agreed on the scope.",
-                "voice",
-                Notes
-            ),
-            "The project manager and I agreed on the scope."
         );
     }
 

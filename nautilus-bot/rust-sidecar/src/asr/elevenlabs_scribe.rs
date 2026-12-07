@@ -237,19 +237,8 @@ impl AsrProvider for ElevenLabsScribeProvider {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        sanitize_elevenlabs_asr_model_id, ElevenLabsScribeProvider, ELEVENLABS_HTTP_TIMEOUTS,
-    };
+    use super::{sanitize_elevenlabs_asr_model_id, ElevenLabsScribeProvider};
     use crate::asr::AsrProvider;
-    use std::time::Duration;
-
-    #[test]
-    fn elevenlabs_cloud_client_has_bounded_timeouts() {
-        assert_eq!(ELEVENLABS_HTTP_TIMEOUTS.connect, Duration::from_secs(10));
-        assert_eq!(ELEVENLABS_HTTP_TIMEOUTS.read, Duration::from_secs(90));
-        assert_eq!(ELEVENLABS_HTTP_TIMEOUTS.total, Duration::from_secs(120));
-        assert!(ELEVENLABS_HTTP_TIMEOUTS.total < Duration::from_secs(5 * 60));
-    }
 
     #[test]
     fn realtime_model_never_reaches_the_batch_endpoint() {

@@ -3,7 +3,6 @@ import {
   clampTime,
   formatClock,
   initialPlaybackState,
-  nextPlaybackRate,
   playbackReducer,
   rangeIndexAtTime,
   type PlaybackState,
@@ -70,14 +69,6 @@ describe("playback reducer", () => {
     });
   });
 
-  it("cycles the rate 1 → 1.5 → 2 → 1", () => {
-    expect(nextPlaybackRate(1)).toBe(1.5);
-    expect(nextPlaybackRate(1.5)).toBe(2);
-    expect(nextPlaybackRate(2)).toBe(1);
-    const cycled = run([{ type: "cycleRate" }, { type: "cycleRate" }, { type: "cycleRate" }]);
-    expect(cycled.rate).toBe(1);
-  });
-
   it("clamps outside the duration and tolerates an unknown duration", () => {
     expect(clampTime(-1, 10)).toBe(0);
     expect(clampTime(11, 10)).toBe(10);
@@ -93,14 +84,6 @@ describe("rangeIndexAtTime", () => {
     { start: 10, end: 14 },
     { start: 20, end: 24 },
   ];
-
-  it("finds the containing range by binary search", () => {
-    expect(rangeIndexAtTime(ranges, 0)).toBe(0);
-    expect(rangeIndexAtTime(ranges, 4)).toBe(0);
-    expect(rangeIndexAtTime(ranges, 7.5)).toBe(1);
-    expect(rangeIndexAtTime(ranges, 14)).toBe(2);
-    expect(rangeIndexAtTime(ranges, 22)).toBe(3);
-  });
 
   it("returns -1 in a gap, before the first range, and past the last", () => {
     expect(rangeIndexAtTime(ranges, 17)).toBe(-1);

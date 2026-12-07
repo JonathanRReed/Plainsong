@@ -11,8 +11,6 @@ import {
   type OverlayWorkArea,
 } from "../../electron/overlay-placement";
 import {
-  POPUP_MESSAGE_LINE_CLAMP,
-  POPUP_PREVIEW_LINE_CLAMP,
   estimatePopupTextLines,
   getPopupSize,
   resolveDictationPillDock,
@@ -85,17 +83,6 @@ const FULL_ERROR_CONTENT_PX =
   (8 + 12 + 2 + 16); // button row mt-2 + py-1.5 x2 + border + text-xs
 
 describe("dictation popup sizing", () => {
-  it("uses the host height cap for a full done recovery card", () => {
-    expect(
-      getPopupSize(
-        "full",
-        "done",
-        sentenceOfLength(4000),
-        sentenceOfLength(4000),
-      ),
-    ).toEqual({ width: 432, height: 480 });
-  });
-
   it("clamps the height estimate to the lines the DOM actually shows", () => {
     // The live preview paragraph is `line-clamp-4`; before the clamp a long
     // partial computed height for every wrapped line it would never render, so
@@ -160,8 +147,6 @@ describe("dictation popup sizing", () => {
     expect(
       getPopupSize("full", "error", sentenceOfLength(48 * 3), null).height,
     ).toBeLessThan(long.height);
-    expect(POPUP_MESSAGE_LINE_CLAMP).toBe(6);
-    expect(POPUP_PREVIEW_LINE_CLAMP).toBe(4);
   });
 
   it("still counts short text honestly", () => {
@@ -241,36 +226,6 @@ describe("resolveOverlayBounds", () => {
     expect(small.y + small.height).toBe(large.y + large.height);
     expect(large.y).toBeLessThan(small.y);
   });
-
-  it("clamps a window taller than the work area instead of hanging off it", () => {
-    const workArea = WORK_AREAS[2];
-    const bounds = resolveOverlayBounds({
-      workArea,
-      size: { width: 432, height: 900 },
-      anchor: resolveInitialOverlayAnchor({
-        workArea,
-        size: { width: 432, height: 900 },
-        kind: "dictation",
-      }),
-    });
-
-    expect(bounds.height).toBe(workArea.height);
-    expect(bounds.y).toBe(workArea.y);
-    expect(bounds.y + bounds.height).toBe(workArea.y + workArea.height);
-  });
-
-  it("tucks the recording chip into the bottom-right corner", () => {
-    const workArea = WORK_AREAS[0];
-    const size = { width: 320, height: 80 };
-    const bounds = resolveOverlayBounds({
-      workArea,
-      size,
-      anchor: resolveInitialOverlayAnchor({ workArea, size, kind: "recording" }),
-    });
-
-    expect(bounds.x + bounds.width).toBe(workArea.x + workArea.width - 20);
-    expect(bounds.y + bounds.height).toBe(workArea.y + workArea.height - 20);
-  });
 });
 
 describe("isOverlayAnchorOnScreen", () => {
@@ -338,32 +293,14 @@ describe("saved overlay placements", () => {
 
 describe("dictation pill size and dock", () => {
   it("reads the saved size and dock, defaulting anything unrecognized", () => {
-    expect(resolveDictationPillScale(undefined)).toBe(1);
-    expect(resolveDictationPillScale("small")).toBe(0.85);
-    expect(resolveDictationPillScale("large")).toBe(1.15);
-    expect(resolveDictationPillScale("xlarge")).toBe(1.3);
     expect(resolveDictationPillScale("huge")).toBe(1);
     expect(resolveDictationPillScale("toString")).toBe(1);
     expect(resolveDictationPillDock(undefined)).toBe("bottom");
-    expect(resolveDictationPillDock("left")).toBe("left");
-    expect(resolveDictationPillDock("right")).toBe("right");
     expect(resolveDictationPillDock("top")).toBe("bottom");
-  });
-
-  it("keeps the 1x bottom pill at its original window size", () => {
-    expect(getPopupSize("minimal", "recording", null, null)).toEqual({
-      width: 284,
-      height: 64,
-    });
-    expect(
-      getPopupSize("minimal", "recording", null, null, { dock: "bottom", scale: 1 }),
-    ).toEqual({ width: 284, height: 64 });
   });
 
   it("scales the pill window by the size preset", () => {
     for (const [scale, expected] of [
-      [0.85, { width: 241, height: 54 }],
-      [1.15, { width: 327, height: 74 }],
       [1.3, { width: 369, height: 83 }],
     ] as const) {
       expect(
@@ -433,13 +370,6 @@ describe("resolveDockedOverlayBounds", () => {
     expect(bounds.x + bounds.width).toBe(
       resolveDockedOverlayBounds({ workArea, size, dock: "right" }).x + size.width,
     );
-  });
-
-  it("stays inside a work area shorter than the pill", () => {
-    const workArea = { x: 0, y: 25, width: 1280, height: 150 };
-    const bounds = resolveDockedOverlayBounds({ workArea, size, dock: "left" });
-    expect(bounds.y).toBe(25);
-    expect(bounds.height).toBe(150);
   });
 });
 

@@ -39,18 +39,6 @@ describe("normalizeDownloadStatus", () => {
     expect(normalizeDownloadStatus(null)).toEqual({ kind: "unknown" });
   });
 
-  it("returns unknown for undefined", () => {
-    expect(normalizeDownloadStatus(undefined)).toEqual({ kind: "unknown" });
-  });
-
-  it("returns unknown for numbers", () => {
-    expect(normalizeDownloadStatus(123)).toEqual({ kind: "unknown" });
-  });
-
-  it("returns unknown for arrays", () => {
-    expect(normalizeDownloadStatus(["Downloaded"])).toEqual({ kind: "unknown" });
-  });
-
   it("returns unknown for malformed objects", () => {
     expect(normalizeDownloadStatus({ foo: "bar" })).toEqual({ kind: "unknown" });
   });

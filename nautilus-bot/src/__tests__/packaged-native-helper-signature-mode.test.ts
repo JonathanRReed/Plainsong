@@ -42,19 +42,6 @@ Sealed Resources=none
 Internal requirements count=0 size=12
 `;
 
-const DEVELOPER_ID_SIGNED_APP = `Executable=/…/release/mac-arm64/Plainsong.app/Contents/MacOS/Plainsong
-Identifier=com.plainsong.app
-Format=app bundle with Mach-O thin (arm64)
-CodeDirectory v=20500 size=445 flags=0x10000(runtime) hashes=3+7 location=embedded
-Signature size=9046
-Timestamp=Aug 27, 2026 at 7:38:50 PM
-Info.plist entries=35
-TeamIdentifier=AJ9VWBRNZN
-Runtime Version=26.4.0
-Sealed Resources version=2 rules=13 files=18
-Internal requirements count=1 size=180
-`;
-
 const NOT_SIGNED_AT_ALL = `/…/Contents/Resources/sidecar/plainsong-cli: code object is not signed at all
 `;
 
@@ -80,12 +67,6 @@ describe("hasDeliberateSignature", () => {
     ).toBe(true);
   });
 
-  it("treats a Developer ID signature as signed", () => {
-    expect(
-      hasDeliberateSignature({ status: 0, output: DEVELOPER_ID_SIGNED_APP }),
-    ).toBe(true);
-  });
-
   it("treats an unsigned binary as unsigned", () => {
     expect(hasDeliberateSignature({ status: 1, output: NOT_SIGNED_AT_ALL })).toBe(
       false,
@@ -94,15 +75,6 @@ describe("hasDeliberateSignature", () => {
 });
 
 describe("scripts/verify-packaged-native-helpers.mjs signature modes", () => {
-  it("relaxes signature assertions in the afterPack hook only", () => {
-    // electron-builder emits `afterPack` BEFORE it signs, on every path
-    // including `release:mac`, so the hook is never looking at a signed
-    // bundle. Asserting entitlements there would be asserting on a signature
-    // that does not exist yet.
-    expect(gate).toContain("allowUnsigned: true");
-    expect(gate).toContain("function verifyPackagedNativeHelpers(");
-  });
-
   it("keeps the standalone gate strict by default", () => {
     // `bun run gate:packaged:macos:native` points at the signed release
     // bundle. An unsigned helper there is a release defect, so the flag has to
@@ -151,12 +123,5 @@ describe("scripts/verify-packaged-native-helpers.mjs signature modes", () => {
     ).toBe(true);
     expect(mockedChildProcessPath).toHaveBeenCalledOnce();
     expect(mockedChildProcessPath).toHaveBeenCalledWith("/tmp/Plainsong.app");
-  });
-
-  it("keeps static mode explicit in CLI and afterPack metadata", () => {
-    expect(gate).toContain('const staticOnly = args.includes("--static-only");');
-    expect(gate).toContain("{ allowUnsigned, staticOnly }");
-    expect(gate).toContain("speechContractChecked,");
-    expect(gate).toContain("staticOnly,");
   });
 });

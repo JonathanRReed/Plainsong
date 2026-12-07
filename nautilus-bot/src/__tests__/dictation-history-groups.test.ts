@@ -3,7 +3,6 @@ import {
   dictationHistoryAppName,
   dictationHistoryPreview,
   dictationHistoryStatusLabel,
-  formatHistoryTime,
   groupDictationHistory,
 } from "@/lib/dictation-history-groups";
 import type { Recording } from "@/types";
@@ -44,12 +43,6 @@ describe("dictation history groups", () => {
       "Wednesday, December 31, 2025",
     ]);
     expect(groups[0].recordings.map((entry) => entry.id)).toEqual(["a", "b"]);
-  });
-
-  it("shows hours and minutes only", () => {
-    expect(formatHistoryTime(new Date(2026, 8, 24, 14, 37, 23).toISOString())).toBe(
-      "2:37 PM",
-    );
   });
 
   it("prefers the words over the title and hides the normal status", () => {

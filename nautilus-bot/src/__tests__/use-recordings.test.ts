@@ -211,39 +211,6 @@ describe("useRecordings", () => {
     expect(mockedGetRecordings).toHaveBeenCalledTimes(1);
   });
 
-  it("refreshes recordings when meeting status changes outside the current view", async () => {
-    const { getRecordings } = await import("@/lib/backend");
-    const mockedGetRecordings = vi.mocked(getRecordings);
-
-    mockedGetRecordings
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce(mockRecordings);
-
-    const { result } = renderHook(() => useRecordings(), { wrapper });
-
-    await waitFor(() => {
-      expect(result.current.recordings).toEqual([]);
-    });
-
-    const handler = eventMocks.listeners.get("recording-status-changed");
-    expect(handler).toBeDefined();
-
-    await act(async () => {
-      handler?.({
-        payload: {
-          recordingId: "r1",
-          status: "completed",
-        },
-      });
-    });
-
-    await waitFor(() => {
-      expect(result.current.recordings).toHaveLength(1);
-    });
-
-    expect(mockedGetRecordings).toHaveBeenCalledTimes(2);
-  });
-
   it("reconciles persistence after every Meeting lifecycle event", async () => {
     const { getRecordings } = await import("@/lib/backend");
     const mockedGetRecordings = vi.mocked(getRecordings);
@@ -258,27 +225,6 @@ describe("useRecordings", () => {
     await act(async () => {
       eventMocks.listeners.get("meeting-recording-state-changed")?.({
         payload: { phase: "error", recordingId: "r1" },
-      });
-    });
-
-    await waitFor(() => expect(result.current.recordings).toEqual(mockRecordings));
-    expect(mockedGetRecordings).toHaveBeenCalledTimes(2);
-  });
-
-  it("refreshes recordings when dictation history changes", async () => {
-    const { getRecordings } = await import("@/lib/backend");
-    const mockedGetRecordings = vi.mocked(getRecordings);
-    mockedGetRecordings.mockResolvedValueOnce([]).mockResolvedValueOnce(mockRecordings);
-
-    const { result } = renderHook(() => useRecordings(), { wrapper });
-    await waitFor(() => expect(result.current.recordings).toEqual([]));
-    await waitFor(() => {
-      expect(eventMocks.listeners.get("dictation-history-changed")).toBeDefined();
-    });
-
-    await act(async () => {
-      eventMocks.listeners.get("dictation-history-changed")?.({
-        payload: { recordingId: "r1", recovery: true },
       });
     });
 

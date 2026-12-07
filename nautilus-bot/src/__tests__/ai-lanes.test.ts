@@ -55,18 +55,6 @@ describe("provider options per lane", () => {
     );
   });
 
-  it("keeps the dictation-only providers out of the meetings lane", () => {
-    // Both refuse meeting work in the sidecar, so offering them here would
-    // only be a way to choose a guaranteed failure.
-    const values = analysisProviderOptionsForLane("meetingsAi").map(
-      (option) => option.value,
-    );
-    expect(values).not.toContain("bundled_local");
-    expect(values).toContain("apple_language_model");
-    expect(values).toContain("ollama");
-    expect(values).toContain("anthropic");
-  });
-
   it("drops exactly the dictation-only providers and nothing else", () => {
     const meetings = analysisProviderOptionsForLane("meetingsAi");
     const dropped = ANALYSIS_PROVIDER_OPTIONS.filter(

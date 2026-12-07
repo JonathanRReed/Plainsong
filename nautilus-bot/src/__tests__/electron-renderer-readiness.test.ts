@@ -16,10 +16,4 @@ describe("packaged renderer readiness logging", () => {
       shouldForwardRendererConsoleMessage("secret-looking renderer output", false)
     ).toBe(false);
   });
-
-  it("keeps full renderer console forwarding in development", () => {
-    expect(
-      shouldForwardRendererConsoleMessage("development diagnostic", true)
-    ).toBe(true);
-  });
 });

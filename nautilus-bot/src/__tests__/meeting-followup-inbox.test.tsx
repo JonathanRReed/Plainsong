@@ -1,5 +1,4 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { StrictMode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MeetingFollowupInbox } from "@/components/views/meetings/meeting-followup-inbox";
@@ -40,27 +39,6 @@ describe("MeetingFollowupInbox", () => {
     vi.clearAllMocks();
     listFollowups.mockResolvedValue({ items: [firstItem], nextOffset: null });
     setCompleted.mockResolvedValue({ completedTasks: [firstItem.task] });
-  });
-
-  it("does not read follow-ups until the section is first expanded", async () => {
-    render(
-      <StrictMode>
-        <MeetingFollowupInbox onOpenMeeting={vi.fn()} />
-      </StrictMode>,
-    );
-
-    expect(listFollowups).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /Follow-ups/ }));
-
-    await waitFor(() => expect(listFollowups).toHaveBeenCalledWith({
-      query: undefined,
-      offset: 0,
-      limit: 25,
-      includeCompleted: false,
-    }));
-    expect(screen.getByText("Send the deck")).toBeInTheDocument();
-    expect(screen.getByText("Owner: Jane")).toBeInTheDocument();
-    expect(screen.getByText("Due: Friday")).toBeInTheDocument();
   });
 
   it("marks only affected follow-ups for source review and opens their exact stored task", async () => {

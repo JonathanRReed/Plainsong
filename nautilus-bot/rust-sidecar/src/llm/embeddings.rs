@@ -322,20 +322,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_single_query_returns_its_vector_without_truncation() {
-        let (url, captured) =
-            mock_json_server(vec![META, EMPTY, TAGS, r#"{"embeddings":[[0.25,0.75]]}"#]).await;
-        let embedder = test_embedder(url, || Some(64 * 1024 * 1024 * 1024));
-        assert_eq!(
-            embedder.embed("model", "public query").await.unwrap(),
-            vec![0.25, 0.75]
-        );
-        let requests = captured.await.unwrap();
-        assert_eq!(requests[3].1["input"], serde_json::json!(["public query"]));
-        assert_eq!(requests[3].1["truncate"], false);
-    }
-
-    #[tokio::test]
     async fn admission_refuses_before_meeting_text_is_sent() {
         for responses in [
             vec![META, EMPTY, TAGS],

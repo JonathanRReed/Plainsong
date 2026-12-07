@@ -20,7 +20,7 @@ export interface PauseMarker {
 }
 
 /** "2 min 10 s", "45 s", "1 h 2 min"; under a second is "under 1 s". */
-export function formatPauseDuration(durationMs: number): string {
+function formatPauseDuration(durationMs: number): string {
   const totalSeconds = Math.max(0, Math.round(durationMs / 1000));
   if (totalSeconds < 1) return "under 1 s";
   const hours = Math.floor(totalSeconds / 3600);
@@ -33,7 +33,7 @@ export function formatPauseDuration(durationMs: number): string {
   return parts.join(" ");
 }
 
-export function pauseSpanDurationMs(span: PauseSpan): number {
+function pauseSpanDurationMs(span: PauseSpan): number {
   if (typeof span.endedAtMs !== "number") return 0;
   return Math.max(0, span.endedAtMs - span.startedAtMs);
 }

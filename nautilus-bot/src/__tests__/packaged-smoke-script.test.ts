@@ -17,27 +17,6 @@ describe("packaged macOS smoke harness", () => {
     expect(source).toContain("profileCleaned");
   });
 
-  it("allows cold native model teardown to finish before force termination", () => {
-    const scripts = [
-      "capture-packaged-macos-app-matrix-insertion.ts",
-      "capture-packaged-macos-backup-restore.ts",
-      "capture-packaged-macos-dictation-hotkey.ts",
-      "capture-packaged-macos-meeting-mic.ts",
-      "capture-packaged-macos-meeting-soak.ts",
-      "capture-packaged-macos-ollama-analysis.ts",
-      "capture-packaged-macos-onboarding-settings.ts",
-      "capture-packaged-macos-recovery-shortcuts.ts",
-      "capture-packaged-macos-retention.ts",
-      "capture-packaged-macos-whisper-transcription.ts",
-    ];
-
-    for (const script of scripts) {
-      const source = fs.readFileSync(path.resolve(process.cwd(), "scripts", script), "utf8");
-      expect(source, script).not.toContain("setTimeout(() => resolve(null), 3000)");
-      expect(source, script).toContain("setTimeout(() => resolve(null), 15000)");
-    }
-  });
-
   it("never searches unrelated TextEdit documents during recovery-shortcut cleanup", () => {
     const source = fs.readFileSync(
       path.resolve(process.cwd(), "scripts/capture-packaged-macos-recovery-shortcuts.ts"),

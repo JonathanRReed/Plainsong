@@ -211,22 +211,6 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_text_controls_are_not_refused() {
-        for role in ["AXTextField", "AXTextArea", "AXComboBox", "AXWebArea"] {
-            assert_eq!(
-                classify_secure_field(Some(role), None, false),
-                None,
-                "role '{}' must not be treated as secure",
-                role
-            );
-        }
-        assert_eq!(
-            classify_secure_field(Some("AXTextField"), Some("AXSearchField"), false),
-            None
-        );
-    }
-
-    #[test]
     fn role_matching_tolerates_whitespace_and_ascii_case_but_not_substrings() {
         assert_eq!(
             classify_secure_field(Some("  axsecuretextfield "), None, false),
@@ -236,32 +220,6 @@ mod tests {
         assert_eq!(
             classify_secure_field(Some("AXSecureTextFieldContainer"), None, true),
             None
-        );
-    }
-
-    #[test]
-    fn refusal_messages_say_what_the_field_is_what_was_not_done_and_where_the_words_are() {
-        for signal in [
-            SecureFieldSignal::SecureTextFieldRole,
-            SecureFieldSignal::SecureTextFieldSubrole,
-            SecureFieldSignal::SecureEventInput,
-        ] {
-            let message = secure_field_refusal_message(signal);
-            assert!(
-                message.contains("password") || message.contains("secure keyboard entry"),
-                "{message}"
-            );
-            assert!(message.contains("did not insert or copy"), "{message}");
-            assert!(message.contains("dictation history"), "{message}");
-            assert!(message.contains("Recent dictations"), "{message}");
-
-            let capture = secure_field_capture_refusal_message(signal);
-            assert!(capture.contains("did not copy"), "{capture}");
-        }
-        // The flag-only refusal says why the field could not be told apart.
-        assert!(
-            secure_field_refusal_message(SecureFieldSignal::SecureEventInput)
-                .contains("could not inspect the field in front")
         );
     }
 

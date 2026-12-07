@@ -14,13 +14,6 @@ describe("RecognitionWordReview", () => {
     expect(screen.queryByText(/0\.533|53\.3%|0\.4/)).not.toBeInTheDocument();
   });
 
-  it("hides missing metadata and metadata without original recognition", () => {
-    const { container, rerender } = render(<RecognitionWordReview words={undefined} original="Some text." />);
-    expect(container).toBeEmptyDOMElement();
-    rerender(<RecognitionWordReview words={[word]} original={null} />);
-    expect(container).toBeEmptyDOMElement();
-  });
-
   it("rejects malformed scores, timing data, blanks, and words absent from the original", () => {
     const entries = [null, {}, { ...word, word: " " }, { ...word, word: "tail" },
       { ...word, word: "rewritten" }, { ...word, score: NaN }, { ...word, score: Infinity },

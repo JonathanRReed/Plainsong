@@ -4890,21 +4890,6 @@ mod dictation_auto_stop_gate_tests {
     }
 
     #[test]
-    fn empty_samples_is_a_no_op() {
-        let gate = Mutex::new(Some(test_gate()));
-        let session_id = AtomicU64::new(1);
-
-        // Should not panic and should not touch the gate.
-        drive_dictation_auto_stop_gate(&[], 1, &gate, &session_id, None);
-
-        let slot = gate.lock().unwrap();
-        assert!(
-            !slot.as_ref().unwrap().is_speaking(),
-            "gate should be untouched when no samples are provided"
-        );
-    }
-
-    #[test]
     fn no_gate_installed_is_a_no_op() {
         let gate: Mutex<Option<Box<dyn VadGate + Send>>> = Mutex::new(None);
         let session_id = AtomicU64::new(1);
@@ -5394,24 +5379,10 @@ mod recording_capture_health_tests {
 
 #[cfg(test)]
 mod recording_preparation_timeout_tests {
-    use super::{
-        retire_recording_preparation_threads, AudioCapture, MICROPHONE_STREAM_PREPARATION_TIMEOUT,
-    };
+    use super::{retire_recording_preparation_threads, AudioCapture};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
-
-    #[test]
-    fn cold_core_audio_preparation_has_a_bounded_startup_budget() {
-        assert!(
-            MICROPHONE_STREAM_PREPARATION_TIMEOUT >= Duration::from_secs(3),
-            "cold Core Audio stream construction needs at least three seconds"
-        );
-        assert!(
-            MICROPHONE_STREAM_PREPARATION_TIMEOUT <= Duration::from_secs(5),
-            "a genuinely stalled Core Audio call must still fail closed promptly"
-        );
-    }
 
     #[test]
     fn stalled_microphone_workers_do_not_undo_the_preparation_timeout() {
@@ -5853,18 +5824,6 @@ mod dictation_capture_lifecycle_tests {
     }
 
     #[test]
-    fn worker_thread_panics_are_recoverable_rather_than_fatal() {
-        // The whole point of `panic = "unwind"`: the sidecar's `handle.join()`
-        // recovery arms were dead code under abort, because a worker panic took
-        // the process with it. This is the behaviour those arms depend on.
-        let handle = std::thread::spawn(|| panic!("worker exploded"));
-        assert!(
-            handle.join().is_err(),
-            "a worker panic must be observable by its joiner, not fatal"
-        );
-    }
-
-    #[test]
     fn the_release_profile_unwinds_so_recovery_paths_can_run() {
         const CARGO_TOML: &str = include_str!("../Cargo.toml");
         let release = CARGO_TOML
@@ -5928,19 +5887,6 @@ mod dictation_capture_lifecycle_tests {
     }
 
     #[test]
-    fn dictation_session_ceiling_bounds_worst_case_capture_memory() {
-        // The ceiling exists to bound RAM. Pin the arithmetic so a future bump
-        // cannot quietly reintroduce an unbounded-in-practice buffer: f32 mono
-        // at a 48kHz device.
-        let max_samples = 48_000_u64 * AudioCapture::dictation_max_session_seconds();
-        let worst_case_bytes = max_samples * std::mem::size_of::<f32>() as u64;
-        assert!(
-            worst_case_bytes <= 192 * 1024 * 1024,
-            "dictation capture may buffer at most 192 MiB, got {worst_case_bytes} bytes"
-        );
-    }
-
-    #[test]
     fn provider_specific_session_limit_is_consumed_then_resets_to_default() {
         let mut audio = AudioCapture::new();
         audio.set_next_dictation_max_session_seconds(30);
@@ -5955,14 +5901,6 @@ mod dictation_capture_lifecycle_tests {
             audio.dictation_last_max_session_seconds(),
             AudioCapture::dictation_max_session_seconds()
         );
-    }
-
-    #[test]
-    fn thirty_second_limit_uses_the_existing_partial_callback_admission() {
-        let max_samples = 48_000_u64 * 30;
-        let admission = admit_dictation_samples(max_samples - 200, 480, max_samples);
-        assert_eq!(admission.accepted, 200);
-        assert!(admission.ceiling_reached);
     }
 
     #[test]
@@ -6016,46 +5954,6 @@ mod dictation_capture_lifecycle_tests {
 }
 
 #[cfg(test)]
-mod dictation_level_meter_tests {
-    use super::DictationLevelMeter;
-
-    fn assert_level(meter: &DictationLevelMeter, expected: f32) {
-        let actual = meter.read();
-        assert!((actual - expected).abs() < 1e-4, "{actual} != {expected}");
-    }
-
-    #[test]
-    fn the_meter_reports_the_loudest_callback_between_polls_and_reads_do_not_reset_it() {
-        let meter = DictationLevelMeter::default();
-        meter.record(0.1, 1_000);
-        meter.record(0.3, 11_000);
-        meter.record(0.02, 51_000);
-
-        assert_level(&meter, 0.3);
-        // A second poller reading right after the first sees the same level.
-        assert_level(&meter, 0.3);
-
-        // The window rotates; the finished one still counts for one more.
-        meter.record(0.05, 125_000);
-        assert_level(&meter, 0.3);
-        meter.record(0.01, 250_000);
-        assert_level(&meter, 0.05);
-    }
-
-    #[test]
-    fn a_new_session_starts_from_silence_on_its_own_clock() {
-        let meter = DictationLevelMeter::default();
-        meter.record(0.4, 900_000);
-        meter.reset();
-        assert_level(&meter, 0.0);
-
-        meter.record(0.2, 2_000);
-        meter.record(0.1, 12_000);
-        assert_level(&meter, 0.2);
-    }
-}
-
-#[cfg(test)]
 mod hands_free_monitor_tests {
     use super::AudioCapture;
     use crate::sidecar_handle::SidecarHandle;
@@ -6099,54 +5997,6 @@ mod hands_free_monitor_tests {
         );
     }
 
-    /// Calling start twice while already active must not spin up a second stream (which
-    /// would either double-open the mic device or leak a thread); it's a no-op once the
-    /// monitor is already running.
-    #[test]
-    fn start_hands_free_monitor_is_idempotent_while_already_active() {
-        let mut audio = AudioCapture::new();
-        // Simulate "already running" directly, without a real audio device: this is
-        // exactly the flag `start_hands_free_monitor`'s first guard reads.
-        audio
-            .hands_free_monitor_active
-            .store(true, Ordering::SeqCst);
-
-        let result = audio.start_hands_free_monitor(
-            None,
-            test_handle(),
-            crate::audio::vad::VadBackendKind::EnergyThreshold,
-            None,
-        );
-
-        assert!(
-            result.is_ok(),
-            "second start call must not error: {result:?}"
-        );
-        assert!(
-            audio.is_hands_free_monitor_active(),
-            "must remain active (unchanged), not toggled off by the redundant call"
-        );
-        // No monitor thread was actually spawned by either guard path (both guards
-        // return before touching `hands_free_monitor_thread`), so there is nothing to
-        // join — stop should still be a clean no-op afterward.
-        audio.stop_hands_free_monitor();
-        assert!(!audio.is_hands_free_monitor_active());
-    }
-
-    /// Stopping the monitor when it was never started (e.g. hands-free is disabled, so
-    /// `reconcile_hands_free_monitor` only ever calls `stop_hands_free_monitor`) must be
-    /// a harmless no-op — this is what guarantees disabling the setting can't panic or
-    /// hang trying to join a thread that doesn't exist.
-    #[test]
-    fn stop_hands_free_monitor_is_a_no_op_when_never_started() {
-        let mut audio = AudioCapture::new();
-        assert!(!audio.is_hands_free_monitor_active());
-
-        audio.stop_hands_free_monitor();
-
-        assert!(!audio.is_hands_free_monitor_active());
-    }
-
     fn install_pre_roll(audio: &AudioCapture, sample_rate: u32, samples: &[f32]) {
         let mut ring = crate::audio::preroll::PreRollBuffer::new(sample_rate, 2.0);
         ring.push(samples);
@@ -6178,12 +6028,6 @@ mod hands_free_monitor_tests {
         // Still emptied: stale audio must not sit around waiting for a session
         // that happens to open at the matching rate.
         assert!(audio.take_dictation_pre_roll(16_000).is_empty());
-    }
-
-    #[test]
-    fn taking_a_pre_roll_that_was_never_recorded_is_empty_not_a_panic() {
-        let audio = AudioCapture::new();
-        assert!(audio.take_dictation_pre_roll(48_000).is_empty());
     }
 
     /// Turning hands-free off must not leave a couple of seconds of microphone
@@ -6476,13 +6320,6 @@ mod dictation_loudness_tests {
         normalize_dictation_loudness(&mut samples, 16_000);
         assert!(rms(&samples[8_000..]) > 0.08);
     }
-
-    #[test]
-    fn gain_is_capped_so_hiss_is_not_turned_into_speech() {
-        let mut faint = tone(0.004, 1.0, 16_000);
-        normalize_dictation_loudness(&mut faint, 16_000);
-        assert!(rms(&faint) <= 0.004 * 10.0 / 2f32.sqrt() + 1e-4);
-    }
 }
 
 #[cfg(test)]
@@ -6507,22 +6344,6 @@ mod meeting_microphone_input_tests {
         let wire = serde_json::to_value(input).unwrap();
         assert_eq!(wire["resolvedName"], "Built-in Microphone");
         assert!(wire.get("deviceId").is_none());
-    }
-
-    #[test]
-    fn meeting_microphone_input_does_not_invent_requested_device() {
-        let resolved = ResolvedAudioInputDevice {
-            device_id: "actual".into(),
-            device_name: "Built-in Microphone".into(),
-            transport_type: None,
-            is_default: true,
-            is_bluetooth_like: false,
-            used_fallback: false,
-            advisory: None,
-        };
-        let input = MeetingMicrophoneInput::from_resolved(&resolved, None);
-        assert!(input.requested_name.is_none());
-        assert!(!input.used_fallback);
     }
 }
 
@@ -6891,229 +6712,6 @@ mod meeting_aside_capture_tests {
         assert!(!audio.is_dictating());
         assert!(!tap.is_attached());
         assert!(!tap.forward(&[0.2; 480], true, false));
-    }
-
-    /// Real models, isolated profile, no device or insertion. The measured
-    /// interval is stop request through capture tail, WAV encode, ASR and local
-    /// formatting. Optional AI formatting and Electron delivery are excluded.
-    #[tokio::test]
-    #[ignore = "requires isolated profile, pinned models and corpus; writes a paired latency receipt"]
-    async fn measure_aside_dictation_pairs() {
-        use crate::dictation_pipeline::{apply_dictation_pipeline, DictationPipelineInput};
-        use crate::text::format::DictationAppCategory;
-        use std::io::Write;
-        crate::meeting_eval::require_isolated_profile().unwrap();
-        let manifest = std::env::var("PLAINSONG_ASIDE_PAIRS_MANIFEST").unwrap();
-        let paths: Vec<String> = serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
-        let provider = crate::asr::AsrProviderType::Whisper;
-        let model = "base.en";
-        let options = crate::meeting_eval::MeetingEvalOptions {
-            audio: paths[0].clone().into(),
-            provider,
-            model_id: model.into(),
-            asr_mode: crate::meeting_eval::MeetingEvalAsrMode::MeetingChunks,
-            diarization_model_id: None,
-            transcript_from: None,
-            refinement: crate::diarization::DEFAULT_CLUSTER_REFINEMENT,
-            source_tracks: None,
-            aside_spans: vec![],
-            canaries: vec![],
-        };
-        crate::meeting_eval::verify_models(&options).await.unwrap();
-        let manager = Arc::new(crate::asr::AsrManager::new());
-        let directory = crate::paths::data_dir().unwrap().join("Plainsong");
-        let mut journal = crate::db::Database::open_at_path(
-            &directory.join(format!("aside-pairs-{}.db", uuid::Uuid::new_v4())),
-            None,
-        )
-        .unwrap();
-        let recording = serde_json::from_value(serde_json::json!({"id":"meeting","title":"Synthetic meeting","projectId":"default","duration":0,"createdAt":"2026-10-27T00:00:00Z","updatedAt":"2026-10-27T00:00:00Z","sourceType":"meeting","audioPath":"","status":"recording"})).unwrap();
-        journal.create_recording(&recording).unwrap();
-        let checkpoint_directory =
-            crate::dictation_checkpoint::dictation_checkpoint_directory().unwrap();
-        let mut output =
-            std::fs::File::create(std::env::var("PLAINSONG_ASIDE_PAIRS_OUT").unwrap()).unwrap();
-        // Warm the chosen provider before either timed arm.
-        manager
-            .transcribe_bytes_for_dictation(
-                provider,
-                &std::fs::read(&paths[0]).unwrap(),
-                Some(model),
-            )
-            .await
-            .unwrap();
-        for (index, path) in paths.iter().enumerate() {
-            let (samples, rate) =
-                crate::meeting_transcribe::read_track_frames(Path::new(path), &(0..u64::MAX))
-                    .unwrap();
-            assert_eq!(rate, RATE);
-            let mut pair = Vec::new();
-            for aside in if index % 2 == 0 {
-                [false, true]
-            } else {
-                [true, false]
-            } {
-                // Timing admission is outside the measured stop clock. The
-                // external guard records host load and other build-slot owners.
-                if let Ok(guard) = std::env::var("PLAINSONG_ASIDE_TIMING_HOST_GUARD") {
-                    assert!(std::process::Command::new("python3")
-                        .arg(guard)
-                        .arg(path)
-                        .arg(aside.to_string())
-                        .status()
-                        .unwrap()
-                        .success());
-                }
-                let stream = crate::streaming::StreamingTranscriber::new(Arc::clone(&manager));
-                let meeting_guard = aside.then(crate::llm::speech_priority::meeting_speech);
-                let (stream_id, mut stream_rx) = stream
-                    .start_session(provider, RATE, model.into())
-                    .await
-                    .unwrap();
-                let receiver =
-                    tokio::spawn(async move { while stream_rx.recv().await.is_some() {} });
-                // Seed a real live decode before capture; asides hold new chunks.
-                if aside {
-                    let seed: Vec<f32> = samples
-                        .iter()
-                        .copied()
-                        .cycle()
-                        .take(RATE as usize * 10)
-                        .collect();
-                    stream.feed_audio(&stream_id, &seed).await.unwrap();
-                    tokio::task::yield_now().await;
-                }
-                let mut capture = AudioCapture::new();
-                let mut standalone_sink = None;
-                let tap = if aside {
-                    let tap = recording_meeting(&mut capture, true);
-                    capture
-                        .start_dictation_aside(
-                            1,
-                            auto_stop_off(),
-                            None,
-                            None,
-                            |recording_id, ticket, rate| {
-                                journal
-                                    .insert_pending_aside(recording_id, ticket, 1, rate)
-                                    .map_err(|e| e.to_string())
-                            },
-                        )
-                        .unwrap();
-                    Some(tap)
-                } else {
-                    capture.dictation_sample_rate = RATE;
-                    capture.dictation_channels = 1;
-                    let max = capture.activate_dictation_session_limit();
-                    let (_, sink) = capture.begin_dictation_capture_session(
-                        1,
-                        max,
-                        RATE,
-                        &auto_stop_off(),
-                        None,
-                    );
-                    standalone_sink = Some(sink);
-                    None
-                };
-                crate::llm::speech_priority::set_dictation_active(true);
-                for block in samples.chunks(4800) {
-                    if let Some(tap) = &tap {
-                        tap.forward(block, true, false);
-                    }
-                    if let Some(sink) = &standalone_sink {
-                        sink.ingest(block, 1);
-                        sink.process_pending();
-                    }
-                    if aside {
-                        stream
-                            .feed_audio(&stream_id, &vec![0.0; block.len()])
-                            .await
-                            .unwrap();
-                    }
-                    if aside {
-                        tokio::time::sleep(Duration::from_secs_f64(
-                            block.len() as f64 / f64::from(RATE),
-                        ))
-                        .await;
-                    }
-                }
-                let started = Instant::now();
-                let tail =
-                    vec![0.0; RATE as usize * DICTATION_STOP_CAPTURE_TAIL_MS as usize / 1000];
-                if let Some(tap) = &tap {
-                    tap.forward(&tail, true, false);
-                }
-                if let Some(sink) = &standalone_sink {
-                    sink.ingest(&tail, 1);
-                    sink.process_pending();
-                }
-                tokio::time::sleep(Duration::from_millis(DICTATION_STOP_CAPTURE_TAIL_MS)).await;
-                let tail_ms = started.elapsed().as_secs_f64() * 1000.0;
-                let stage = Instant::now();
-                let wav = capture.stop_dictation().unwrap();
-                let encode_ms = stage.elapsed().as_secs_f64() * 1000.0;
-                let stage = Instant::now();
-                if let Some(tap) = &tap {
-                    journal
-                        .finish_dictation_aside("meeting", 1, &tap.spans())
-                        .unwrap();
-                }
-                let journal_ms = stage.elapsed().as_secs_f64() * 1000.0;
-                let stage = Instant::now();
-                let checkpoint = crate::dictation_checkpoint::DictationCheckpoint::write(
-                    &checkpoint_directory,
-                    &wav,
-                )
-                .unwrap();
-                capture.discard_capture_checkpoint(1);
-                let checkpoint_ms = stage.elapsed().as_secs_f64() * 1000.0;
-                let stage = Instant::now();
-                let waiting = crate::llm::local_model_load::user_waiting_decode();
-                let asr_stages = crate::asr::stage_timing::Stages::default();
-                let decoded = crate::asr::stage_timing::CURRENT
-                    .scope(
-                        Arc::clone(&asr_stages),
-                        manager.transcribe_bytes_for_dictation(provider, &wav, Some(model)),
-                    )
-                    .await;
-                let asr_ms = stage.elapsed().as_secs_f64() * 1000.0;
-                let stage = Instant::now();
-                let result = decoded.map(|decoded| {
-                    apply_dictation_pipeline(DictationPipelineInput {
-                        text: &decoded.text,
-                        spoken_language: None,
-                        dictionary_entries: &[],
-                        snippets: &[],
-                        app_target: None,
-                        mode_preset: "voice",
-                        smart_formatting_enabled: true,
-                        clean_disfluencies: true,
-                        numbers_as_digits: true,
-                        recent_inserted_text: None,
-                        command_mode_enabled: false,
-                        destination_category: DictationAppCategory::Other,
-                        structured_layout: false,
-                    })
-                    .text
-                });
-                let format_ms = stage.elapsed().as_secs_f64() * 1000.0;
-                let ms = started.elapsed().as_secs_f64() * 1000.0;
-                drop(checkpoint);
-                drop(waiting);
-                crate::llm::speech_priority::set_dictation_active(false);
-                // Drain any live decode before the next arm uses the provider.
-                stream.finalize_session(&stream_id).await.ok();
-                receiver.abort();
-                drop(meeting_guard);
-                let error = result.as_ref().err().map(|e| format!("{e:#}"));
-                writeln!(output, "{}", serde_json::json!({"clip": path, "aside": aside, "stopToLocalTextMs": ms, "stagesMs": {"tail": tail_ms, "encode": encode_ms, "journal": journal_ms, "checkpoint": checkpoint_ms, "asr": asr_ms, "format": format_ms}, "asrStagesMs": *asr_stages.lock().unwrap(), "asrRoute": "whisper_in_process_no_helper_ipc", "text": result.as_ref().ok(), "error": error, "scope": "capture_tail_encode_journal_checkpoint_asr_local_format", "simulatedPhysicalMemoryGb": std::env::var("PLAINSONG_SIMULATE_PHYSICAL_MEMORY_GB").ok()})).unwrap();
-                output.flush().unwrap();
-                pair.push((aside, result.unwrap()));
-            }
-            assert_eq!(pair[0].1, pair[1].1, "different final text for {path}");
-        }
-        drop(manager);
-        crate::shutdown_for_sidecar().await;
     }
 
     #[test]

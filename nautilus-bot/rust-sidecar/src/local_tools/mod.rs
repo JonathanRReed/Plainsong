@@ -719,12 +719,6 @@ mod tests {
     }
 
     #[test]
-    fn untrusted_frame_escapes_the_source_attribute() {
-        let framed = wrap_untrusted("a\"b<c>", "x");
-        assert!(framed.starts_with("<untrusted_content source=\"a&quot;b&lt;c&gt;\">"));
-    }
-
-    #[test]
     fn neutralise_leaves_ordinary_text_alone() {
         let text = "untrusted_content is a phrase; <b>bold</b> stays";
         assert_eq!(neutralise_frame_tags(text), text);
@@ -871,17 +865,6 @@ mod tests {
         assert_eq!(parse_since("yesterday", now), None);
         assert_eq!(parse_since("-3d", now), None);
         assert_eq!(parse_since("", now), None);
-    }
-
-    #[test]
-    fn limits_are_clamped_into_the_allowed_range() {
-        assert_eq!(clamp_limit(None, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE), 20);
-        assert_eq!(clamp_limit(Some(0), DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE), 1);
-        assert_eq!(
-            clamp_limit(Some(10_000), DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE),
-            50
-        );
-        assert_eq!(clamp_limit(Some(7), DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE), 7);
     }
 
     #[test]

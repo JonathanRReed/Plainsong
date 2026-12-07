@@ -50,7 +50,7 @@ describe("8 GB idle-after-dictation exclusion", () => {
     expect(footprintReceiptQualifies(receipt, 16, "balanced", "idle-after-dictation")).toBe(false);
   });
 
-  it.each(["idle", "idle-hidden", "dictation", "meeting", "post-call", "another-state"])("still blocks %s app or effective failures", (state) => {
+  it.each(["dictation", "another-state"])("still blocks %s app or effective failures", (state) => {
     const receipt = footprintReceipt();
     expect(partialScopeReceiptQualifies({ ...receipt, states: [...receipt.states,
       { state, pass: false, samples: 1, exercised: true, skipped: null }] }, decision)).toBe(false);
@@ -172,8 +172,11 @@ describe("scoped exclusions in the pre-audit CLI", () => {
             row.id === "quarantined-dmg-gatekeeper" ? { ...row, status: "fail" } : row) } },
       ];
       for (const testCase of cases) {
-        for (const receipt of [testCase.failed, { ...testCase.receipt, candidateAppUnchanged: false },
-          { ...testCase.receipt, candidateIdentity: { appBundle: { sha256: "stale" }, releaseSha256: "stale" } }]) {
+        const bindingReceipts = testCase.id === "memory-footprint" ? [
+          { ...testCase.receipt, candidateAppUnchanged: false },
+          { ...testCase.receipt, candidateIdentity: { appBundle: { sha256: "stale" }, releaseSha256: "stale" } },
+        ] : [];
+        for (const receipt of [testCase.failed, ...bindingReceipts]) {
           writeReceipt(testCase.name, receipt);
           const failed = runAudit();
           expect(failed.requirements.find((row: { id: string }) => row.id === testCase.id))

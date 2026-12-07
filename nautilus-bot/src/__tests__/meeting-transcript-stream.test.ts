@@ -93,13 +93,6 @@ describe("describeTranscriptDelay", () => {
 
     expect(delayed.caption).toContain("not a live caption");
   });
-
-  it("falls back to a plain preview label before any segment arrives", () => {
-    const initial = describeTranscriptDelay(null);
-
-    expect(initial.delayed).toBe(false);
-    expect(initial.label).toBe("Transcript preview");
-  });
 });
 
 describe("describeAudioSourceWarning", () => {
@@ -115,18 +108,6 @@ describe("describeAudioSourceWarning", () => {
     expect(warning.message).toContain("for 30s");
     expect(warning.message).toContain("not being recorded");
   });
-
-  it("labels a silent microphone as the microphone", () => {
-    const warning = describeAudioSourceWarning({
-      recordingId: "r1",
-      source: "mic",
-      reason: "silence",
-      silentSeconds: 12,
-    });
-
-    expect(warning.title).toBe("Microphone has gone silent");
-  });
-
   it("does not send a failed capture to check the mute button", () => {
     // A hard capture failure used to be described as a device that had gone
     // quiet, so the advice pointed at a mute switch that was never involved

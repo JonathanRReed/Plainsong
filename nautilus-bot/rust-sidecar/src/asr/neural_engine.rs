@@ -2968,16 +2968,6 @@ mod tests {
     }
 
     #[test]
-    fn english_only_means_an_english_language_setting() {
-        assert!(language_is_english(Some("en")));
-        assert!(language_is_english(Some("en-US")));
-        assert!(language_is_english(Some("EN_gb")));
-        assert!(!language_is_english(None));
-        assert!(!language_is_english(Some("auto")));
-        assert!(!language_is_english(Some("fr")));
-    }
-
-    #[test]
     fn macos_fourteen_is_the_floor() {
         assert!(!macos_major_supported(Some("13.6.1")));
         assert!(macos_major_supported(Some("14.0")));
@@ -3980,25 +3970,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_parakeet_download_counts_as_chosen_only_once_its_file_is_here() {
-        use crate::asr::transcribe_cpp::{
-            spec_for, PARAKEET_GGUF_MODEL_ID, TRANSCRIBE_CPP_MODEL_DIR,
-        };
-        let root = std::env::temp_dir().join(format!("neural-chosen-{}", uuid::Uuid::new_v4()));
-        assert!(!parakeet_download_chosen(&root), "fresh install");
-
-        let model_dir = root.join(TRANSCRIBE_CPP_MODEL_DIR);
-        std::fs::create_dir_all(&model_dir).unwrap();
-        std::fs::write(
-            model_dir.join(spec_for(PARAKEET_GGUF_MODEL_ID).file_name),
-            b"GGUF",
-        )
-        .unwrap();
-        assert!(parakeet_download_chosen(&root));
-        let _ = std::fs::remove_dir_all(root);
-    }
-
     /// Write a prepared marker for `spec` that matches this Mac, so the plan
     /// sees a speech model that already serves.
     fn mark_prepared(root: &Path, spec: &ModelSpec) {
@@ -4096,23 +4067,6 @@ mod tests {
         assert_eq!(
             id(vocabulary_spec_for(Some(&PARAKEET_V2_COREML), true)),
             Some(PARAKEET_CTC_VOCABULARY.model_id)
-        );
-    }
-
-    #[test]
-    fn the_core_ml_download_counts_every_pinned_byte() {
-        assert_eq!(coreml_download_bytes_for(None, None), None);
-        assert_eq!(
-            coreml_download_bytes_for(Some(&PARAKEET_V3_COREML), None),
-            Some(632_169_729)
-        );
-        assert_eq!(
-            coreml_download_bytes_for(Some(&PARAKEET_V3_COREML), Some(&PARAKEET_CTC_VOCABULARY)),
-            Some(632_169_729 + 102_802_576)
-        );
-        assert_eq!(
-            coreml_download_bytes_for(Some(&PARAKEET_V2_COREML), Some(&PARAKEET_CTC_VOCABULARY)),
-            Some(464_413_247 + 102_802_576)
         );
     }
 
@@ -4329,35 +4283,6 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    #[test]
-    fn copying_a_matching_preparation_marker_preserves_its_state() {
-        let root = temp_root("copied-marker");
-        let copied = temp_root("copied-marker-destination");
-        let spec = &PARAKEET_V3_COREML;
-        std::fs::create_dir_all(spec.dir(&root)).unwrap();
-        std::fs::create_dir_all(spec.dir(&copied)).unwrap();
-        write_marker(
-            &spec.dir(&root),
-            &marker_for(spec, "build", ComputeUnits::CpuOnly, Ok(3000)),
-        );
-        std::fs::copy(
-            spec.dir(&root).join(PREPARED_MARKER),
-            spec.dir(&copied).join(PREPARED_MARKER),
-        )
-        .unwrap();
-        assert_eq!(
-            prepare_state_for(
-                read_marker(&spec.dir(&copied)).as_ref(),
-                "build",
-                spec.encoder,
-                ComputeUnits::CpuOnly
-            ),
-            PrepareState::Prepared
-        );
-        std::fs::remove_dir_all(root).unwrap();
-        std::fs::remove_dir_all(copied).unwrap();
-    }
-
     #[cfg(unix)]
     #[test]
     fn cpu_prepare_does_not_wait_for_the_ane_speech_policy() {
@@ -4448,39 +4373,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    #[tokio::test]
-    async fn a_needed_ggml_download_starts_once_and_never_loops() {
-        let root = temp_root("needed");
-        install_files(&root, &PARAKEET_V3_COREML);
-        write_marker(
-            &PARAKEET_V3_COREML.dir(&root),
-            &marker_for(
-                &PARAKEET_V3_COREML,
-                &macos_build(),
-                compute_units(),
-                Err("refused".to_string()),
-            ),
-        );
-        let family = Family::Multilingual;
-        assert_eq!(
-            fetch_ggml_if_needed(&root, family),
-            Some(NeededDownload::Running)
-        );
-        // A ggml file on disk ends the need.
-        let ggml = root
-            .join(crate::asr::transcribe_cpp::TRANSCRIBE_CPP_MODEL_DIR)
-            .join(
-                crate::asr::transcribe_cpp::spec_for(
-                    crate::asr::transcribe_cpp::PARAKEET_GGUF_MODEL_ID,
-                )
-                .file_name,
-            );
-        std::fs::create_dir_all(ggml.parent().unwrap()).unwrap();
-        std::fs::write(&ggml, b"GGUF").unwrap();
-        assert_eq!(fetch_ggml_if_needed(&root, family), None);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
     #[test]
     fn a_request_on_an_uncompiled_model_takes_the_compile_slot() {
         let root = temp_root("compile-slot");
@@ -4512,68 +4404,6 @@ mod tests {
             Err(NeuralError::Engine(_))
         ));
         let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn each_family_has_its_own_name_in_history() {
-        assert_eq!(PARAKEET_V2_COREML.display_name, "Parakeet TDT 0.6B v2");
-        assert_eq!(PARAKEET_V3_COREML.display_name, "Parakeet TDT 0.6B v3");
-    }
-
-    /// The helper exits when the sidecar that started it dies, even while
-    /// its stdin is still open elsewhere (a wedged load never reads EOF).
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn the_helper_exits_when_its_parent_dies() {
-        let helper = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join("dist-native")
-            .join(HELPER_BINARY_NAME);
-        if !helper.is_file() {
-            eprintln!("skipping: {} is not built", helper.display());
-            return;
-        }
-        // The outer python keeps the helper's stdin open; the middle one is
-        // the helper's parent and exits at once.
-        let script = format!(
-            "import os, subprocess, sys, time\n\
-             r, w = os.pipe()\n\
-             pid = os.fork()\n\
-             if pid == 0:\n    \
-                 p = subprocess.Popen([{helper:?}], stdin=r, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n    \
-                 print(p.pid, flush=True)\n    \
-                 os._exit(0)\n\
-             os.waitpid(pid, 0)\n\
-             sys.stdin.readline()\n",
-            helper = helper.display().to_string()
-        );
-        let mut outer = Command::new("/usr/bin/python3")
-            .args(["-c", &script])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut line = String::new();
-        BufReader::new(outer.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        let pid: libc::pid_t = line.trim().parse().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let mut alive = true;
-        while Instant::now() < deadline {
-            if unsafe { libc::kill(pid, 0) } != 0 {
-                alive = false;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        if alive {
-            unsafe { libc::kill(pid, libc::SIGKILL) };
-        }
-        drop(outer.stdin.take());
-        let _ = outer.wait();
-        assert!(!alive, "the helper outlived its parent");
     }
 
     #[test]

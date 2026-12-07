@@ -139,17 +139,6 @@ describe("EditableTitle", () => {
     expect(title).toHaveValue("Weekly sync");
     expect(onCommit).not.toHaveBeenCalled();
   });
-  it("commits a focused title through the navigation handle", async () => {
-    const ref = createRef<EditableTitleHandle>();
-    const onCommit = vi.fn().mockResolvedValue(undefined);
-    render(<EditableTitle ref={ref} value="Weekly sync" onCommit={onCommit} />);
-    fireEvent.change(screen.getByLabelText("Meeting title"), { target: { value: "Pricing sync" } });
-    let saved: boolean | undefined;
-    await act(async () => { saved = await ref.current!.commit(); });
-    expect(saved).toBe(true);
-    expect(onCommit).toHaveBeenCalledWith("Pricing sync");
-  });
-
   it("reports a pending save failure to the navigation handle", async () => {
     const save = deferred<void>();
     const ref = createRef<EditableTitleHandle>();

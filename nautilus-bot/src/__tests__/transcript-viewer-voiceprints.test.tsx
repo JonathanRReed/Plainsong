@@ -51,19 +51,6 @@ const DANA_SUGGESTION: Record<string, SpeakerVoiceState> = {
 };
 
 describe("TranscriptViewer voiceprint suggestions", () => {
-  it("shows nothing about voices when there are no suggestions", () => {
-    render(
-      <TranscriptViewer
-        segments={TWO_SPEAKER_SEGMENTS}
-        onRenameSpeaker={vi.fn(async () => {})}
-      />,
-    );
-
-    expect(screen.queryByText(/Looks like/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Confirm" })).not.toBeInTheDocument();
-    expect(screen.queryByText("auto")).not.toBeInTheDocument();
-  });
-
   it("offers one chip per matched speaker, on that speaker's first turn only", () => {
     render(
       <TranscriptViewer
@@ -225,22 +212,6 @@ describe("TranscriptViewer rename-and-remember", () => {
     ).toEqual(["Dana", "Devon", "Ravi"]);
     // The field itself stays free text: the list is a hint, not a constraint.
     expect(screen.getByLabelText("Speaker name")).toHaveAttribute("list", list.id);
-  });
-
-  it("offers no name list when there is nothing to offer", () => {
-    render(
-      <TranscriptViewer
-        segments={TWO_SPEAKER_SEGMENTS}
-        rememberVoicesEnabled
-        onRenameSpeaker={vi.fn(async () => {})}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: "Rename Speakers" }));
-    fireEvent.click(screen.getAllByRole("button", { name: "Edit speaker name" })[0]);
-
-    expect(screen.queryByTestId("speaker-name-options")).not.toBeInTheDocument();
-    expect(screen.getByLabelText("Speaker name")).not.toHaveAttribute("list");
   });
 
   it("renames without remembering when the offer is switched off", async () => {

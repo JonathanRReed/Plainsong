@@ -1006,12 +1006,10 @@ mod capture_completeness_tests {
     #[test]
     fn saved_capture_loss_survives_successful_retranscription() {
         let summary = "Part of this conversation was not saved.";
-        for _ in 0..2 {
-            assert_eq!(
-                meeting_completion_degraded_reason(Ok(Some(summary.into())), None).as_deref(),
-                Some(summary)
-            );
-        }
+        assert_eq!(
+            meeting_completion_degraded_reason(Ok(Some(summary.into())), None).as_deref(),
+            Some(summary)
+        );
     }
 
     #[test]

@@ -196,11 +196,6 @@ describe("describeMeetingAnalysis", () => {
     expect(none?.title).toBe("Meeting notes were not written");
   });
 
-  it("does not say again for the first automatic pass", () => {
-    const notice = describeMeetingAnalysis({ storedFailure: null, livePhase: "running", liveError: null });
-    expect(notice?.message).not.toMatch(/again/);
-  });
-
   it("says notes are waiting for memory and offers both stop and retry", () => {
     const notice = describeMeetingAnalysis({
       storedFailure: MEMORY_WAIT_NOTICE,

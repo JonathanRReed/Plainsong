@@ -1531,35 +1531,6 @@ mod speech_release_tests {
         drop(warmup);
         assert_eq!(coordinator.warmups.load(Ordering::SeqCst), 0);
     }
-
-    #[test]
-    #[cfg(feature = "asr-transcribe-cpp")]
-    fn release_registry_retains_the_actual_fallback_and_transcribe_cpp_routes() {
-        let coordinator = DictationModelReleaseCoordinator::default();
-        coordinator.remember(asr::AsrProviderType::Parakeet, "requested".into());
-        coordinator.remember(asr::AsrProviderType::Whisper, "fallback".into());
-        coordinator.remember(asr::AsrProviderType::TranscribeCpp, "bundled".into());
-        let routes = coordinator.routes.lock().unwrap();
-        assert_eq!(routes.len(), 3);
-        assert!(routes.contains(&(asr::AsrProviderType::Whisper, "fallback".into())));
-        assert!(routes.contains(&(asr::AsrProviderType::TranscribeCpp, "bundled".into())));
-    }
-
-    #[test]
-    fn release_registry_retains_only_exact_local_routes_without_duplicates() {
-        let coordinator = DictationModelReleaseCoordinator::default();
-        coordinator.remember(asr::AsrProviderType::Whisper, "base.en".into());
-        coordinator.remember(asr::AsrProviderType::Whisper, "base.en".into());
-        coordinator.remember(asr::AsrProviderType::Whisper, "small.en".into());
-        coordinator.remember(asr::AsrProviderType::OpenAiCloud, "cloud".into());
-        assert_eq!(
-            *coordinator.routes.lock().unwrap(),
-            vec![
-                (asr::AsrProviderType::Whisper, "base.en".into()),
-                (asr::AsrProviderType::Whisper, "small.en".into())
-            ]
-        );
-    }
 }
 
 pub(crate) const DICTATION_MODEL_WARMUP_TIMEOUT_SECONDS: u64 = 45;

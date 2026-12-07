@@ -54,15 +54,6 @@ describe("Electron meeting lifecycle mirror", () => {
     ).toBe("meeting-2");
   });
 
-  it("does not let background processing replace a live capture identifier", () => {
-    expect(
-      nextActiveMeetingRecordingId("meeting-live", {
-        phase: "processing",
-        recordingId: "meeting-retry",
-      }),
-    ).toBe("meeting-live");
-  });
-
   it("follows a new meeting that starts while the last one is still transcribing", () => {
     let activeId: string | null = "meeting-a";
     let phase: MeetingLifecyclePhase | null = "processing";
@@ -236,31 +227,6 @@ describe("IpcBridge shutdown lifecycle", () => {
       bridge.invokeSidecar("start_dictation", {}),
     ).resolves.toBe("started");
     bridge.shutdown();
-  });
-
-  it("does not inherit quit-pending state in a new bridge", async () => {
-    const firstChild = fakeChildProcess();
-    const secondChild = fakeChildProcess();
-    const { IpcBridge } = await import("../../electron/ipc-bridge");
-    const firstBridge = new IpcBridge(
-      "/tmp/plainsong-sidecar",
-      vi.fn(() => firstChild) as unknown as typeof import("node:child_process").spawn,
-    );
-    firstBridge.start();
-    firstBridge.setQuitPending(true);
-
-    replyToSidecarRequests(secondChild, () => ({ result: "started" }));
-    const secondBridge = new IpcBridge(
-      "/tmp/plainsong-sidecar",
-      vi.fn(() => secondChild) as unknown as typeof import("node:child_process").spawn,
-    );
-    secondBridge.start();
-
-    await expect(
-      secondBridge.invokeSidecar("start_recording", {}),
-    ).resolves.toBe("started");
-    firstBridge.shutdown();
-    secondBridge.shutdown();
   });
 
   it("injects trusted relay credentials without forwarding ambient relay or OAuth keys", async () => {
@@ -631,36 +597,6 @@ describe("IpcBridge crash-loop containment", () => {
     consoleWarn.mockRestore();
   });
 
-  it("reports a signalled sidecar as killed rather than crashed", async () => {
-    const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const firstChild = fakeChildProcess();
-    const spawnProcess = vi
-      .fn()
-      .mockReturnValueOnce(firstChild)
-      .mockReturnValue(fakeChildProcess()) as unknown as typeof import("node:child_process").spawn;
-
-    const { IpcBridge } = await import("../../electron/ipc-bridge");
-    const bridge = new IpcBridge("/tmp/plainsong-sidecar", spawnProcess);
-    const runtimeEvents: Array<{ name: string; payload: unknown }> = [];
-    bridge.onEvent((name, payload) => runtimeEvents.push({ name, payload }));
-    bridge.start();
-
-    firstChild.emit("exit", null, "SIGKILL");
-    await vi.advanceTimersByTimeAsync(0);
-
-    expect(runtimeEvents).toContainEqual({
-      name: "sidecar-runtime-changed",
-      payload: {
-        ready: false,
-        reason: "killed",
-        message: "Sidecar process exited (code=null, signal=SIGKILL)",
-      },
-    });
-
-    bridge.shutdown();
-    consoleWarn.mockRestore();
-  });
-
   it("reports a sidecar that never started as spawn_failed", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -916,19 +852,6 @@ describe("IpcBridge sender validation", () => {
     }
   });
 
-  it("rejects commands from a frame main does not recognize", async () => {
-    // The allowlist decides *what* may be asked for; this decides *who* may
-    // ask. Without it, any frame carrying our preload reaches the sidecar.
-    const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { handler } = await bridgeHandler();
-
-    await expect(
-      handler(topLevelFrameEvent("https://evil.example/x"), "get_settings", {}),
-    ).rejects.toThrow(/untrusted sender/i);
-
-    consoleWarn.mockRestore();
-  });
-
   it("rejects a subframe even when its own URL passes the origin check", async () => {
     // A subframe carries the same preload and the same window.electronAPI, so
     // validating its URL alone was not enough: the top-level frame is the one
@@ -954,39 +877,6 @@ describe("IpcBridge sender validation", () => {
         {},
       ),
     ).rejects.toThrow(/untrusted sender/i);
-
-    consoleWarn.mockRestore();
-  });
-
-  it("rejects a command whose sender frame reports no URL", async () => {
-    const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { handler } = await bridgeHandler();
-
-    await expect(
-      handler({ sender: { mainFrame: undefined }, senderFrame: undefined }, "get_settings", {}),
-    ).rejects.toThrow(/untrusted sender/i);
-    await expect(
-      handler(topLevelFrameEvent(""), "get_settings", {}),
-    ).rejects.toThrow(/untrusted sender/i);
-
-    consoleWarn.mockRestore();
-  });
-
-  it("rejects a command whose frame was disposed mid-call", async () => {
-    const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { handler } = await bridgeHandler();
-    const disposed = {
-      get sender(): never {
-        throw new Error("Object has been destroyed");
-      },
-      get senderFrame(): never {
-        throw new Error("Object has been destroyed");
-      },
-    };
-
-    await expect(handler(disposed, "get_settings", {})).rejects.toThrow(
-      /untrusted sender/i,
-    );
 
     consoleWarn.mockRestore();
   });

@@ -221,15 +221,4 @@ describe("settings wire contract", () => {
     expect(tsIds.length).toBeGreaterThan(0);
     expect(rustBuiltinMeetingTemplateIds(source)).toEqual(tsIds);
   });
-
-  it("keeps the retired single-provider keys out of the schema", () => {
-    // They live on in REMOVED_SETTINGS_KEYS, which is the migration list that
-    // strips them from settings.json — that is the only mention allowed.
-    for (const retired of ["llm_provider", "llm_model_id"]) {
-      expect(rustStructFields(source, "PrivacySettings")).not.toContain(retired);
-    }
-    for (const retired of ["llmProvider", "llmModelId"]) {
-      expect(Object.keys(PRIVACY_WIRE_SHAPE)).not.toContain(retired);
-    }
-  });
 });

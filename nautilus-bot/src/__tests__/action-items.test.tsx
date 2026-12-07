@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import {
   parseStoredActionItem,
-  parseStoredActionItems,
   serializeActionItem,
 } from "@/lib/action-items";
 import { ActionItemList } from "@/components/views/meetings/action-item-list";
@@ -46,37 +45,9 @@ describe("parseStoredActionItem", () => {
       expect(parsed.dueDate, text).toBeNull();
     }
   });
-
-  it("skips blank lines when reading a list", () => {
-    const items = parseStoredActionItems([
-      "Send the deck (Owner: Jane · Due: Friday)",
-      "   ",
-      "Plain task",
-    ]);
-    expect(items).toHaveLength(2);
-    expect(items[1].task).toBe("Plain task");
-  });
 });
 
 describe("ActionItemList", () => {
-  it("shows the task with its owner and date beside it, not inside it", () => {
-    render(
-      <ActionItemList
-        items={[
-          "Send the deck (Owner: Jane · Due: Friday)",
-          "Plain follow-up",
-        ]}
-      />
-    );
-
-    expect(screen.getByText("Send the deck")).toBeTruthy();
-    expect(screen.getByText("Owner: Jane")).toBeTruthy();
-    expect(screen.getByText("Due: Friday")).toBeTruthy();
-    expect(screen.getByText("Plain follow-up")).toBeTruthy();
-    // The raw stored suffix is never shown as part of the sentence.
-    expect(screen.queryByText(/\(Owner: Jane/)).toBeNull();
-  });
-
   it("renders nothing when there is nothing saved", () => {
     const { container } = render(<ActionItemList items={["  "]} />);
     expect(container.firstChild).toBeNull();

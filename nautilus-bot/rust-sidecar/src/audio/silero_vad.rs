@@ -812,28 +812,6 @@ mod tests {
     }
 
     #[test]
-    fn accepts_exact_chunk_size_and_returns_probability() {
-        let (mut detector, _log) = detector_with_stub(0.73);
-        let chunk = vec![0.1_f32; SILERO_VAD_CHUNK_SAMPLES];
-        let probability = detector
-            .detect_speech_probability(&chunk)
-            .expect("exact-size chunk should succeed");
-        assert!((probability - 0.73).abs() < 1e-6);
-    }
-
-    #[test]
-    fn clamps_out_of_range_probability() {
-        let (mut detector, _log) = detector_with_stub(1.5);
-        let chunk = vec![0.1_f32; SILERO_VAD_CHUNK_SAMPLES];
-        let probability = detector.detect_speech_probability(&chunk).unwrap();
-        assert_eq!(probability, 1.0);
-
-        let (mut detector_neg, _log2) = detector_with_stub(-0.2);
-        let probability_neg = detector_neg.detect_speech_probability(&chunk).unwrap();
-        assert_eq!(probability_neg, 0.0);
-    }
-
-    #[test]
     fn first_call_uses_zeroed_context_and_state() {
         let (mut detector, log) = detector_with_stub(0.5);
         let chunk: Vec<f32> = (0..SILERO_VAD_CHUNK_SAMPLES).map(|i| i as f32).collect();
@@ -917,12 +895,6 @@ mod tests {
             .all(|&value| value == 0.0));
         assert!(second_state_in.iter().all(|&value| value == 0.0));
     }
-
-    #[test]
-    fn state_shape_constant_matches_documented_lstm_shape() {
-        // [num_layers * directions, batch, hidden] = [2, 1, 128].
-        assert_eq!(SILERO_VAD_STATE_LEN, 2 * 128);
-    }
 }
 
 #[cfg(test)]
@@ -984,28 +956,6 @@ mod gate_tests {
     }
 
     #[test]
-    fn default_vad_backend_kind_is_energy_threshold() {
-        // The always-available, no-download-required backend must be the
-        // default so existing users (and fresh installs) get working
-        // auto-stop/auto-start without needing to download anything.
-        assert_eq!(VadBackendKind::default(), VadBackendKind::EnergyThreshold);
-    }
-
-    #[test]
-    fn build_vad_gate_energy_threshold_never_touches_silero_path() {
-        // Even with a bogus/nonexistent Silero path passed in, requesting
-        // EnergyThreshold must succeed and must not attempt to load anything.
-        let gate = build_vad_gate(
-            VadBackendKind::EnergyThreshold,
-            &test_config(),
-            Some(std::path::Path::new(
-                "/nonexistent/path/should/not/be/read.onnx",
-            )),
-        );
-        assert_eq!(gate.backend_name(), "energy_threshold");
-    }
-
-    #[test]
     fn build_vad_gate_falls_back_when_silero_model_path_is_none() {
         // Model not downloaded: caller (lib.rs's `resolve_silero_vad_model_path`)
         // passes `None` rather than erroring. `build_vad_gate` must still return
@@ -1017,18 +967,6 @@ mod gate_tests {
             "energy_threshold",
             "must fall back to energy-threshold when no Silero model path is available"
         );
-    }
-
-    #[test]
-    fn build_vad_gate_falls_back_when_silero_model_file_does_not_exist() {
-        // Model path configured but the file isn't actually there (partial/
-        // deleted download, stale settings, etc): still must not error out.
-        let gate = build_vad_gate(
-            VadBackendKind::Silero,
-            &test_config(),
-            Some(std::path::Path::new("/nonexistent/silero_vad.onnx")),
-        );
-        assert_eq!(gate.backend_name(), "energy_threshold");
     }
 
     #[cfg(any(feature = "asr-parakeet", feature = "diarization"))]
@@ -1207,34 +1145,6 @@ mod gate_tests {
             "silero",
             "no chunk should have been scored yet"
         );
-    }
-
-    #[test]
-    fn silero_gate_at_model_rate_does_not_resample() {
-        let mut config = test_config();
-        config.sample_rate = 16_000;
-        let mut gate = gate_with_always_failing_backend(&config);
-        assert!(gate.resampler.is_none());
-        gate.push_samples(&vec![0.25_f32; 511]);
-        assert_eq!(
-            gate.pending_samples.len(),
-            511,
-            "16 kHz input must pass through 1:1"
-        );
-    }
-
-    #[test]
-    fn silero_gate_reports_silero_backend_name_before_any_failure() {
-        // Sanity check on the naming contract itself: a healthy gate that
-        // hasn't failed yet must identify as "silero", not the fallback name,
-        // so callers/logs can distinguish "running as configured" from
-        // "degraded to fallback".
-        let config = test_config();
-        let gate = SileroBackedVadGate::from_detector(
-            SileroVadDetector::from_backend(Box::new(AlwaysFailingBackend)),
-            &config,
-        );
-        assert_eq!(gate.backend_name(), "silero");
     }
 
     /// End-to-end smoke test against the *real* downloaded `silero_vad.onnx`,

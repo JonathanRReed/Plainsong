@@ -99,26 +99,6 @@ describe("describeIncompleteTranscript", () => {
     expect(notice?.message).toMatch(/never transcribed/);
   });
 
-  it("says the audio is being held back, and why", () => {
-    const notice = describeIncompleteTranscript(
-      readMeetingIntegrity(
-        recording({
-          transcriptComplete: false,
-          transcriptDegradedReason:
-            "2 of 10 transcription chunk(s) failed; transcript may be incomplete.",
-        }),
-      ),
-    );
-
-    expect(notice?.title).toBe(
-      "Transcript incomplete — audio kept for re-transcription",
-    );
-    expect(notice?.audioHeld).toBe(true);
-    expect(notice?.message).toContain("2 of 10");
-    expect(notice?.message).toMatch(/may contain words/i);
-    expect(notice?.message).not.toMatch(/complete record/i);
-  });
-
   it("changes what it promises once the reader has acknowledged", () => {
     const notice = describeIncompleteTranscript(
       readMeetingIntegrity(

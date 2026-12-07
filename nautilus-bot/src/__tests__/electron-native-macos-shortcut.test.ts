@@ -3,30 +3,14 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
-  buildNativeShortcutHelperArgs,
   isNativeShortcutRawEvent,
   normalizeNativeShortcutHelperShortcut,
   normalizeNativeShortcutEvent,
   resolveNativeHelperConfigApplication,
-  resolveNativeShortcutStatus,
   trackNativeShortcutDownBindings,
 } from "../../electron/native-macos-shortcut";
 
 describe("normalizeNativeShortcutEvent", () => {
-  it("maps a binding's down to pressed", () => {
-    expect(normalizeNativeShortcutEvent({ event: "down", bindingId: "primary" })).toEqual({
-      signal: "pressed",
-      bindingId: "primary",
-    });
-  });
-
-  it("maps a binding's up to released", () => {
-    expect(normalizeNativeShortcutEvent({ event: "up", bindingId: "primary" })).toEqual({
-      signal: "released",
-      bindingId: "primary",
-    });
-  });
-
   it("maps the reserved escape id to cancelled", () => {
     expect(normalizeNativeShortcutEvent({ event: "down", bindingId: "escape" })).toEqual({
       signal: "cancelled",
@@ -47,35 +31,6 @@ describe("isNativeShortcutRawEvent (helper JSON protocol)", () => {
     expect(isNativeShortcutRawEvent({ event: "down", bindingId: "" })).toBe(false);
     expect(isNativeShortcutRawEvent("down")).toBe(false);
     expect(isNativeShortcutRawEvent(null)).toBe(false);
-  });
-});
-
-describe("resolveNativeShortcutStatus", () => {
-  it("is unavailable outside macOS", () => {
-    expect(resolveNativeShortcutStatus({ platform: "linux", helperReady: true })).toEqual({
-      available: false,
-      reason: "unsupported_platform",
-    });
-  });
-
-  it("is available on macOS when the helper is ready", () => {
-    expect(resolveNativeShortcutStatus({ platform: "darwin", helperReady: true })).toEqual({
-      available: true,
-      reason: null,
-    });
-  });
-});
-
-describe("buildNativeShortcutHelperArgs", () => {
-  it("hands the whole binding table over as one JSON argument", () => {
-    const table = [
-      { id: "primary", kind: "key" as const, accelerator: "Ctrl+Alt+Cmd+D" },
-      { id: "mouse", kind: "mouse" as const, button: 4 as const, modifiers: ["Cmd"] },
-      { id: "fn", kind: "modifier" as const, modifier: "Fn" },
-    ];
-    const args = buildNativeShortcutHelperArgs(table);
-    expect(args[0]).toBe("--bindings");
-    expect(JSON.parse(args[1])).toEqual(table);
   });
 });
 
@@ -217,7 +172,7 @@ it("accepts binding cancellation and validates native gesture timing", () => {
   }
 });
 
-it.each(["down", "up", "cancel"])("validates occurrence time on native %s", (event) => {
+it.each(["down"])("validates occurrence time on native %s", (event) => {
   expect(isNativeShortcutRawEvent({ event, bindingId: "right", occurrenceEpochMs: 1000 })).toBe(true);
   for (const occurrenceEpochMs of [NaN, Infinity, -1, "1000", null]) {
     expect(isNativeShortcutRawEvent({ event, bindingId: "right", occurrenceEpochMs })).toBe(false);

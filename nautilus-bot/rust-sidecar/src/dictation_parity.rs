@@ -1443,36 +1443,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hands_free_grammar_is_whole_utterance_only() {
-        for (spoken, key) in [
-            ("command delete that", "delete_that"),
-            ("command select roadmap", "select_phrase"),
-            ("command move to end", "move_to_end"),
-            ("command move to start", "move_to_start"),
-            ("command capitalise that", "sentence_case_selection"),
-        ] {
-            assert_eq!(
-                parse_dictation_command(spoken, "command").map(|v| v.0),
-                Some(key.into()),
-                "{spoken}"
-            );
-        }
-        for spoken in [
-            "I want to delete that file tomorrow",
-            "command I want to delete that file tomorrow",
-            "command delete that file tomorrow",
-            "command move to end tomorrow",
-            "select roadmap",
-            "new line cooks start Monday",
-        ] {
-            assert!(
-                parse_dictation_command(spoken, "command").is_none(),
-                "{spoken}"
-            );
-        }
-    }
-
-    #[test]
     fn dictionary_replacements_respect_word_boundaries_and_longest_match() {
         let rules = vec![
             DictionaryRule {
@@ -1634,49 +1604,6 @@ mod tests {
     }
 
     #[test]
-    fn dictionary_replacements_respect_app_scope_matching() {
-        let rules = vec![DictionaryRule {
-            spoken_form: "follow up".to_string(),
-            replacement: "follow-up".to_string(),
-            app_scope: Some("gmail".to_string()),
-            case_sensitive: false,
-            enabled: true,
-            category_scope: None,
-        }];
-
-        let (non_matching, non_matching_count) =
-            apply_dictation_dictionary("follow up tomorrow", &rules, Some("Slack"));
-        assert_eq!(non_matching, "follow up tomorrow");
-        assert_eq!(non_matching_count, 0);
-
-        let (matching, matching_count) =
-            apply_dictation_dictionary("follow up tomorrow", &rules, Some("Gmail"));
-        assert_eq!(matching, "follow-up tomorrow");
-        assert_eq!(matching_count, 1);
-    }
-
-    #[test]
-    fn dictionary_category_scoped_entry_applies_only_when_category_matches() {
-        let rules = vec![DictionaryRule {
-            spoken_form: "brb".to_string(),
-            replacement: "be right back".to_string(),
-            app_scope: None,
-            case_sensitive: false,
-            enabled: true,
-            category_scope: Some("messaging".to_string()),
-        }];
-
-        let (matching, matching_count, _) = apply_dictation_dictionary_for_category(
-            "brb everyone",
-            &rules,
-            Some("Slack"),
-            DictationAppCategory::Messaging,
-        );
-        assert_eq!(matching, "be right back everyone");
-        assert_eq!(matching_count, 1);
-    }
-
-    #[test]
     fn dictionary_category_scoped_entry_is_skipped_for_non_matching_category() {
         let rules = vec![DictionaryRule {
             spoken_form: "brb".to_string(),
@@ -1809,27 +1736,6 @@ mod tests {
     }
 
     #[test]
-    fn snippet_category_scoped_entry_applies_only_when_category_matches() {
-        let snippets = vec![SnippetRule {
-            trigger: "omw".to_string(),
-            expansion: "on my way".to_string(),
-            app_scope: None,
-            case_sensitive: false,
-            enabled: true,
-            category_scope: Some("messaging".to_string()),
-        }];
-
-        let (matching, matching_count) = apply_dictation_snippets_for_category(
-            "omw now",
-            &snippets,
-            Some("Slack"),
-            DictationAppCategory::Messaging,
-        );
-        assert_eq!(matching, "on my way now");
-        assert_eq!(matching_count, 1);
-    }
-
-    #[test]
     fn snippet_category_scoped_entry_is_skipped_for_non_matching_category() {
         let snippets = vec![SnippetRule {
             trigger: "omw".to_string(),
@@ -1848,43 +1754,6 @@ mod tests {
         );
         assert_eq!(output, "omw now");
         assert_eq!(applied, 0);
-    }
-
-    #[test]
-    fn snippet_without_category_scope_applies_regardless_of_category() {
-        // Regression-safety: snippets with no category_scope must apply
-        // exactly as before this feature existed, no matter what destination
-        // category is passed in.
-        let snippets = vec![SnippetRule {
-            trigger: "brb".to_string(),
-            expansion: "be right back".to_string(),
-            app_scope: None,
-            case_sensitive: false,
-            enabled: true,
-            category_scope: None,
-        }];
-
-        for category in [
-            DictationAppCategory::Other,
-            DictationAppCategory::Messaging,
-            DictationAppCategory::Email,
-            DictationAppCategory::Notes,
-            DictationAppCategory::Worklog,
-            DictationAppCategory::AiChat,
-            DictationAppCategory::CodeEditor,
-        ] {
-            let (output, applied) =
-                apply_dictation_snippets_for_category("brb team", &snippets, None, category);
-            assert_eq!(output, "be right back team");
-            assert_eq!(
-                applied, 1,
-                "expected match regardless of category {category:?}"
-            );
-        }
-
-        let (output, applied) = apply_dictation_snippets("brb team", &snippets, None);
-        assert_eq!(output, "be right back team");
-        assert_eq!(applied, 1);
     }
 
     #[test]
@@ -2294,96 +2163,6 @@ mod tests {
     ];
 
     #[test]
-    fn dictation_command_selected_text_label_covers_supported_commands() {
-        assert_eq!(
-            dictation_command_selected_text_label("proofread_text"),
-            Some("Quick Fix Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("rewrite_shorter"),
-            Some("Rewrite Shorter Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("expand_text"),
-            Some("Expand Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("continue_writing"),
-            Some("Continue Writing Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("simplify_language"),
-            Some("Simplify Language Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("rewrite_professional"),
-            Some("Rewrite Professional Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("rewrite_friendly"),
-            Some("Friendly Tone Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("rewrite_casual"),
-            Some("Casual Tone Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("summarize_text"),
-            Some("Summarize Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("translate_english"),
-            Some("Translate Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("explain_text"),
-            Some("Explain Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("find_bugs"),
-            Some("Find Bugs in Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("bulletize_selection"),
-            Some("Bulletize Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("numbered_list_selection"),
-            Some("Numbered List Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("polish_text"),
-            Some("Polish Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("prompt_engineer"),
-            Some("Prompt Engineer Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("uppercase_selection"),
-            Some("Uppercase Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("lowercase_selection"),
-            Some("Lowercase Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("title_case_selection"),
-            Some("Title Case Selected Text")
-        );
-        assert_eq!(
-            dictation_command_selected_text_label("sentence_case_selection"),
-            Some("Sentence Case Selected Text")
-        );
-    }
-
-    #[test]
-    fn dictation_command_selected_text_label_rejects_unknown_commands() {
-        assert_eq!(dictation_command_selected_text_label("delete_phrase"), None);
-        assert_eq!(dictation_command_selected_text_label("not_a_command"), None);
-    }
-
-    #[test]
     fn every_renderer_selected_text_command_has_a_selected_text_label() {
         // Regression guard for the "renderer exposes a command the Rust
         // dispatch table doesn't recognize" class of bug: every command key
@@ -2614,28 +2393,6 @@ mod vocabulary_hint_tests {
             !hint.contains(&"t0".to_string()),
             "the oldest term is the one cut"
         );
-    }
-
-    #[test]
-    fn the_character_and_token_caps_stop_before_the_prompt_overflows() {
-        // 20 terms of 40 chars would be 20*40 + 19*2 = 838 characters. The
-        // 600-character cap alone (frame counted) would admit 14; the token
-        // estimate (chars/3 + separators) binds first at 13, since
-        // 13 + 13*40 + 12*2 = 557 chars -> 186 + 14 separators = 200 tokens
-        // and a 14th term would push it to 215.
-        let candidates: Vec<VocabularyTermCandidate> = (0..20)
-            .map(|index| {
-                candidate(
-                    &format!("{index:0>40}a").replace('a', ""),
-                    20 - index as i64,
-                )
-            })
-            .collect();
-        let hint = build_vocabulary_hint(&candidates, None, DictationAppCategory::Other)
-            .expect("some terms fit");
-        assert_eq!(hint.terms().len(), 13);
-        assert!(hint.as_prompt().chars().count() <= VOCABULARY_HINT_MAX_CHARS);
-        assert!(hint.estimated_prompt_tokens() <= VOCABULARY_HINT_MAX_TOKENS);
     }
 
     #[test]

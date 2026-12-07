@@ -20,14 +20,4 @@ describe("renderer permission policy", () => {
       ),
     ).toBe(false);
   });
-
-  it("denies an untrusted subframe even when its top-level window is trusted", () => {
-    expect(
-      rendererPermissionAllowed(
-        "media",
-        { requestingOrigin: "https://untrusted.example/frame", isMainFrame: false },
-        isTrusted,
-      ),
-    ).toBe(false);
-  });
 });

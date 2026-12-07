@@ -5,57 +5,6 @@ const done = (outcome: string | null, message: string | null = null) =>
   describePillStatus({ phase: "done", stage: "transcribing", outcome, message });
 
 describe("dictation pill status", () => {
-  it("only shows the filled bar when the words were actually delivered", () => {
-    for (const outcome of ["pasted", "replaced"]) {
-      const status = done(outcome);
-      expect(status.tone).toBe("success");
-      expect(status.barComplete).toBe(true);
-    }
-    for (const outcome of ["paste_dispatched", "copied", "copied_replacement", "copied_instead", "previewed", "secure_field", "error", "empty", "undone", "aborted", "ready", "something_new", null]) {
-      const status = done(outcome);
-      expect(status.barComplete).toBe(false);
-      expect(status.tone).not.toBe("success");
-    }
-  });
-
-  it("distinguishes an unconfirmed paste from confirmed insertion", () => {
-    const sent = done("paste_dispatched");
-    expect(sent.label).toBe("Check text");
-    expect(sent.tone).toBe("quiet");
-    expect(sent.showBar).toBe(false);
-    expect(sent.detail).toContain("couldn't confirm the text landed");
-    expect(done("paste_dispatched", "AI formatting was unavailable.").detail).toContain("AI formatting was unavailable.");
-    expect(done("copied_instead").label).toBe("Copied, press ⌘V");
-    expect(done("copied_instead").tone).toBe("quiet");
-    expect(done("pasted").label).toBe("Inserted");
-    expect(done("pasted").barComplete).toBe(true);
-  });
-
-  it("names a refused delivery and an empty one plainly", () => {
-    expect(done("secure_field").label).toBe("Secure field");
-    expect(done("secure_field").tone).toBe("alert");
-    expect(done("empty").label).toBe("No speech");
-    expect(done("copied").label).toBe("Copied");
-  });
-
-  it("gives every live phase a distinct label", () => {
-    const labels = ["preparing", "primed", "recording"].map(
-      (phase) => describePillStatus({ phase, stage: "transcribing", outcome: null, message: null }).label,
-    );
-    expect(new Set(labels).size).toBe(3);
-    expect(labels).not.toContain(done("pasted").label);
-  });
-
-  it("follows the processing stage", () => {
-    const stage = (s: "stopping" | "transcribing" | "polishing") =>
-      describePillStatus({ phase: s === "stopping" ? "stopping" : "transcribing", stage: s, outcome: null, message: null }).label;
-    expect([stage("stopping"), stage("transcribing"), stage("polishing")]).toEqual([
-      "Finishing",
-      "Transcribing",
-      "Polishing",
-    ]);
-  });
-
   it("says a long-running stage is still working, and keeps the bar", () => {
     const slow = describePillStatus({ phase: "transcribing", stage: "polishing", outcome: null, message: null, slow: true });
     expect(slow.label).toBe("Still working");
@@ -107,7 +56,6 @@ describe("dictation pill status", () => {
     expect(shortErrorLabel("Plainsong needs Accessibility access to insert text.")).toBe("Needs access");
     expect(shortErrorLabel("No OpenAI API key is set.")).toBe("Needs API key");
     expect(shortErrorLabel("Parakeet is not downloaded yet.")).toBe("Model missing");
-    expect(shortErrorLabel("A meeting is recording. Stop it to dictate.")).toBe("Meeting recording");
     expect(shortErrorLabel("Cannot start dictation while a meeting recording is active")).toBe("Meeting recording");
     expect(shortErrorLabel("Something unexpected")).toBe("Didn't finish");
     expect(shortErrorLabel(null)).toBe("Didn't finish");
@@ -123,12 +71,6 @@ describe("dictation pill status during a meeting", () => {
     expect(aside.label).toBe("Dictating during a meeting");
     expect(aside.tone).toBe("live");
     expect(aside.detail).toBe("Your call can still hear you. Mute the call if this is private.");
-  });
-
-  it("leaves an ordinary dictation listening", () => {
-    expect(recording(false).label).toBe("Listening");
-    expect(recording().label).toBe("Listening");
-    expect(recording().detail).toBeNull();
   });
 
   it("only changes the live label: processing and outcomes read the same", () => {

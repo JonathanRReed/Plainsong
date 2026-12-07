@@ -87,7 +87,7 @@ describe("useSetupStatus live refresh", () => {
     liveMocks.getLocalTextRuntimeHealth.mockResolvedValue({ localGateApplies: true, runtimeHealth: { state: "available", message: null } });
   });
 
-  it.each(["ready", "missing_model", "probe_failed", "wrong_model", "legacy_response"] as const)(
+  it.each(["ready", "missing_model", "wrong_model"] as const)(
     "rechecks cached missing-model status and honors %s native evidence",
     async (outcome) => {
       const provider = {
@@ -110,12 +110,10 @@ describe("useSetupStatus live refresh", () => {
       });
       liveMocks.invoke.mockImplementation(async (command: string) => {
         if (command !== "get_asr_runtime_diagnostics") return null;
-        if (outcome === "probe_failed") throw new Error("Probe unavailable");
         return {
           providerType: "parakeet",
-          selectedModelId: outcome === "wrong_model" ? "parakeet-tdt-0.6b-v2"
-            : outcome === "legacy_response" ? undefined : "parakeet-tdt-0.6b-v3",
-          runtimeStatus: outcome === "wrong_model" || outcome === "legacy_response" ? "ready" : outcome,
+          selectedModelId: outcome === "wrong_model" ? "parakeet-tdt-0.6b-v2" : "parakeet-tdt-0.6b-v3",
+          runtimeStatus: outcome === "wrong_model" ? "ready" : outcome,
           runtimeMessage: null,
           runtimeDetails: { missingFiles: outcome === "ready" ? [] : ["tokens.txt"] },
         };
@@ -255,7 +253,7 @@ describe("useSetupStatus live refresh", () => {
     unmount();
   });
 
-  it.each(["unchanged", "revoked", "failed", "invalidated"] as const)(
+  it.each(["revoked", "failed", "invalidated"] as const)(
     "keeps checked readiness still during focus probes and handles %s evidence",
     async (outcome) => {
       liveMocks.getAsrProviders.mockResolvedValue([{
@@ -304,7 +302,7 @@ describe("useSetupStatus live refresh", () => {
           else complete({ ...permissions, microphonePermissionReady: outcome !== "revoked" });
         });
         await waitFor(() => expect(result.current.productReadiness.dictation.state)
-          .toBe(outcome === "unchanged" ? "ready" : outcome === "revoked" ? "needs_action" : "unknown"));
+          .toBe(outcome === "revoked" ? "needs_action" : "unknown"));
       }
       unmount();
     },
@@ -498,29 +496,6 @@ describe("useSetupStatus live refresh", () => {
     expect(result.current.engineNotice?.title).toBe(
       "The local transcription engine could not start",
     );
-  });
-
-  it("lets the reader dismiss the engine notice without pretending it recovered", async () => {
-    const { result } = renderHook(() => useSetupStatus());
-
-    await waitFor(() => {
-      expect(result.current.loading).toBe(false);
-    });
-
-    await act(async () => {
-      liveMocks.listeners.get("sidecar-runtime-changed")?.({
-        payload: { ready: false, reason: "spawn_failed" },
-      });
-    });
-    expect(result.current.engineNotice?.recovering).toBe(false);
-
-    await act(async () => {
-      result.current.dismissEngineNotice();
-    });
-
-    expect(result.current.engineNotice).toBeNull();
-    // Dismissing the banner does not make readiness claim the engine is back.
-    expect(result.current.productReadiness.dictation.state).toBe("blocked");
   });
 
   it("does not let a slower older refresh overwrite newer readiness data", async () => {

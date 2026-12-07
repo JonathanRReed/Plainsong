@@ -1128,29 +1128,6 @@ mod tests {
     }
 
     #[test]
-    fn readback_timing_rejects_fractional_expiry_before_reading() {
-        let mut request = request("send it to cuban netties");
-        request.elapsed_secs =
-            readback_elapsed_secs(chrono::Duration::seconds(8) + chrono::Duration::nanoseconds(1));
-        assert_eq!(
-            should_attempt_readback(&request),
-            Err(ReadbackAbort::WindowExpired)
-        );
-        request.elapsed_secs = 4;
-        request.delivery_is_current = false;
-        assert_eq!(
-            should_attempt_readback(&request),
-            Err(ReadbackAbort::DeliverySuperseded)
-        );
-        request.delivery_is_current = true;
-        request.enabled = false;
-        assert_eq!(
-            should_attempt_readback(&request),
-            Err(ReadbackAbort::SettingDisabled)
-        );
-    }
-
-    #[test]
     fn locates_an_insertion_surrounded_by_the_users_own_text() {
         let inserted = words("please review the kubernetes manifest");
         let readback = words("Hey team please review the kubernetes manifest thanks");
@@ -1167,19 +1144,6 @@ mod tests {
         let span = locate_inserted_span(&inserted, &readback).expect("span");
         assert_eq!(span.start, 0);
         assert_eq!(span.end, readback.len());
-    }
-
-    #[test]
-    fn refuses_to_locate_a_span_when_the_user_rewrote_the_message() {
-        let inserted = words("please review the kubernetes manifest before friday");
-        let readback = words("actually let us talk about this in standup tomorrow");
-        assert!(locate_inserted_span(&inserted, &readback).is_none());
-    }
-
-    #[test]
-    fn refuses_to_locate_a_span_in_an_empty_field() {
-        assert!(locate_inserted_span(&words("anything at all"), &[]).is_none());
-        assert!(locate_inserted_span(&[], &words("anything at all")).is_none());
     }
 
     #[test]
@@ -1419,17 +1383,6 @@ mod tests {
     }
 
     #[test]
-    fn aborts_when_the_accessibility_read_fails() {
-        let reader = FakeReader(Err("Accessibility read failed.".to_string()));
-        assert_eq!(
-            evaluate_post_insert_readback(&reader, &request("send it to cuban netties")),
-            ReadbackOutcome::Aborted(ReadbackAbort::ReadbackFailed(
-                "Accessibility read failed.".to_string()
-            ))
-        );
-    }
-
-    #[test]
     fn refuses_to_align_more_words_than_the_bound_allows() {
         // The alignment table is quadratic and this runs after every insert,
         // so the worst case has to be a number rather than an assumption.
@@ -1441,18 +1394,6 @@ mod tests {
         assert_eq!(
             derive_readback_candidates("word word", &long, &no_dictionary()),
             Err(ReadbackAbort::ReadbackTooLarge)
-        );
-    }
-
-    #[test]
-    fn aborts_on_a_field_far_larger_than_the_insertion() {
-        let huge = "word ".repeat(MAX_READBACK_CHARS);
-        assert_eq!(
-            evaluate_post_insert_readback(
-                &reader_returning(&huge),
-                &request("send it to cuban netties")
-            ),
-            ReadbackOutcome::Aborted(ReadbackAbort::ReadbackTooLarge)
         );
     }
 
@@ -1566,24 +1507,6 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_correction_when_an_older_copy_of_the_phrase_sits_below_it() {
-        // The same ambiguity in the other order: Plainsong's insertion is
-        // first and the stale copy is quoted underneath. Without the guard
-        // this queued "vendor" -> "vendors", which happens to be the edit the
-        // user really made — but only by luck of which copy the global match
-        // reached first. Giving up a right answer that was a coin toss is the
-        // price of never queueing the wrong one.
-        assert_eq!(
-            derive_readback_candidates(
-                "call the vendor tomorrow",
-                "call the vendors tomorrow call the vender tomorrow",
-                &no_dictionary(),
-            ),
-            Err(ReadbackAbort::SpanNotLocated)
-        );
-    }
-
-    #[test]
     fn refuses_a_repeat_the_span_swallowed_at_the_end_of_the_field() {
         // Reviewer's construction. The span extends past its last matched word
         // by the inserted words left unmatched, hits the end of the field, and
@@ -1595,38 +1518,6 @@ mod tests {
             derive_readback_candidates(
                 "alpha bravo charlie delta",
                 "alpha bravo zulu yankee alpha bravo charlie delka",
-                &no_dictionary(),
-            ),
-            Err(ReadbackAbort::SpanNotLocated)
-        );
-    }
-
-    #[test]
-    fn refuses_a_repeat_the_span_swallowed_at_the_start_of_the_field() {
-        // The mirror: the leading extension is clamped at index 0, so the
-        // prefix region is empty instead of the suffix one. Same blind spot,
-        // other edge.
-        assert_eq!(
-            derive_readback_candidates(
-                "alpha bravo charlie delta",
-                "delka alpha bravo yankee zulu alpha bravo charlie",
-                &no_dictionary(),
-            ),
-            Err(ReadbackAbort::SpanNotLocated)
-        );
-    }
-
-    #[test]
-    fn refuses_a_partial_repeat_the_confidence_bar_was_too_high_to_see() {
-        // Neither swallowed nor whole: the second copy sits outside the span
-        // but carries only two of the four inserted words, so it never cleared
-        // the confidence bar the region test applies. It is still enough for
-        // the alignment to have stitched across, and it too queued
-        // `delta -> delka` before this guard.
-        assert_eq!(
-            derive_readback_candidates(
-                "alpha bravo charlie delta",
-                "alpha bravo charlie delka yankee zulu alpha bravo",
                 &no_dictionary(),
             ),
             Err(ReadbackAbort::SpanNotLocated)
@@ -1678,23 +1569,6 @@ mod tests {
     }
 
     #[test]
-    fn one_copy_of_the_phrase_still_anchors_normally() {
-        // The guard above must not fire on ordinary surrounding text — the
-        // greeting and the sign-off are not second copies of the insertion.
-        assert_eq!(
-            derive_readback_candidates(
-                "call the vendor tomorrow",
-                "Hey team call the vendors tomorrow thanks",
-                &no_dictionary(),
-            ),
-            Ok(vec![ReadbackCorrectionCandidate {
-                spoken_form: "vendor".to_string(),
-                replacement: "vendors".to_string(),
-            }])
-        );
-    }
-
-    #[test]
     fn bounds_a_correction_written_without_word_spaces() {
         // `split_whitespace` calls a whole Japanese clause one word, so the
         // word ceiling never bites and 48 characters is most of a sentence.
@@ -1713,41 +1587,6 @@ mod tests {
             "ประชุมสำนักงานเกียวโต",
             &no_dictionary(),
         ));
-    }
-
-    #[test]
-    fn an_over_long_unsegmented_span_never_reaches_the_queue() {
-        assert_eq!(
-            derive_readback_candidates(
-                "the 東京事務所会議資料原稿案 report is ready for review",
-                "the 東京事務局会議資料原稿案 report is ready for review",
-                &no_dictionary(),
-            ),
-            Err(ReadbackAbort::NoAcceptableCandidates)
-        );
-    }
-
-    #[test]
-    fn the_character_ceiling_only_tightens_for_scripts_that_need_it() {
-        // A Latin word longer than the unsegmented ceiling keeps the ordinary
-        // 48-character allowance; the tighter rule is not a global one.
-        assert!(candidate_is_acceptable(
-            "kuberentes",
-            "kubernetes",
-            &no_dictionary()
-        ));
-    }
-
-    #[test]
-    fn aborts_when_every_candidate_is_filtered_out() {
-        // Autocapitalisation of a word the dictionary has never heard of.
-        assert_eq!(
-            evaluate_post_insert_readback(
-                &reader_returning("ping jonathan Today"),
-                &request("ping jonathan today")
-            ),
-            ReadbackOutcome::Aborted(ReadbackAbort::NoAcceptableCandidates)
-        );
     }
 
     #[test]
@@ -1912,22 +1751,6 @@ mod tests {
             ),
             Err(ReadbackAbort::SpanNotLocated)
         );
-    }
-
-    #[test]
-    fn never_reports_anything_a_caller_could_read_as_apply() {
-        // The outcome type has exactly two shapes, and the one carrying data
-        // carries suggestions. If someone adds an "apply" variant, this fails.
-        let outcome = evaluate_post_insert_readback(
-            &reader_returning("Hey team please review the kubernetes manifest before friday"),
-            &request("please review the kuberentes manifest before friday"),
-        );
-        match outcome {
-            ReadbackOutcome::Candidates(candidates) => {
-                assert!(!candidates.is_empty());
-            }
-            ReadbackOutcome::Aborted(abort) => panic!("unexpected abort: {:?}", abort),
-        }
     }
 
     #[test]

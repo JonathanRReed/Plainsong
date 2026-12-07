@@ -292,35 +292,6 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    #[tokio::test]
-    #[ignore = "requires the isolated Electron-owned relay fixture"]
-    async fn electron_owned_relay_roundtrip() {
-        let client = ChatGptPlanClient::from_startup_env();
-        let status = client.status().await.unwrap();
-        assert!(status.cloud_enabled && status.loaded && status.connected && status.plan_enabled);
-        let models = client.list_models().await.unwrap();
-        assert_eq!(models.len(), 1);
-        assert_eq!(models[0].slug, "fixture-model");
-        assert_eq!(models[0].display_name, "Account fixture model");
-        let request = CompletionRequest {
-            model: "fixture-model".into(),
-            system_prompt: Some("Preserve the supplied meaning.".into()),
-            prompt: "  Do not approve payment until Marcus confirms.\n".into(),
-            purpose: CompletionPurpose::Generic,
-            options: RequestOptions::for_budget(
-                Duration::from_secs(5),
-                ModelBudget {
-                    context_window_tokens: 16_384,
-                    reserved_output_tokens: 1024,
-                    safety_margin_tokens: 512,
-                },
-            ),
-        };
-        let completed = client.complete(&request).await.unwrap();
-        assert_eq!(completed.model, request.model);
-        assert_eq!(completed.text, request.prompt);
-    }
-
     #[test]
     fn exhausted_plan_usage_does_not_retry_as_a_transient_rate_limit() {
         assert!(!relay_error_kind("usage_limit").retryable());

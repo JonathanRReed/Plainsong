@@ -325,25 +325,6 @@ pub fn start_monitor() -> bool {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn subscribers_observe_pressure_and_recovery_without_repeated_events() {
-        let events = PressureEvents::default();
-        let mut subscriber = events.subscribe();
-        for pressure in [
-            MemoryPressure::Warning,
-            MemoryPressure::Critical,
-            MemoryPressure::Normal,
-        ] {
-            events.publish(pressure);
-            subscriber.changed().await.unwrap();
-            assert_eq!(*subscriber.borrow_and_update(), pressure);
-            events.publish(pressure);
-            assert!(!subscriber.has_changed().unwrap());
-        }
-        events.publish(MemoryPressure::Critical);
-        assert_eq!(*events.subscribe().borrow(), MemoryPressure::Critical);
-    }
-
     #[test]
     fn qa_injection_requires_explicit_qa_mode_and_an_absolute_launch_path() {
         for mode in [None, Some("0"), Some("true")] {

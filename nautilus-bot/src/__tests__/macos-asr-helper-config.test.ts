@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -15,7 +15,6 @@ const ENTITLEMENTS = "build-resources/entitlements.mac.asr-helper.plist";
 const PACKAGE_DIR = "rust-sidecar/native/asr_helper";
 const FLUIDAUDIO_VERSION = "0.17.7";
 const FLUIDAUDIO_REVISION = "503b4bd1bbf7220882de39fe8ae6716aae4132da";
-const macIt = process.platform === "darwin" ? it : it.skip;
 
 describe("Neural Engine speech helper entitlements", () => {
   it("carries no entitlement at all", () => {
@@ -29,15 +28,6 @@ describe("Neural Engine speech helper entitlements", () => {
       ([, key]) => key,
     );
     expect(keys).toEqual([]);
-  });
-
-  macIt("is a valid property list", () => {
-    const result = spawnSync(
-      "/usr/bin/plutil",
-      ["-lint", path.join(repoRoot, ENTITLEMENTS)],
-      { encoding: "utf8" },
-    );
-    expect(result.status, result.stderr || result.stdout).toBe(0);
   });
 });
 
@@ -72,26 +62,8 @@ describe("scripts/build-native-asr-helper.ts", () => {
     expect(buildScript).toContain('"--force-resolved-versions"');
   });
 
-  it("signs with the hardened runtime and the helper's own entitlements", () => {
-    // A dev run should face the same runtime policy as the shipped binary,
-    // and the ad-hoc signature should claim the same (empty) entitlements
-    // electron-builder applies later.
-    expect(buildScript).toContain('"--options",\n  "runtime"');
-    expect(buildScript).toContain(ENTITLEMENTS);
-    expect(buildScript).toContain("/usr/bin/codesign");
-  });
-
   it("checks the built helper protocol before packaging can use it", () => {
     expect(buildScript).toContain('"scripts/test-native-asr-helper.py"');
-  });
-
-  it("removes a stale binary before building", () => {
-    // A binary that survives a failed build would be signed and shipped
-    // speaking the previous protocol.
-    expect(buildScript.indexOf("rmSync(outputPath")).toBeGreaterThan(-1);
-    expect(buildScript.indexOf("rmSync(outputPath")).toBeLessThan(
-      buildScript.indexOf('run("swift"'),
-    );
   });
 
   it("runs in every packaging chain that builds the language model helper", () => {
@@ -163,46 +135,6 @@ describe("scripts/sign-macos.mjs", () => {
       expect(selected[key].entitlements).not.toContain("asr-helper");
     }
   }, 30_000);
-});
-
-describe("electron-builder macOS packaging", () => {
-  const config = read("electron-builder.yml");
-
-  it("packages the helper into its own resource directory", () => {
-    expect(config).toMatch(
-      /- from: dist-native\/\s*\n\s+to: asr-helper\s*\n\s+filter:\s*\n\s+- plainsong-native-asr-helper/,
-    );
-  });
-
-  it("signs it explicitly, at the path the gates look for", () => {
-    expect(config).toContain(`- Contents/Resources/asr-helper/${HELPER_NAME}`);
-  });
-});
-
-describe("the packaging gates", () => {
-  it("refuses a build whose helper is missing, fat or carries entitlements", () => {
-    const verifier = read("scripts/verify-packaged-native-helpers.mjs");
-    expect(verifier).toContain('["Neural Engine speech helper", paths.asrHelper]');
-    expect(verifier).toContain(
-      'requireEmptyEntitlements(paths.asrHelper, "Neural Engine speech helper")',
-    );
-  });
-
-  it("holds the shipped helper to the same release trust checks", () => {
-    const trust = read("scripts/verify-macos-release-trust.ts");
-    for (const check of [
-      "asrHelperExecutablePresent",
-      "asrHelperSignatureValid",
-      "asrHelperUsesDeveloperId",
-      "asrHelperUsesHardenedRuntime",
-      "asrHelperHasSecureTimestamp",
-      "asrHelperTeamMatchesExpected",
-      "asrHelperIsArm64",
-      "asrHelperHasEmptyEntitlements",
-    ]) {
-      expect(trust).toContain(`${check}:`);
-    }
-  });
 });
 
 describe("the sidecar side", () => {

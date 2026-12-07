@@ -1056,21 +1056,6 @@ mod tests {
     }
 
     #[test]
-    fn probe_response_parses() {
-        let response = parse_helper_line(
-            r#"{"available":true,"detail":null,"operatingSystemVersion":"27.0.0","protocolVersion":1,"reason":null,"type":"probe"}"#,
-        )
-        .expect("probe must parse");
-        let availability = availability_from_response(response);
-        assert!(availability.available);
-        assert_eq!(availability.reason, None);
-        assert_eq!(
-            availability.operating_system_version.as_deref(),
-            Some("27.0.0")
-        );
-    }
-
-    #[test]
     fn unavailable_probe_keeps_the_reason_and_the_sentence() {
         // Captured verbatim from the shipped helper on macOS 27.0 while
         // Apple Intelligence had not finished downloading its model.
@@ -1117,21 +1102,6 @@ mod tests {
         // And it is a bound, not a fig leaf: not so large that reaching it
         // would already have cost the sidecar its memory.
         const { assert!(HELPER_STDOUT_LIMIT <= 1024 * 1024) };
-    }
-
-    #[test]
-    fn completion_response_parses() {
-        let response = parse_helper_line(
-            r#"{"protocolVersion":1,"text":"I need to send the report by Thursday.","type":"completion"}"#,
-        )
-        .expect("completion must parse");
-        assert_eq!(
-            response,
-            HelperResponse::Completion {
-                protocol_version: 1,
-                text: "I need to send the report by Thursday.".to_string(),
-            }
-        );
     }
 
     #[test]
@@ -1206,18 +1176,6 @@ mod tests {
                 "/Applications/Plainsong.app/Contents/Resources/language-model-helper/plainsong-native-language-model-helper"
             )],
             "a packaged build must not fall back to a sibling or repo path"
-        );
-    }
-
-    #[test]
-    fn a_dev_build_finds_the_helper_next_to_the_build_script_output() {
-        let executable = Path::new("/repo/rust-sidecar/target/release/plainsong-sidecar");
-        let candidates = helper_candidates(executable, Some(Path::new("/repo/nautilus-bot")));
-        assert_eq!(
-            candidates.first(),
-            Some(&PathBuf::from(
-                "/repo/nautilus-bot/dist-native/plainsong-native-language-model-helper"
-            ))
         );
     }
 

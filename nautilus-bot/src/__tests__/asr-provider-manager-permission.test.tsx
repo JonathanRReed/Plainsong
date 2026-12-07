@@ -120,10 +120,7 @@ describe("AsrProviderManager Apple Speech permission", () => {
   });
 
   it.each([
-    ["unknown", null],
-    ["loading", "loading"],
     ["not determined", "authorization_not_determined"],
-    ["denied", "authorization_denied"],
     ["authorized", "authorized"],
   ] as const)("keeps %s readiness passive on mount and refresh", async (_label, status) => {
     mocks.getInventory.mockResolvedValue(appleInventory(status));

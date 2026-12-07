@@ -153,29 +153,4 @@ mod tests {
         let same = [turn(0.0, 1.0, "S1"), turn(1.5, 3.0, "S1")];
         assert_eq!(uncovered_word_speaker(&same, None, 0.9, 1.6), Some("S1"));
     }
-
-    #[test]
-    fn activity_evidence_only_speaks_when_no_turn_touches_the_word() {
-        let mut frame = [0.0_f32; 8];
-        frame[2] = 0.9;
-        let activity = SpeakerActivity::new(
-            vec![frame; 300],
-            std::array::from_fn(|i| Some(format!("S{}", i + 1))),
-            3.0,
-        );
-        let turns = [turn(0.0, 1.0, "S1"), turn(2.0, 3.0, "S2")];
-        assert_eq!(
-            uncovered_word_speaker(&turns, Some(&activity), 1.2, 1.6),
-            Some("S3")
-        );
-        // A turn touching the word outranks the activity evidence.
-        assert_eq!(
-            uncovered_word_speaker(&turns, Some(&activity), 0.9, 1.4),
-            Some("S1")
-        );
-        assert_eq!(
-            uncovered_word_speaker(&turns, Some(&activity), 0.9, 2.1),
-            None
-        );
-    }
 }

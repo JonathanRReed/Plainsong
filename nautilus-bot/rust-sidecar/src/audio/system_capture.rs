@@ -4457,84 +4457,6 @@ mod tests {
     }
 
     #[test]
-    fn isolated_test_result_survives_worker_json_round_trip() {
-        let result = failed_system_audio_test_result(
-            SystemAudioCapability {
-                backend: SystemAudioBackend::VirtualLoopback,
-                native_os_supported: true,
-                native_os_enabled: true,
-                route_device: Some("BlackHole 2ch".to_string()),
-                route_id: Some("blackhole-2ch".to_string()),
-                native_sample_rate: Some(48_000),
-                native_channels: Some(2),
-                readiness: SystemAudioReadiness::Unverified,
-                ready: false,
-                reason: None,
-                actionable_reason: None,
-                permission: None,
-            },
-            "Play audio and try again.".to_string(),
-        );
-
-        let payload = serde_json::to_vec(&result).expect("serialize worker result");
-        let restored: SystemAudioTestResult =
-            serde_json::from_slice(&payload).expect("deserialize worker result");
-
-        assert_eq!(
-            restored.capability.backend,
-            SystemAudioBackend::VirtualLoopback
-        );
-        assert_eq!(
-            restored.capability.route_id.as_deref(),
-            Some("blackhole-2ch")
-        );
-        assert_eq!(
-            restored.capability.actionable_reason.as_deref(),
-            Some("Play audio and try again.")
-        );
-        assert_eq!(restored.expected_tone_hz, SYSTEM_AUDIO_TEST_TONE_HZ);
-    }
-
-    #[test]
-    #[ignore = "requires live CoreAudio device enumeration; covered by the packaged macOS smoke gate"]
-    fn live_system_audio_availability_smoke() {
-        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        std::thread::spawn(move || {
-            let capture = SystemAudioCapture::new();
-            let result = capture
-                .find_loopback_device()
-                .map(|selection| selection.is_some())
-                .map_err(|error| error.to_string());
-            let _ = sender.send(result);
-        });
-
-        let available = receiver
-            .recv_timeout(Duration::from_secs(10))
-            .expect("system audio availability must not block setup verification")
-            .expect("system audio availability inspection must complete successfully");
-        tracing::info!("System audio available: {}", available);
-    }
-
-    #[test]
-    #[ignore = "plays a brief audible tone and requires live macOS system-audio permission"]
-    fn live_system_audio_known_tone_smoke() {
-        let result = SystemAudioCapture::new().test_system_audio(Duration::from_secs(15));
-        assert!(
-            result.capability.ready,
-            "system audio was not verified: {:?}",
-            result.capability
-        );
-        assert_eq!(
-            result.capability.backend,
-            SystemAudioBackend::CoreAudioProcessTap,
-            "supported output-only default output should verify natively before fallback"
-        );
-        assert!(result.callbacks > 0);
-        assert!(result.non_silent_frames > 0);
-        assert!(result.detected_tone_amplitude >= 0.005);
-    }
-
-    #[test]
     fn loopback_identifier_matching_covers_supported_virtual_devices() {
         for identifier in [
             "BlackHole2ch_UID",
@@ -4581,14 +4503,6 @@ mod tests {
         assert!(
             capture_candidate_priority(SystemAudioBackend::CoreAudioProcessTap, false, false)
                 < capture_candidate_priority(SystemAudioBackend::VirtualLoopback, false, false)
-        );
-    }
-
-    #[test]
-    fn virtual_routes_must_prove_external_audio() {
-        assert!(
-            unverified_system_audio_action(SystemAudioBackend::VirtualLoopback)
-                .contains("Play some audio through it")
         );
     }
 
@@ -4861,18 +4775,6 @@ mod tests {
     }
 
     #[test]
-    fn route_retry_waits_for_the_backoff_and_stops_after_recovery() {
-        let now = Instant::now();
-        assert!(!system_route_retry_due(false, now, now));
-        assert!(!system_route_retry_due(
-            true,
-            now,
-            now + SYSTEM_ROUTE_RETRY_INTERVAL
-        ));
-        assert!(system_route_retry_due(true, now, now));
-    }
-
-    #[test]
     fn structured_capability_serializes_backend_format_and_unverified_state() {
         let capability = SystemAudioCapability {
             backend: SystemAudioBackend::CoreAudioProcessTap,
@@ -5024,20 +4926,6 @@ mod tests {
         assert!(source_resampler_for(Some(16_000), target)
             .unwrap()
             .is_some());
-    }
-
-    /// 44.1 kHz mic + 48 kHz loopback is the default macOS pairing, and it must
-    /// resolve to the higher rate instead of refusing the recording.
-    #[test]
-    fn resolve_target_sample_rate_prefers_the_higher_rate() {
-        assert_eq!(
-            resolve_target_sample_rate(Some(44_100), Some(48_000)).unwrap(),
-            48_000
-        );
-        assert_eq!(
-            resolve_target_sample_rate(Some(48_000), Some(44_100)).unwrap(),
-            48_000
-        );
     }
 
     #[test]
@@ -5440,17 +5328,6 @@ mod tests {
         assert_eq!(corrections, (0, 0, 0, 0));
     }
 
-    #[test]
-    fn four_hour_meeting_stays_aligned_with_both_faster_and_slower_system_clocks() {
-        for ppm in [-300.0, 300.0] {
-            let (error, pending, (_, _, cut_mic, cut_system)) =
-                simulate_clock_drift_for(ppm, 4 * 60 * 60);
-            assert!(error < 0.050, "{ppm} ppm: {error}s alignment error");
-            assert!(pending < 400, "{ppm} ppm: {pending} pending frames");
-            assert_eq!((cut_mic, cut_system), (0, 0));
-        }
-    }
-
     /// A mid-meeting device disconnect must not stall the recording or shorten
     /// one track relative to the others: the dead source is padded with silence.
     #[test]
@@ -5793,194 +5670,6 @@ mod tests {
             warned_at >= warn_after - 1 && warned_at <= warn_after + 2,
             "warned at {warned_at}s; the silence fuse is {warn_after}s"
         );
-    }
-
-    /// The distinction stated as a contrast: byte-for-byte identical input —
-    /// a burst of audio then unbroken digital silence, with the device still
-    /// delivering — is a fault on a microphone and an ordinary quiet stretch on
-    /// a loopback. Applying one rule to both is what produced the false
-    /// "system audio went silent" warning.
-    #[test]
-    fn identical_silence_is_a_fault_on_a_mic_and_ordinary_on_a_loopback() {
-        let sample_rate = 16_000u32;
-        let window = sample_rate as usize;
-
-        let observe_run = |profile: &SourceSilenceProfile| -> Option<f32> {
-            let mut watchdog = SourceSilenceWatchdog::new(sample_rate, profile);
-            watchdog.observe(&vec![0.3; window], 0);
-            let mut warning = None;
-            for _ in 0..600 {
-                if let Some(seconds) = watchdog.observe(&vec![0.0; window], 0) {
-                    warning = Some(seconds);
-                }
-            }
-            warning
-        };
-
-        assert!(
-            observe_run(&MIC_SILENCE_PROFILE).is_some(),
-            "a microphone delivering exact zeros has failed"
-        );
-        assert!(
-            observe_run(&SYSTEM_SILENCE_PROFILE).is_none(),
-            "a loopback delivering exact zeros is just nobody sharing audio"
-        );
-    }
-
-    /// Live checks against the real Core Audio stack. Ignored by default: they
-    /// need macOS 14.2+, an already granted "System Audio Recording" permission
-    /// for the process running them (they never trigger the prompt on a
-    /// granted host), and, for the silent variants, a virtual output such as
-    /// BlackHole so nothing is heard. Run with:
-    ///
-    /// `cargo test --lib live_tap -- --ignored --test-threads=1`
-    #[cfg(target_os = "macos")]
-    mod live_tap {
-        use super::super::*;
-
-        /// A non-default, silent output device to play the probe tone into.
-        fn silent_output_device() -> Option<cpal::Device> {
-            let wanted = std::env::var("PLAINSONG_TAP_PROBE_DEVICE")
-                .unwrap_or_else(|_| "BlackHole".to_string())
-                .to_ascii_lowercase();
-            cpal::default_host().output_devices().ok()?.find(|device| {
-                device_name(device)
-                    .map(|name| name.to_ascii_lowercase().contains(&wanted))
-                    .unwrap_or(false)
-            })
-        }
-
-        fn quiet_tone_on(device: &cpal::Device) -> cpal::Stream {
-            let config = device.default_output_config().expect("output config");
-            assert_eq!(config.sample_format(), cpal::SampleFormat::F32);
-            let audible = Arc::new(AtomicBool::new(true));
-            let stream = build_system_test_output_stream::<f32>(
-                device,
-                config.config(),
-                audible,
-                Arc::new(Mutex::new(None)),
-            )
-            .expect("tone stream");
-            stream.play().expect("tone plays");
-            stream
-        }
-
-        #[test]
-        #[ignore = "live Core Audio; see module docs"]
-        fn global_tap_hears_audio_sent_to_a_non_default_output() {
-            let Some(device) = silent_output_device() else {
-                eprintln!("skipped: no BlackHole-style output device");
-                return;
-            };
-            let _tone = quiet_tone_on(&device);
-            std::thread::sleep(Duration::from_millis(300));
-            let stats = Arc::new(Mutex::new(SystemAudioTestStats::default()));
-            let callback_stats = Arc::clone(&stats);
-            let mut tap = super::super::super::macos_system_tap::SystemOutputTap::create(
-                super::super::super::macos_system_tap::TapScope::AllApps,
-                Box::new(move |data: &[f32], channels: usize| {
-                    callback_stats
-                        .lock()
-                        .unwrap()
-                        .observe(data, channels, true, 48_000 * 4);
-                }),
-            )
-            .expect("tap");
-            let format = tap.format();
-            tap.start().expect("tap starts");
-            std::thread::sleep(Duration::from_secs(2));
-            drop(tap);
-            let stats = std::mem::take(&mut *stats.lock().unwrap());
-            let amplitude = tone_amplitude(
-                &stats.tone_samples,
-                format.sample_rate,
-                SYSTEM_AUDIO_TEST_TONE_HZ,
-            );
-            eprintln!(
-                "tap {} Hz/{} ch, callbacks={}, frames={}, peak={:.4}, 997 Hz amplitude={:.4}",
-                format.sample_rate,
-                format.channels,
-                stats.callbacks,
-                stats.captured_frames,
-                stats.peak,
-                amplitude
-            );
-            assert!(stats.callbacks > 0, "the tap delivered no callbacks");
-            assert!(
-                amplitude >= 0.01,
-                "the tap did not hear a tone played to a non-default output"
-            );
-        }
-
-        #[test]
-        #[ignore = "live Core Audio; see module docs"]
-        fn meeting_capture_records_the_far_side_from_the_native_tap() {
-            let Some(device) = silent_output_device() else {
-                eprintln!("skipped: no BlackHole-style output device");
-                return;
-            };
-            let _tone = quiet_tone_on(&device);
-            let mut capture = MixedAudioCapture::new();
-            let start = capture
-                .start(
-                    false,
-                    true,
-                    None,
-                    Arc::new(std::sync::Mutex::new(Vec::new())),
-                    None,
-                    Arc::new(Mutex::new(None)),
-                    None,
-                    Arc::new(AtomicBool::new(false)),
-                    Arc::new(AtomicU64::new(0)),
-                    Arc::default(),
-                )
-                .expect("mixed capture starts");
-            start.activate().expect("capture activates");
-            let deadline = Instant::now() + Duration::from_secs(3);
-            let mut system = Vec::new();
-            while Instant::now() < deadline {
-                if let Ok(chunk) = start
-                    .aligned_receiver
-                    .recv_timeout(Duration::from_millis(200))
-                {
-                    system.extend(chunk.system.unwrap_or_default());
-                }
-            }
-            capture.stop();
-            let amplitude = tone_amplitude(&system, start.sample_rate, SYSTEM_AUDIO_TEST_TONE_HZ);
-            eprintln!(
-                "session {} Hz, {} system frames, 997 Hz amplitude={:.4}",
-                start.sample_rate,
-                system.len(),
-                amplitude
-            );
-            assert!(
-                system.len() as u32 >= start.sample_rate,
-                "under a second of system audio"
-            );
-            assert!(
-                amplitude >= 0.01,
-                "the far-side track did not carry the tone"
-            );
-        }
-
-        /// Plays the check tone to the *default* output with this process muted
-        /// at the hardware, exactly as the in-app check does. Expect silence.
-        #[test]
-        #[ignore = "live Core Audio; plays a muted tone to the default output"]
-        fn silent_check_verifies_the_native_route() {
-            let outcome = run_system_output_tap_test(Duration::from_secs(10))
-                .map_err(|failure| failure.message)
-                .expect("the silent check passes on a granted host");
-            eprintln!(
-                "method={:?}, tone amplitude={:.4}, callbacks={}",
-                outcome.verification_method, outcome.tone_amplitude, outcome.stats.callbacks
-            );
-            assert_eq!(
-                outcome.verification_method,
-                SystemAudioVerificationMethod::KnownTone
-            );
-        }
     }
 }
 

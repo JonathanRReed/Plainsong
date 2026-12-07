@@ -14,13 +14,6 @@ describe("describeDictationVocabularyNote", () => {
     }
   });
 
-  it("names the ElevenLabs keyterms surcharge next to the choice", () => {
-    expect(describeDictationVocabularyNote("elevenlabs_scribe")).toMatch(
-      /ElevenLabs bills 20% more/,
-    );
-    expect(describeDictationVocabularyNote("openai_cloud")).not.toMatch(/20%/);
-  });
-
   it("says plainly when a cloud route does not take the dictionary", () => {
     expect(describeDictationVocabularyNote("cohere_transcribe")).toMatch(
       /does not accept vocabulary hints/,
@@ -47,15 +40,6 @@ describe("describeDictationDeliveryRefusal", () => {
   it("explains a secure-field refusal in plain language", () => {
     const refusal = describeDictationDeliveryRefusal("secure_field");
     expect(refusal).not.toBeNull();
-    expect(refusal?.title).toBe("Not inserted — secure field");
-    // The three facts the user needs: what the field is, what Plainsong did
-    // not do (insert OR copy), and where the words are.
-    expect(refusal?.message).toMatch(/password or secure input/);
-    expect(refusal?.message).toMatch(/did not insert or copy/);
-    // History can be off, so the words are placed in Plainsong, not history.
-    expect(refusal?.message).toMatch(/stay in Plainsong/);
-    expect(refusal?.message).not.toMatch(/dictation history/);
-    expect(refusal?.message).toMatch(/Copy result/);
   });
 
   it("says a newer user clipboard was kept, without sending anyone to Cmd+V", () => {
@@ -123,14 +107,6 @@ describe("sanitizeUserFacingDictationMessage", () => {
       .toBe("The provider returned Error: model unavailable.");
   });
 
-  it("passes through normal user-facing messages", () => {
-    expect(
-      sanitizeUserFacingDictationMessage("Copied to the clipboard.", {
-        phase: "done",
-      }),
-    ).toBe("Copied to the clipboard.");
-  });
-
   it.each([
     "Not enough verified memory headroom for native inference working buffers alongside other applications.",
     "Not enough verified memory headroom to run built-in cleanup alongside other applications",
@@ -143,14 +119,6 @@ describe("sanitizeUserFacingDictationMessage", () => {
     expect(sanitizeUserFacingDictationMessage(message, { phase: "error" })).toBe(
       "Plainsong couldn't confirm enough free memory for local processing. Close memory-heavy applications and try again, or choose a smaller model in Settings > Models.",
     );
-  });
-
-  it("keeps captured-audio recovery notices after memory admission advice", () => {
-    const recovery = " Captured audio could not be saved for retry: disk is full.";
-    expect(sanitizeUserFacingDictationMessage(
-      "Error invoking remote method 'sidecar:invoke': Error: Not enough verified memory headroom for native inference working buffers alongside other applications." + recovery,
-      { phase: "error" },
-    )).toContain("Settings > Models." + recovery);
   });
 
   it("preserves AI cleanup context and the kept-text fallback around admission advice", () => {

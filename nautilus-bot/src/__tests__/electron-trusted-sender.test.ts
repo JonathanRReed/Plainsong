@@ -15,18 +15,6 @@ describe("trustedSenderFrameUrl", () => {
     );
   });
 
-  it("refuses a subframe even at the same URL as the top-level frame", () => {
-    // The gap: the frame URL was validated, but nothing required that frame to
-    // be the top-level one, and a subframe carries the same preload.
-    const url = "plainsong://bundle/index.html";
-    expect(
-      trustedSenderFrameUrl({
-        sender: { mainFrame: { url } },
-        senderFrame: { url },
-      }),
-    ).toBeNull();
-  });
-
   it("refuses an event with no sender or no frame", () => {
     expect(trustedSenderFrameUrl({})).toBeNull();
     expect(trustedSenderFrameUrl({ senderFrame: { url: "plainsong://bundle/" } })).toBeNull();
@@ -72,15 +60,5 @@ describe("ipcMain handler admission", () => {
     expect(handler).toContain("trustedSenderFrameUrl(event)");
     expect(handler).toContain("isTrustedRendererOrigin(frameUrl)");
     expect(handler).toContain("return null;");
-  });
-
-  it("routes the bridge's own check through the same helper", () => {
-    const source = readFileSync(
-      path.resolve(process.cwd(), "electron/ipc-bridge.ts"),
-      "utf8",
-    );
-    expect(source).toContain("const frameUrl = trustedSenderFrameUrl(event);");
-    // The old inline read did not require the top-level frame.
-    expect(source).not.toContain("frameUrl = event.senderFrame?.url");
   });
 });

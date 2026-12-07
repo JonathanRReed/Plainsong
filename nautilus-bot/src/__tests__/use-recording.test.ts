@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   describeMeetingStartFailure,
-  formatMeetingStartError,
   MeetingStartError,
 } from "@/lib/meeting-start-error";
 import {
@@ -11,13 +10,6 @@ import {
 } from "@/features/meetings/runtime";
 
 describe("meeting start failures", () => {
-  it("keeps automatic microphone recovery guidance focused on retrying", () => {
-    const message =
-      "Microphone setup stalled. Plainsong restarted audio capture automatically. Retry in a moment, then reconnect or choose another microphone if it happens again.";
-
-    expect(formatMeetingStartError(new Error(message))).toBe(message);
-  });
-
   it("maps each typed code to one message and one action", () => {
     const permission = describeMeetingStartFailure(
       Object.assign(new Error("capture failed"), {
@@ -188,21 +180,6 @@ describe("meeting lifecycle reconciliation", () => {
     expect(
       reduceMeetingLifecycleState(failed, { phase: "idle" }),
     ).toEqual(failed);
-  });
-
-  it("ignores a replayed terminal event from an older meeting", () => {
-    const live = {
-      ...INITIAL_MEETING_LIFECYCLE_STATE,
-      phase: "recording" as const,
-      recordingId: "meeting-2",
-    };
-
-    expect(
-      reduceMeetingLifecycleState(live, {
-        phase: "ready",
-        recordingId: "meeting-1",
-      }),
-    ).toEqual(live);
   });
 
   it("does not let a different active identifier replace a live meeting", () => {

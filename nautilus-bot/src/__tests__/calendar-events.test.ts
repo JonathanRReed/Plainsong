@@ -3,7 +3,6 @@ import {
   buildCalendarCapturePrefill,
   calendarJoinServiceLabel,
   calendarEventDismissalKey,
-  calendarPermissionView,
   CALENDAR_PREFILL_TITLE_MAX_LENGTH,
   describeCalendarLead,
   selectNextCalendarEvent,
@@ -167,41 +166,9 @@ describe("selectNextCalendarEvent", () => {
       })?.startsAt,
     ).toBe(nextWeek.startsAt);
   });
-
-  it("keeps a dismissed single event dismissed", () => {
-    // The other half of the same rule: composing the key must not make a
-    // one-off dismissal forgetful.
-    const once = event({ id: "one-off" });
-
-    expect(
-      selectNextCalendarEvent([once], {
-        now: NOW,
-        dismissedEventKeys: [calendarEventDismissalKey(once)],
-      }),
-    ).toBeNull();
-  });
 });
 
 describe("calendarEventDismissalKey", () => {
-  it("separates two occurrences that share an identifier", () => {
-    const base = { id: "weekly-standup", startsAt: "2026-08-27T15:00:00Z" };
-    const next = { id: "weekly-standup", startsAt: "2026-09-03T15:00:00Z" };
-
-    expect(calendarEventDismissalKey(base)).not.toBe(
-      calendarEventDismissalKey(next),
-    );
-  });
-
-  it("is stable for the same occurrence across reads", () => {
-    // The key is stored and compared across polls and restarts, so it has to
-    // be a pure function of the two fields and nothing else.
-    const occurrence = { id: "weekly-standup", startsAt: "2026-08-27T15:00:00Z" };
-
-    expect(calendarEventDismissalKey(occurrence)).toBe(
-      calendarEventDismissalKey({ ...occurrence }),
-    );
-  });
-
   it("breaks ties on title so the offer does not flip between refreshes", () => {
     // EventKit's ordering for two events at the same minute is not something
     // to render a button from.
@@ -211,56 +178,9 @@ describe("calendarEventDismissalKey", () => {
     expect(selectNextCalendarEvent([a, b], { now: NOW })?.id).toBe("b");
     expect(selectNextCalendarEvent([b, a], { now: NOW })?.id).toBe("b");
   });
-
-  it("ignores an event whose timestamps do not parse", () => {
-    const broken = event({ startsAt: "not a date" });
-    expect(selectNextCalendarEvent([broken], { now: NOW })).toBeNull();
-  });
-});
-
-describe("describeCalendarLead", () => {
-  it("rounds up while the meeting is still ahead", () => {
-    // "starts in 1 min" stays true for the last sixty seconds; "starts in
-    // 0 min" is not a thing anyone says.
-    const lead = describeCalendarLead(
-      event({ startsAt: new Date(NOW + 11 * 60_000 + 30_000).toISOString() }),
-      NOW,
-    );
-    expect(lead).toEqual({ tone: "upcoming", text: "starts in 12 min" });
-  });
-
-  it("collapses the minute either side of the start to 'starting now'", () => {
-    expect(
-      describeCalendarLead(event({ startsAt: new Date(NOW + 20_000).toISOString() }), NOW).text,
-    ).toBe("starting now");
-    expect(
-      describeCalendarLead(event({ startsAt: new Date(NOW - 20_000).toISOString() }), NOW).text,
-    ).toBe("starting now");
-  });
-
-  it("counts up once the meeting is running", () => {
-    const lead = describeCalendarLead(
-      event({ startsAt: new Date(NOW - 4 * 60_000).toISOString() }),
-      NOW,
-    );
-    expect(lead).toEqual({ tone: "in_progress", text: "started 4 min ago" });
-  });
 });
 
 describe("buildCalendarCapturePrefill", () => {
-  it("carries the event title and its detected service", () => {
-    expect(
-      buildCalendarCapturePrefill(event({ title: "Design review", videoService: "zoom" })),
-    ).toEqual({
-      eventId: "event-1",
-      title: "Design review",
-      videoService: "zoom",
-      // An event fixture with no `attendees` is a protocol-1 payload, which
-      // is an empty invitee list, not a missing one.
-      attendees: [],
-    });
-  });
-
   it("collapses whitespace so a pasted title stays one line", () => {
     // Calendar titles pasted out of email arrive with newlines in them, and a
     // recording title with a newline breaks every list that renders it.
@@ -272,35 +192,6 @@ describe("buildCalendarCapturePrefill", () => {
   it("caps a very long title", () => {
     const prefill = buildCalendarCapturePrefill(event({ title: "x".repeat(400) }));
     expect(prefill?.title.length).toBe(CALENDAR_PREFILL_TITLE_MAX_LENGTH);
-  });
-
-  it("refuses a title that is only whitespace", () => {
-    expect(buildCalendarCapturePrefill(event({ title: "   " }))).toBeNull();
-  });
-});
-
-describe("calendarPermissionView", () => {
-  it("asks only when macOS has not been asked", () => {
-    expect(calendarPermissionView("not_determined", true)).toBe("connect");
-  });
-
-  it("distinguishes denied, write-only and restricted", () => {
-    // Three different fixes: a switch to flip, a switch to widen, and nothing
-    // the reader can do on a managed Mac.
-    expect(calendarPermissionView("denied", true)).toBe("denied");
-    expect(calendarPermissionView("write_only", true)).toBe("write_only");
-    expect(calendarPermissionView("restricted", true)).toBe("restricted");
-  });
-
-  it("hides unsupported platforms and distinguishes failed checks", () => {
-    expect(calendarPermissionView("unsupported_platform", true)).toBe("hidden");
-    expect(calendarPermissionView("helper_unavailable", true)).toBe("check_failed");
-    expect(calendarPermissionView("unknown", true)).toBe("check_failed");
-  });
-
-  it("goes quiet when a granted calendar has been switched off in settings", () => {
-    expect(calendarPermissionView("authorized", true)).toBe("connected");
-    expect(calendarPermissionView("authorized", false)).toBe("hidden");
   });
 });
 

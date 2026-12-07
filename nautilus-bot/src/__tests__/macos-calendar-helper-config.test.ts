@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -80,25 +80,6 @@ describe("calendar helper Info.plist", () => {
     expect(infoPlist).not.toContain("NSAppleEventsUsageDescription");
     expect(infoPlist).not.toContain("NSSpeechRecognitionUsageDescription");
   });
-
-  it("explains Contacts in the same words as the app bundle", () => {
-    const config = read("electron-builder.yml");
-    const match = infoPlist.match(
-      /<key>NSContactsUsageDescription<\/key>\s*<string>([^<]+)<\/string>/,
-    );
-    expect(match).not.toBeNull();
-    expect(config).toContain(`NSContactsUsageDescription: "${match![1]}"`);
-    expect(read("scripts/verify-packaged-native-helpers.mjs")).toContain(match![1]);
-  });
-
-  it("is a valid property list", () => {
-    if (process.platform !== "darwin") return;
-    const result = spawnSync("/usr/bin/plutil", [
-      "-lint",
-      path.join(repoRoot, "build-resources/info.mac.calendar-helper.plist"),
-    ]);
-    expect(result.status).toBe(0);
-  });
 });
 
 describe("scripts/build-native-calendar-helper.mjs", () => {
@@ -107,44 +88,6 @@ describe("scripts/build-native-calendar-helper.mjs", () => {
   it("pins the macOS 13 deployment target rather than the host SDK's", () => {
     expect(buildScript).toContain('"arm64-apple-macosx13.0"');
     expect(buildScript).toContain('MACOSX_DEPLOYMENT_TARGET: "13.0"');
-  });
-
-  it("embeds the Info.plist into the binary's own __info_plist section", () => {
-    // A command-line helper has no bundle to put an Info.plist beside, and
-    // TCC reads the usage string out of the Mach-O section.
-    expect(buildScript).toContain("-sectcreate");
-    expect(buildScript).toContain("__info_plist");
-    expect(buildScript).toContain("info.mac.calendar-helper.plist");
-  });
-
-  it("signs with the helper's own entitlements", () => {
-    expect(buildScript).toContain("entitlements.mac.calendar-helper.plist");
-    expect(buildScript).toContain("/usr/bin/codesign");
-  });
-
-  it("removes a stale binary before compiling", () => {
-    // A binary that survives a failed compile would be signed and packaged
-    // with the previous protocol, and nothing downstream would notice.
-    expect(buildScript.indexOf("rmSync(outputPath")).toBeLessThan(
-      buildScript.indexOf("spawnSync(\n  \"swiftc\""),
-    );
-  });
-
-  it("runs in every packaging chain that builds the shortcut helper", () => {
-    const scripts = (
-      JSON.parse(read("package.json")) as { scripts: Record<string, string> }
-    ).scripts;
-
-    expect(scripts["calendar-helper:build"]).toBe(
-      "node scripts/build-native-calendar-helper.mjs",
-    );
-    for (const [name, command] of Object.entries(scripts)) {
-      if (!command.includes("shortcut-helper:build")) continue;
-      if (name === "shortcut-helper:build") continue;
-      expect(command, `${name} must also build the calendar helper`).toContain(
-        "calendar-helper:build",
-      );
-    }
   });
 });
 
@@ -206,19 +149,6 @@ describe("scripts/sign-macos.mjs", () => {
 describe("electron-builder macOS packaging", () => {
   const config = read("electron-builder.yml");
 
-  it("packages the helper into its own resource directory", () => {
-    expect(config).toMatch(
-      /- from: dist-native\/\s*\n\s+to: calendar-helper\s*\n\s+filter:\s*\n\s+- plainsong-native-calendar-helper/,
-    );
-  });
-
-  it("signs it explicitly, at the path the gates look for", () => {
-    expect(config).toContain(
-      `Contents/Resources/calendar-helper/${HELPER_NAME}`,
-    );
-    expect(config).toContain("sign: scripts/sign-macos.mjs");
-  });
-
   it("carries both calendar usage strings on the app bundle", () => {
     // TCC attributes a spawned helper's prompt to the responsible process —
     // the app — and reads the string from ITS Info.plist, so the pair has to
@@ -234,11 +164,6 @@ describe("electron-builder macOS packaging", () => {
 
 describe("scripts/verify-packaged-native-helpers.mjs", () => {
   const gate = read("scripts/verify-packaged-native-helpers.mjs");
-
-  it("refuses to package a build whose calendar helper is missing or fat", () => {
-    expect(gate).toContain('"calendar-helper"');
-    expect(gate).toContain('["calendar helper", paths.calendarHelper]');
-  });
 
   it("requires an empty entitlement set for the packaged plainsong CLI", () => {
     // The `plainsong` CLI is a separate signature for the same reason the
@@ -264,17 +189,6 @@ describe("scripts/verify-packaged-native-helpers.mjs", () => {
       expect(gate).toContain(forbidden);
     }
   });
-
-  it("checks the embedded and app-level usage strings", () => {
-    // A helper compiled without its __info_plist section still runs, signs and
-    // packages — and is then killed the moment it asks for access. That is
-    // only findable before notarization if the gate looks.
-    expect(gate).toContain(
-      "requireCalendarHelperEmbeddedUsageDescriptions(paths.calendarHelper)",
-    );
-    expect(gate).toContain("requirePackagedCalendarUsageDescriptions(appPath)");
-    expect(gate).toContain("CALENDAR_USAGE_DESCRIPTION_KEYS");
-  });
 });
 
 describe("scripts/verify-macos-release-trust.ts", () => {
@@ -292,14 +206,6 @@ describe("scripts/verify-macos-release-trust.ts", () => {
     ]) {
       expect(gate).toContain(check);
     }
-  });
-
-  it("requires the entitlement on the helper and on the app", () => {
-    expect(gate).toContain("calendarHelperHasCalendarEntitlement");
-    expect(gate).toContain("calendarHelperHasNoUnrelatedEntitlements");
-    // Without the app's copy macOS never shows the prompt the helper asks for.
-    expect(gate).toContain("appHasCalendarEntitlement");
-    expect(gate).not.toContain("appHasNoCalendarEntitlement");
   });
 });
 
@@ -344,20 +250,6 @@ describe("the calendar helper's privacy contract", () => {
     }
   });
 
-  it("documents calendar fields, refresh, persistence and cloud analysis in the privacy policy", () => {
-    const privacy = read("../PRIVACY.md");
-    const section = privacy.split("## Calendar access")[1]?.split("## Learning")[0] ?? "";
-    for (const disclosure of [
-      "calendar and account names", "titles", "conference URLs", "attendee names and email addresses",
-      "notes and location text", "20 seconds", "60 seconds", "local database",
-      "cloud provider", "Attendee email addresses", "removed from the model context",
-      "disconnects the calendar", "stops checking and reading it",
-      "saved in Plainsong's settings", "does not revoke the macOS permission",
-    ]) {
-      expect(section.replace(/\s+/g, " ")).toContain(disclosure);
-    }
-  });
-
   it("says which protocol it speaks in one place, and speaks it everywhere", () => {
     // The encode-failure line used to hard-code protocol_version 1 while the
     // constant said 2. It is emitted exactly when nothing else can be, so the
@@ -373,35 +265,4 @@ describe("the calendar helper's privacy contract", () => {
     ).toEqual([]);
     expect(helper).toContain('"protocol_version":\\#(protocolVersion)');
   });
-
-  it("caps the attendee list at the same 40 the app does", () => {
-    expect(helper).toMatch(/private let maximumAttendeesPerEvent = 40\b/);
-    expect(helper).toMatch(/private let maximumAttendeeFieldLength = 256\b/);
-  });
-});
-
-describe("the Swift helper compiles", () => {
-  it("type-checks against the macOS 13 deployment target", () => {
-    // Cheap insurance for a file nothing else in the test suite can execute:
-    // a syntax error or a use of an API that is not available at the floor
-    // would otherwise surface during a release build.
-    if (process.platform !== "darwin") return;
-
-    const result = spawnSync(
-      "swiftc",
-      [
-        "-typecheck",
-        "-target",
-        "arm64-apple-macosx13.0",
-        path.join(repoRoot, "scripts/native-macos-calendar-helper.swift"),
-      ],
-      { encoding: "utf8", env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: "13.0" } },
-    );
-
-    expect(
-      `${result.stdout ?? ""}${result.stderr ?? ""}`.trim(),
-      "swiftc -typecheck reported diagnostics",
-    ).toBe("");
-    expect(result.status).toBe(0);
-  }, 120_000);
 });

@@ -24,20 +24,6 @@ function renderDialog(stored: SavedPrompt[] = []) {
 const FIRST_BUILTIN = BUILTIN_SAVED_PROMPTS[0];
 
 describe("SavedPromptManagerDialog", () => {
-  it("lists the starters and marks them built in", () => {
-    renderDialog();
-    expect(screen.getByText(FIRST_BUILTIN.name)).toBeTruthy();
-    expect(screen.getAllByText(/built in/).length).toBe(
-      BUILTIN_SAVED_PROMPTS.length,
-    );
-  });
-
-  it("offers hide but never delete on a built-in prompt", () => {
-    renderDialog();
-    expect(screen.getByLabelText(`Hide ${FIRST_BUILTIN.name}`)).toBeTruthy();
-    expect(screen.queryByLabelText(`Delete ${FIRST_BUILTIN.name}`)).toBeNull();
-  });
-
   it("hides a built-in rather than removing it, and can bring it back", async () => {
     const { onPersist } = renderDialog();
     fireEvent.click(screen.getByLabelText(`Hide ${FIRST_BUILTIN.name}`));

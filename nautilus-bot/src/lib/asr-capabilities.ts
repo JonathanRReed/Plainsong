@@ -42,10 +42,6 @@ const ASR_PROVIDER_TYPE_FLAGS = {
   transcribe_cpp: true,
 } satisfies Record<AsrProviderType, true>;
 
-export const ASR_PROVIDER_TYPES = Object.keys(
-  ASR_PROVIDER_TYPE_FLAGS
-) as AsrProviderType[];
-
 /** True only for a provider name this build can still run. */
 export function isKnownAsrProvider(
   providerType: string | null | undefined

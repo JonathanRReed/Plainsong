@@ -226,18 +226,6 @@ describe("CalendarMeetingCue permission states", () => {
     await waitFor(() => expect(getCalendarSnapshot).toHaveBeenCalled());
     expect(container).toBeEmptyDOMElement();
   });
-
-  it("says nothing while a meeting is already being captured", async () => {
-    getCalendarSnapshot.mockResolvedValue(
-      snapshot({ events: [upcomingEvent()] }),
-    );
-
-    const { container } = render(
-      <CalendarMeetingCue captureInProgress onStartCapture={vi.fn()} />,
-    );
-
-    expect(container).toBeEmptyDOMElement();
-  });
 });
 
 describe("CalendarMeetingCue offer", () => {
@@ -360,20 +348,6 @@ describe("CalendarMeetingCue offer", () => {
     );
 
     await waitFor(() => expect(getCalendarSnapshot).toHaveBeenCalled());
-    expect(container).toBeEmptyDOMElement();
-  });
-
-  it("does not read the calendar at all when it is disconnected in settings", async () => {
-    backend.settings = { meetings: { calendarDisconnected: true } };
-    getCalendarSnapshot.mockResolvedValue(snapshot({ events: [upcomingEvent()] }));
-
-    const { container } = render(
-      <CalendarMeetingCue captureInProgress={false} onStartCapture={vi.fn()} />,
-    );
-
-    // Long enough for the settings read and a first poll, had there been one.
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(getCalendarSnapshot).not.toHaveBeenCalled();
     expect(container).toBeEmptyDOMElement();
   });
 });

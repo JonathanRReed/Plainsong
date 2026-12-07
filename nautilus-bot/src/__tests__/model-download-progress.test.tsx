@@ -1,5 +1,5 @@
-import { act, render, screen, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { ModelDownloadProgress } from "@/components/models/model-download-progress";
 
 it("names paired downloads and announces only 25% milestones", () => {
@@ -22,18 +22,6 @@ it("names paired downloads and announces only 25% milestones", () => {
   expect(screen.getByRole("progressbar", { name: "Whisper download" })).toHaveAttribute("aria-valuenow", "50");
   expect(screen.getByRole("progressbar", { name: "Parakeet download" })).not.toHaveAttribute("aria-valuenow");
 });
-it("announces unknown-length downloads every 30 seconds and cleans up its timer", () => {
-  vi.useFakeTimers();
-  try {
-    const { unmount } = render(<ModelDownloadProgress name="Parakeet" active value={null} />);
-    expect(screen.getByRole("status")).toHaveTextContent("Progress isn't available yet");
-    act(() => vi.advanceTimersByTime(30_000));
-    expect(screen.getByRole("status")).toHaveTextContent("30 seconds elapsed");
-    unmount();
-    expect(vi.getTimerCount()).toBe(0);
-  } finally { vi.useRealTimers(); }
-});
-
 it.each([NaN, Infinity, -Infinity])("treats invalid progress %s as unknown", (value) => {
   render(<ModelDownloadProgress name="Parakeet" active value={value} />);
   expect(screen.getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");

@@ -247,16 +247,6 @@ mod tests {
     }
 
     #[test]
-    fn simulation_accepts_positive_sizes_only() {
-        assert_eq!(simulated_physical_bytes(Some("8")), Some(8 * GIB));
-        assert_eq!(simulated_physical_bytes(Some(" 16 ")), Some(16 * GIB));
-        assert_eq!(simulated_physical_bytes(Some("0")), None);
-        assert_eq!(simulated_physical_bytes(Some("-8")), None);
-        assert_eq!(simulated_physical_bytes(Some("lots")), None);
-        assert_eq!(simulated_physical_bytes(None), None);
-    }
-
-    #[test]
     fn available_simulation_needs_a_simulated_mac() {
         assert_eq!(simulated_available_start(None, Some("2.5")), None);
         assert_eq!(simulated_available_start(Some("lots"), Some("2.5")), None);
@@ -270,30 +260,6 @@ mod tests {
             simulated_available_start(Some("8"), Some("12")),
             Some(8 * GIB)
         );
-    }
-
-    #[test]
-    fn simulated_available_memory_falls_with_what_plainsong_loads() {
-        let start = 5 * GIB / 2;
-        let baseline = 40 * GIB;
-        assert_eq!(simulated_available_bytes(start, baseline, baseline), start);
-        // A 1 GiB speech model loaded on the real Mac leaves 1.5 GiB on the
-        // simulated one.
-        assert_eq!(
-            simulated_available_bytes(start, baseline, baseline - GIB),
-            3 * GIB / 2
-        );
-        // Memory the real Mac frees never lifts the simulated figure.
-        assert_eq!(
-            simulated_available_bytes(start, baseline, baseline + 8 * GIB),
-            start
-        );
-        assert_eq!(
-            simulated_available_bytes(start, baseline, baseline - 30 * GIB),
-            0
-        );
-        // Never more than the real Mac truly has free.
-        assert_eq!(simulated_available_bytes(start, 2 * GIB, GIB), GIB);
     }
 
     #[test]

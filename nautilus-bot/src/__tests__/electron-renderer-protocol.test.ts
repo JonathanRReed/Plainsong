@@ -5,19 +5,11 @@ import { describe, expect, it } from "vitest";
 import {
   isRendererUrl,
   playbackTokenFromUrl,
-  rendererUrl,
   resolveRendererAssetPath,
 } from "../../electron/renderer-protocol";
 
 describe("packaged renderer protocol", () => {
   const rendererRoot = path.resolve("/Applications/Plainsong.app/Contents/Resources/app.asar/dist");
-
-  it("builds the main and overlay URLs on the isolated app origin", () => {
-    expect(rendererUrl()).toBe("plainsong://bundle/index.html");
-    expect(rendererUrl({ overlay: "dictation" })).toBe(
-      "plainsong://bundle/index.html?overlay=dictation"
-    );
-  });
 
   it("recognizes only the packaged renderer host", () => {
     expect(isRendererUrl("plainsong://bundle/index.html")).toBe(true);

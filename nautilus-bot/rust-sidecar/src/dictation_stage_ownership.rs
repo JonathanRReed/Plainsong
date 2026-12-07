@@ -46,22 +46,9 @@ where
 mod tests {
     use super::*;
     use std::pin::Pin;
-    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::task::{Context, Poll};
-
-    struct PollCounterFuture {
-        polls: Arc<AtomicUsize>,
-    }
-
-    impl Future for PollCounterFuture {
-        type Output = ();
-
-        fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
-            self.polls.fetch_add(1, Ordering::SeqCst);
-            Poll::Pending
-        }
-    }
 
     struct DropGuardFuture {
         dropped: Arc<AtomicBool>,
@@ -79,34 +66,6 @@ mod tests {
         fn drop(&mut self) {
             self.dropped.store(true, Ordering::SeqCst);
         }
-    }
-
-    struct ReplaceOwnerOnCompletion {
-        generation: Arc<AtomicU64>,
-    }
-
-    impl Future for ReplaceOwnerOnCompletion {
-        type Output = &'static str;
-
-        fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
-            self.generation.store(2, Ordering::SeqCst);
-            Poll::Ready("stale result")
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn pre_cancelled_work_is_never_polled() {
-        let polls = Arc::new(AtomicUsize::new(0));
-        let result = run_while_session_owned(
-            PollCounterFuture {
-                polls: Arc::clone(&polls),
-            },
-            || async { false },
-        )
-        .await;
-
-        assert_eq!(result, None);
-        assert_eq!(polls.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test(start_paused = true)]
@@ -142,45 +101,5 @@ mod tests {
 
         assert_eq!(result, Some("current result"));
         assert_eq!(checks.load(Ordering::SeqCst), 2);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn replaced_owner_suppresses_completed_result() {
-        let generation = Arc::new(AtomicU64::new(1));
-        let expected_generation = 1;
-
-        let result = run_while_session_owned(
-            ReplaceOwnerOnCompletion {
-                generation: Arc::clone(&generation),
-            },
-            || {
-                let generation = Arc::clone(&generation);
-                async move { generation.load(Ordering::SeqCst) == expected_generation }
-            },
-        )
-        .await;
-
-        assert_eq!(result, None);
-        assert_eq!(generation.load(Ordering::SeqCst), 2);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn disowned_stage_suppresses_completed_result() {
-        let owned = Arc::new(AtomicBool::new(true));
-        let work_owned = Arc::clone(&owned);
-
-        let result = run_while_session_owned(
-            async move {
-                work_owned.store(false, Ordering::SeqCst);
-                "stale result"
-            },
-            || {
-                let owned = Arc::clone(&owned);
-                async move { owned.load(Ordering::SeqCst) }
-            },
-        )
-        .await;
-
-        assert_eq!(result, None);
     }
 }

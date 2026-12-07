@@ -55,7 +55,7 @@ export const RENDERER_CSP_HEADER = `${RENDERER_CSP_META_DIRECTIVES}; frame-ances
  * `Content-Type` comes from `net.fetch`'s guess; `no-referrer` keeps the
  * bundle's internal paths out of any request the page manages to make.
  */
-export const RENDERER_SECURITY_HEADERS: Readonly<Record<string, string>> = {
+const RENDERER_SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "Content-Security-Policy": RENDERER_CSP_HEADER,
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",

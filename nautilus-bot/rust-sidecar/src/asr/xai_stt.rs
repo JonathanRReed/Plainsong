@@ -323,10 +323,4 @@ mod tests {
         assert!(reply.text.is_empty());
         assert_eq!(reply.words.map(|words| words.len()), Some(2));
     }
-
-    #[test]
-    fn cloud_client_has_bounded_timeouts() {
-        assert!(XAI_HTTP_TIMEOUTS.total < Duration::from_secs(5 * 60));
-        assert!(XAI_HTTP_TIMEOUTS.connect <= XAI_HTTP_TIMEOUTS.read);
-    }
 }

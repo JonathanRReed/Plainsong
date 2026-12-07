@@ -328,25 +328,6 @@ describe("useDictationRuntime", () => {
     unmount();
   });
 
-  it("accepts a higher preparing session without a start timestamp", async () => {
-    const { result, unmount } = renderHook(() => useDictationRuntime());
-
-    await waitFor(() => expect(mocks.handlers.has("dictation-state-changed")).toBe(true));
-    await act(async () => {
-      mocks.handlers.get("dictation-state-changed")?.({
-        payload: { phase: "recording", sessionId: 4, startedAtMs: 10_000 },
-      });
-      mocks.handlers.get("dictation-state-changed")?.({
-        payload: { phase: "preparing", sessionId: 5 },
-      });
-    });
-
-    expect(result.current.stateEvent).toEqual(
-      expect.objectContaining({ phase: "preparing", sessionId: 5 }),
-    );
-    unmount();
-  });
-
   it("keeps recognition review words with their session and rejects an older completion", async () => {
     const { result, unmount } = renderHook(() => useDictationRuntime());
     await waitFor(() => expect(mocks.handlers.size).toBe(2));

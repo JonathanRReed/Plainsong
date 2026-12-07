@@ -45,7 +45,7 @@ export function normalizeInsertionMode(
   return value?.trim() === "clipboard_only" ? "clipboard_only" : "auto";
 }
 
-export const SESSION_INSERTION_MODE_LABELS: Record<
+const SESSION_INSERTION_MODE_LABELS: Record<
   DictationSessionInsertionMode,
   string
 > = {

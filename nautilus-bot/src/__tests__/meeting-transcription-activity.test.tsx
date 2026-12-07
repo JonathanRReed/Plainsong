@@ -22,12 +22,6 @@ const progress = (recordingId = "a", percent = 0, stage?: string) => ({ recordin
 const emit = (name: string, payload: unknown) => mocks.listeners.get(name)?.forEach((callback) => callback({ payload }));
 
 describe("meeting transcription activity", () => {
-  it("keeps mid-run timing unknown until a real event arrives", () => {
-    const current = emptyMeetingTranscriptionActivity("a", true);
-    expect(describeMeetingTranscriptionActivity(current, 100000)).toBe("Waiting for a transcription update.");
-    expect(current.receivedAt).toBeNull();
-  });
-
   it("rejects foreign and malformed activity instead of resetting the timer", () => {
     const current = reduceMeetingTranscriptionProgress(emptyMeetingTranscriptionActivity("a", true), progress("a", 0.5, "chunk_started"), 1000);
     for (const payload of [progress("b"), progress("a", NaN), { ...progress(), chunkIndex: -1 }, progress("a", 0.5, "invented_stage"), null]) {

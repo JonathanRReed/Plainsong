@@ -33,21 +33,6 @@ describe("sidecar cargo feature set", () => {
     expect(sidecarCargoFeatureArgs("linux")).toEqual([]);
   });
 
-  it("keeps platform features optional and compact meeting audio in defaults", () => {
-    const cargoToml = readRepoFile("rust-sidecar/Cargo.toml");
-    const defaultLine = cargoToml.match(/^default = \[(.*)\]$/m)?.[1] ?? "";
-    for (const feature of [
-      ...MACOS_SIDECAR_CARGO_FEATURES,
-      "ort-coreml",
-      "asr-transcribe-cpp",
-      "diarization-nemotron",
-    ]) {
-      expect(cargoToml).toMatch(new RegExp(`^${feature} = \\[`, "m"));
-      if (feature === "meeting-audio-16k") expect(defaultLine).toContain(`"${feature}"`);
-      else expect(defaultLine).not.toContain(feature);
-    }
-  });
-
   it("includes the qualified native runtime in macOS builds with a pinned dependency", () => {
     expect([...MACOS_SIDECAR_CARGO_FEATURES]).toContain(
       "asr-transcribe-cpp",

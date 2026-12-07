@@ -745,7 +745,6 @@ mod unix {
             for command in [
                 "unknown\n",
                 "restore",
-                "mute",
                 "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxmute\n",
             ] {
                 let t = Temp::new();

@@ -2,7 +2,7 @@
  * Multi-tenant hosts also serve attacker-controlled pages and redirects, so a
  * hostname alone cannot authorize a path or a query carrying private text.
  */
-export const ALLOWED_EXTERNAL_HOSTS: readonly string[] = [
+const ALLOWED_EXTERNAL_HOSTS: readonly string[] = [
   // Cohere Transcribe → rust-sidecar/src/asr/cohere.rs
   "docs.cohere.com",
   // ASR provider docs → rust-sidecar/src/asr/{groq,openai_cloud,elevenlabs_scribe}.rs

@@ -188,10 +188,6 @@ describe("the meetings model offered beside a dictation-only model", () => {
     expect(defaultMeetingChoice(meetingChoices, onDisk(), "whisper:large-v3")?.route.routeId)
       .toBe("whisper:large-v3");
   });
-
-  it("is nothing when no model can transcribe meetings", () => {
-    expect(defaultMeetingChoice([], onDisk(), null)).toBeNull();
-  });
 });
 
 function transcription(fields: Partial<Settings["transcription"]>): Settings {

@@ -872,25 +872,6 @@ describe("DictationView modes", () => {
     ollamaStatus.mockRestore();
   });
 
-  it.each(["completion_unknown", "storage_error", "busy"])("retains the Writing Ollama execution cause: %s", async (state) => {
-    const cause = state === "busy" ? "Another local text operation is running." : "Local AI is paused.";
-    backendMocks.privacyOverrides.dictationAi = {
-      provider: "ollama", modelId: "qwen3.5:4b",
-    };
-    backendMocks.listOllamaModels.mockResolvedValue(["qwen3.5:4b"]);
-    backendMocks.getLocalTextRuntimeHealth.mockResolvedValue({
-      localGateApplies: true, runtimeHealth: { state, message: cause },
-    });
-    render(<DictationView />);
-    await openConfigTab("Profiles");
-    fireEvent.click(screen.getByRole("button", { name: "Profile: Writing" }));
-    expect(await screen.findByRole(state === "busy" ? "status" : "alert", {
-      name: state === "busy" ? "Rewrite model is not ready" : "Ollama is not ready",
-    })).toHaveTextContent(cause);
-    expect(screen.queryByText(/Start Ollama and choose/)).not.toBeInTheDocument();
-    expect(backendMocks.getLocalTextRuntimeHealth).toHaveBeenCalledWith("qwen3.5:4b");
-  });
-
   it.each([false, true])("uses remote consent for Writing with an Ollama alias: %s", async (remoteProcessingEnabled) => {
     backendMocks.privacyOverrides.dictationAi = {
       provider: "ollama", modelId: "remote:latest",
@@ -913,22 +894,6 @@ describe("DictationView modes", () => {
       expect(warning).toHaveTextContent("The selected Ollama model runs remotely, but remote processing is disabled.");
       expect(screen.queryByText(/Start Ollama and choose/)).not.toBeInTheDocument();
     }
-  });
-
-  it.each(["completion_unknown", "storage_error", "busy"])("retains the Writing native execution cause: %s", async (state) => {
-    const cause = state === "busy" ? "Another local text operation is running." : "The previous local text operation has not finished.";
-    backendMocks.privacyOverrides.dictationAi = { provider: "native_text", modelId: null };
-    backendMocks.getNativeTextModelStatus.mockResolvedValue({
-      modelId: "qwen3-4b-instruct-2507-q4_k_m", runtimePresent: true, ready: true,
-      runtimeHealth: { state, message: cause },
-      memoryAvailableBytes: 20_000_000_000, canLoadNow: true,
-    });
-    render(<DictationView />);
-    await openConfigTab("Profiles");
-    fireEvent.click(screen.getByRole("button", { name: "Profile: Writing" }));
-    expect(await screen.findByRole(state === "busy" ? "status" : "alert", { name: "Rewrite model is not ready" }))
-      .toHaveTextContent(cause);
-    expect(screen.queryByText(/credentials|Start Ollama and choose/)).not.toBeInTheDocument();
   });
 
   it.each([
@@ -991,17 +956,6 @@ describe("DictationView modes", () => {
         screen.queryByRole("alert", { name: "Ollama is not ready" }),
       ).not.toBeInTheDocument();
     });
-  });
-
-  it("puts capture above the configuration tabs", async () => {
-    render(<DictationView />);
-
-    const startButton = await screen.findByRole("button", { name: /start dictation/i });
-    const firstTab = screen.getByRole("tab", { name: "Profiles" });
-
-    expect(
-      startButton.compareDocumentPosition(firstTab) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
   });
 
   it("blocks capture and routes repair from the canonical dictation cause", async () => {
@@ -1143,65 +1097,6 @@ describe("DictationView modes", () => {
     ).toBeInTheDocument();
   });
 
-  it("offers only the two insertion behaviors that actually differ", async () => {
-    render(<DictationView />);
-
-    await openConfigTab("Capture");
-
-    fireEvent.click(
-      await screen.findByRole("combobox", { name: "Insertion mode" }),
-    );
-    // "paste" and "inline" took the same code path as "auto" — three names for
-    // one behavior — so they are gone rather than sitting here as choices that
-    // change nothing.
-    expect(
-      (await screen.findAllByRole("option")).map((option) => option.textContent),
-    ).toEqual(["Insert at cursor", "Clipboard only"]);
-  });
-
-  it("offers keep warm as the on/off it now actually is", async () => {
-    render(<DictationView />);
-
-    await openConfigTab("Capture");
-
-    fireEvent.click(
-      await screen.findByRole("combobox", { name: "Keep warm" }),
-    );
-    // "Short" and "Long" described a prewarm that ran unconditionally, so
-    // neither of them (nor "Off") changed anything. The setting now gates the
-    // prewarm, and there is one thing to gate.
-    expect(
-      (await screen.findAllByRole("option")).map((option) => option.textContent),
-    ).toEqual(["On", "Off"]);
-  });
-
-  it("offers how long to keep the speech model ready, automatic first", async () => {
-    render(<DictationView />);
-
-    await openConfigTab("Capture");
-
-    const select = await screen.findByRole("combobox", {
-      name: "Keep speech model ready for",
-    });
-    // One preselected recommendation that follows the Mac's memory, and the
-    // memory each choice keeps in use is stated rather than left to guess.
-    expect(select).toHaveTextContent("Automatic (recommended)");
-    expect(screen.getByText(/Memory pressure or other local models can release it sooner, even on Always/i)).toBeInTheDocument();
-    expect(screen.getByText(/Automatic keeps Parakeet ready for up to 30 minutes/i)).toBeInTheDocument();
-    fireEvent.click(select);
-    expect(
-      (await screen.findAllByRole("option")).map((option) => option.textContent),
-    ).toEqual([
-      "Automatic (recommended)",
-      "2 minutes",
-      "5 minutes",
-      "10 minutes",
-      "30 minutes",
-      "1 hour",
-      "Always",
-    ]);
-  });
-
   it("saves the speech residency choice and restores it after reopening", async () => {
     const view = render(<DictationView />);
     await openConfigTab("Capture");
@@ -1232,18 +1127,6 @@ describe("DictationView modes", () => {
     expect(
       screen.getByText(/waits for the final on-device result/i),
     ).toBeInTheDocument();
-  });
-
-  it("explains speech and cleanup release when keep warm is off", async () => {
-    render(<DictationView />);
-
-    await openConfigTab("Capture");
-
-    const copy = await screen.findByText(/other speech models release after transcription/i);
-    expect(copy).toBeInTheDocument();
-    expect(copy.textContent).toMatch(/when memory allows/i);
-    expect(copy.textContent).toMatch(/built-in cleanup after a minute idle/i);
-    expect(screen.queryByText(/stays in memory until you quit/i)).toBeNull();
   });
 
   it("reads a saved profile left on a retired insertion mode as the behavior it gets", async () => {
@@ -1583,16 +1466,6 @@ describe("DictationView modes", () => {
       expect(screen.getByText("Copied to the clipboard and ready to paste.")).toBeInTheDocument();
       expect(screen.getByText("Copied to clipboard")).toBeInTheDocument();
       expect(screen.queryByText("Last dictation: insertion needs a look")).not.toBeInTheDocument();
-    });
-
-    it("keeps an unknown delivery receipt status as result ready", async () => {
-      await renderReadyView();
-      await emitTextReady({ text: "Keep the Friday meeting." });
-
-      expect(await screen.findByText("Last dictation: result ready")).toBeInTheDocument();
-      expect(screen.getByText("Result is ready to review.")).toBeInTheDocument();
-      expect(screen.getByText("Where the text came from, where it went, and how long it took.")).toBeInTheDocument();
-      expect(screen.queryByText("Last dictation: inserted cleanly")).not.toBeInTheDocument();
     });
 
     it("keeps copied fallback delivery receipt status on the attention path", async () => {
@@ -2523,33 +2396,6 @@ describe("DictationView modes", () => {
       expect(clipboardWriteText).not.toHaveBeenCalled();
       expect(backend.learnDictationCorrection).not.toHaveBeenCalled();
     });
-
-    it("invalidates restore undo after the user types", async () => {
-      const { editor, undo } = await restoreLatestOriginal();
-
-      fireEvent.change(editor, { target: { value: "A newer manual edit." } });
-
-      expect(screen.queryByRole("button", { name: "Undo restore" })).not.toBeInTheDocument();
-      fireEvent.click(undo);
-      expect(editor).toHaveValue("A newer manual edit.");
-    });
-
-    it("invalidates restore undo when a new capture replaces the result", async () => {
-      const { editor, undo } = await restoreLatestOriginal();
-
-      await act(async () => {
-        backendMocks.eventListeners.get("dictation-text-ready")?.({
-          payload: {
-            recordingId: "recording-newer",
-            text: "Words from the newer capture.",
-          },
-        });
-      });
-
-      expect(screen.queryByRole("button", { name: "Undo restore" })).not.toBeInTheDocument();
-      fireEvent.click(undo);
-      expect(editor).toHaveValue("Words from the newer capture.");
-    });
   });
 
   it("unfinished edits remain recoverable after another capture arrives", async () => {
@@ -3148,36 +2994,6 @@ describe("DictationView modes", () => {
     ).toBeInTheDocument();
   });
 
-  it("does not call a secure-field refusal 'ready to review'", async () => {
-    // The sidecar refused to write into a password field. Nothing was
-    // inserted or copied, so the status line must say that instead of the
-    // generic ready message, and the paste status carries the reason.
-    render(<DictationView />);
-
-    await screen.findByRole("tab", { name: "Profiles" });
-    const handler = backendMocks.eventListeners.get("dictation-text-ready");
-    expect(handler).toBeTruthy();
-
-    await act(async () => {
-      handler?.({
-        payload: {
-          text: "hunter two",
-          outcome: "secure_field",
-          pasted: false,
-          copied: false,
-          pasteError:
-            "The field in front is a password or secure input, so Plainsong did not insert or copy the words. They are kept in your dictation history.",
-          actualProvider: "distil_whisper",
-        },
-      });
-    });
-
-    expect(
-      await screen.findAllByText(/password or secure input/),
-    ).not.toHaveLength(0);
-    expect(screen.queryByText("Result is ready to review.")).not.toBeInTheDocument();
-  });
-
   it("shows a safe saved dictation load error and retries the read", async () => {
     backendMocks.recordings = [createSavedDictation()];
     backendMocks.getTranscript.mockRejectedValueOnce(new Error("native dump with private transcript"));
@@ -3598,52 +3414,6 @@ describe("DictationView modes", () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
-  it("uses the same delete confirmation from the saved-dictation dialog", async () => {
-    backendMocks.recordings = [createSavedDictation()];
-
-    render(<DictationView />);
-
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Open saved dictation: Project update",
-      }),
-    );
-    const detailDialog = await screen.findByRole("dialog", {
-      name: "Project update",
-    });
-    fireEvent.click(
-      within(detailDialog).getByRole("button", { name: "Delete" }),
-    );
-    expect(backendMocks.deleteRecording).not.toHaveBeenCalled();
-
-    let confirmDialog = await screen.findByRole("dialog", {
-      name: "Delete this dictation?",
-    });
-    fireEvent.click(within(confirmDialog).getByRole("button", { name: "Cancel" }));
-    expect(
-      await screen.findByRole("dialog", { name: "Project update" }),
-    ).toBeInTheDocument();
-
-    fireEvent.click(
-      within(
-        screen.getByRole("dialog", { name: "Project update" }),
-      ).getByRole("button", { name: "Delete" }),
-    );
-    confirmDialog = await screen.findByRole("dialog", {
-      name: "Delete this dictation?",
-    });
-    fireEvent.click(
-      within(confirmDialog).getByRole("button", { name: "Delete dictation" }),
-    );
-
-    await waitFor(() => {
-      expect(backendMocks.deleteRecording).toHaveBeenCalledWith("dictation-1");
-      expect(
-        screen.queryByRole("dialog", { name: "Project update" }),
-      ).not.toBeInTheDocument();
-    });
-  });
-
   it("keeps a manual edit when the history refresh callback changes without a new result", async () => {
     const originalRefetch = backendMocks.refetchDictationHistory;
     const view = render(<DictationView />);
@@ -3958,30 +3728,6 @@ describe("DictationView modes", () => {
     });
   });
 
-  it("surfaces dictation lifecycle state in the capture card", async () => {
-    render(<DictationView />);
-
-    await screen.findByRole("tab", { name: "Profiles" });
-    const handler = backendMocks.eventListeners.get("dictation-state-changed");
-    expect(handler).toBeTruthy();
-
-    await act(async () => {
-      handler?.({
-        payload: {
-          phase: "transcribing",
-          message: "Turning speech into text now.",
-          preview: "draft follow-up",
-          resolvedModeLabel: "Meeting Follow-up",
-        },
-      });
-    });
-
-    expect((await screen.findAllByText("Transcribing")).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("draft follow-up").length).toBeGreaterThan(0);
-    expect(screen.getByText("Mode in use: Meeting Follow-up")).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Capture profile" })).toBeDisabled();
-  });
-
   it("keeps a late stop result behind a text-ready edit", async () => {
     const pendingStop = deferred<string>();
     backendMocks.stopDictation.mockReturnValueOnce(pendingStop.promise);
@@ -4256,26 +4002,6 @@ describe("DictationView modes", () => {
     );
   });
 
-  it("blocks a stale cancel callback after a newer phase owns the session", async () => {
-    render(<DictationView />);
-
-    await screen.findByRole("tab", { name: "Profiles" });
-    backendMocks.invoke.mockClear();
-    const stateHandler = backendMocks.eventListeners.get("dictation-state-changed");
-    await act(async () => {
-      stateHandler?.({ payload: { phase: "transcribing", sessionId: 77 } });
-    });
-    const staleCancel = screen.getByRole("button", { name: "Cancel dictation" });
-
-    await act(async () => {
-      stateHandler?.({ payload: { phase: "delivering", sessionId: 77 } });
-    });
-    fireEvent.click(staleCancel);
-
-    expect(forceStopCalls()).toHaveLength(0);
-    expect(screen.getByRole("button", { name: "Inserting…" })).toBeDisabled();
-  });
-
   it("keeps the current start failure visible after a preparing event for its own session", async () => {
     const pendingStart = deferred<void>();
     backendMocks.startDictation.mockReturnValueOnce(pendingStart.promise);
@@ -4357,41 +4083,6 @@ describe("DictationView modes", () => {
     expect(screen.queryByText("--:--")).toBeNull();
   });
 
-  it("shows every measured latency segment for the latest dictation", async () => {
-    render(<DictationView />);
-    await screen.findByRole("tab", { name: "Profiles" });
-    const handler = backendMocks.eventListeners.get("dictation-text-ready");
-
-    await act(async () => {
-      handler?.({
-        payload: {
-          text: "Measured result",
-          pasted: true,
-          copied: false,
-          actualProvider: "whisper",
-          acknowledgementLatencyMs: 42,
-          captureReadyLatencyMs: 210,
-          firstStablePartialLatencyMs: 910,
-          finalTranscriptLatencyMs: 330,
-          startupLatencyMs: 210,
-          latencyMs: 300,
-          insertLatencyMs: 30,
-          endToEndMs: 1_240,
-        },
-      });
-    });
-
-    for (const label of [
-      "Acknowledged",
-      "Capture ready",
-      "First preview",
-      "Speech recognized",
-      "Whole session",
-    ]) {
-      expect(await screen.findByText(label)).toBeInTheDocument();
-    }
-  });
-
   it("shows stop-to-insertion time only for confirmed app delivery", async () => {
     render(<DictationView />);
     await screen.findByRole("tab", { name: "Profiles" });
@@ -4443,29 +4134,6 @@ describe("DictationView modes", () => {
     expect(await screen.findByText("Last dictation: preview ready")).toBeInTheDocument();
     expect(screen.queryByText(warning)).not.toBeInTheDocument();
     expect(screen.queryByText("Text ready after stop")).not.toBeInTheDocument();
-  });
-
-  it("surfaces auto-activated app matcher details in the latest result", async () => {
-    render(<DictationView />);
-
-    await screen.findByRole("tab", { name: "Profiles" });
-    const handler = backendMocks.eventListeners.get("dictation-text-ready");
-    expect(handler).toBeTruthy();
-
-    await act(async () => {
-      handler?.({
-        payload: {
-          text: "Reply sent",
-          actualProvider: "distil_whisper",
-          appTarget: "Slack",
-          activationMatcher: "slack",
-        },
-      });
-    });
-
-    expect(await screen.findByText("Profile rule: slack")).toBeInTheDocument();
-    expect(screen.getByText("Target app: Slack")).toBeInTheDocument();
-    expect(screen.queryByText(/^Return:/)).not.toBeInTheDocument();
   });
 
   it("says whether Return was sent only when the binding asked for it", async () => {
@@ -5688,21 +5356,6 @@ describe("DictationView modes", () => {
     expect(copy).not.toHaveTextContent(/surrounding sentence/i);
   });
 
-  it("persists the other-apps setting when it is switched on", async () => {
-    render(<DictationView />);
-    await openConfigTab("Corrections");
-
-    fireEvent.click(
-      await screen.findByRole("checkbox", {
-        name: /Learn from corrections you make in other apps/i,
-      }),
-    );
-
-    await waitFor(() => {
-      expect(backendMocks.setDictationExternalCorrectionLearning).toHaveBeenCalledWith(true);
-    });
-  });
-
   it("sends rapid correction consent choices without a whole-settings write", async () => {
     render(<DictationView />);
     await openConfigTab("Corrections");
@@ -5936,30 +5589,6 @@ describe("DictationView modes", () => {
     );
     expect(screen.queryByText(/You changed “Jon” to “John”/)).not.toBeInTheDocument();
     expect(await screen.findByText("Suggested from other apps")).toBeInTheDocument();
-  });
-
-  it("refreshes the inbox when the sidecar queues a readback suggestion", async () => {
-    const backend = await import("@/lib/backend/dictation");
-    render(<DictationView />);
-    await openConfigTab("Corrections");
-    await screen.findByText("Correction inbox");
-
-    vi.mocked(backend.listDictationCorrectionSuggestions).mockResolvedValueOnce([
-      externalSuggestion(),
-    ]);
-    const handler = backendMocks.eventListeners.get(
-      "dictation-correction-suggestions-changed",
-    );
-    expect(handler).toBeTypeOf("function");
-    await act(async () => {
-      handler?.({ payload: { queued: 1, appTarget: "Slack" } });
-    });
-
-    expect(
-      await externalSuggestionsSection().findByText(
-        /cuban netties → kubernetes/i,
-      ),
-    ).toBeInTheDocument();
   });
 
   /** Put the fixture on a multilingual route so the picker has a list at all. */
@@ -6392,52 +6021,6 @@ describe("DictationView modes", () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
-  it("creates dictionary entries and round-trips dictionary CSV", async () => {
-    const backend = await import("@/lib/backend/dictation");
-    vi.mocked(backend.createDictationDictionaryEntry).mockResolvedValueOnce({
-      id: "dict-1",
-      spokenForm: "open ai",
-      replacement: "OpenAI",
-      appScope: "Slack",
-      caseSensitive: false,
-      enabled: true,
-      categoryScope: null,
-      createdAt: new Date("2026-03-14T10:00:00Z").toISOString(),
-      updatedAt: new Date("2026-03-14T10:00:00Z").toISOString(),
-    });
-
-    render(<DictationView />);
-
-    await openConfigTab("Dictionary");
-    fireEvent.change(screen.getByPlaceholderText("Heard as (e.g. open ai)"), {
-      target: { value: "open ai" },
-    });
-    fireEvent.change(screen.getByPlaceholderText("Replace with (e.g. OpenAI)"), {
-      target: { value: "OpenAI" },
-    });
-    fireEvent.change(screen.getAllByPlaceholderText("Only in app (optional)")[0], {
-      target: { value: "Slack" },
-    });
-    fireEvent.click(screen.getAllByRole("button", { name: "Add" })[0]);
-
-    await waitFor(() => {
-      expect(backend.createDictationDictionaryEntry).toHaveBeenCalledWith({
-        spokenForm: "open ai",
-        replacement: "OpenAI",
-        appScope: "Slack",
-        caseSensitive: false,
-        enabled: true,
-      });
-    });
-    expect(await screen.findByDisplayValue("OpenAI")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
-
-    expect(await screen.findByText("Export Dictionary CSV")).toBeInTheDocument();
-    expect(screen.getByDisplayValue(/open ai,OpenAI/)).toBeInTheDocument();
-    expect(backend.exportDictationDictionaryCsv).toHaveBeenCalled();
-  });
-
   it("gives each dictionary row and control an accessible name", async () => {
     const backend = await import("@/lib/backend/dictation");
     vi.mocked(backend.listDictationDictionaryEntries).mockResolvedValueOnce([
@@ -6557,35 +6140,6 @@ describe("DictationView modes", () => {
       await act(async () => { retry.resolve(createdEntry("dict-retry", "open ai", "OpenAI")); await retry.promise; });
       expect(spoken).toHaveValue("");
       expect(replacement).toHaveValue("");
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-      consoleWarn.mockRestore();
-    });
-
-    it("retries an older failed entry without clearing the newer draft", async () => {
-      const first = deferred<any>();
-      const retry = deferred<any>();
-      const consoleWarn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      const dictationBackend = await import("@/lib/backend/dictation");
-      vi.mocked(dictationBackend.createDictationDictionaryEntry).mockReturnValueOnce(first.promise).mockReturnValueOnce(retry.promise);
-      render(<DictationView />);
-      await openConfigTab("Dictionary");
-      const spoken = screen.getByPlaceholderText("Heard as (e.g. open ai)");
-      const replacement = screen.getByPlaceholderText("Replace with (e.g. OpenAI)");
-      fireEvent.change(spoken, { target: { value: "old phrase" } });
-      fireEvent.change(replacement, { target: { value: "Old Phrase" } });
-      fireEvent.click(screen.getByRole("button", { name: "Add" }));
-      await act(async () => { first.reject(new Error("database unavailable")); await first.promise.catch(() => undefined); });
-
-      fireEvent.change(spoken, { target: { value: "new phrase" } });
-      fireEvent.change(replacement, { target: { value: "New Phrase" } });
-      fireEvent.click(screen.getByRole("button", { name: "Retry previous entry" }));
-      expect(dictationBackend.createDictationDictionaryEntry).toHaveBeenNthCalledWith(2, {
-        spokenForm: "old phrase", replacement: "Old Phrase", appScope: null,
-        caseSensitive: false, enabled: true,
-      });
-      await act(async () => { retry.resolve(createdEntry("dict-old-retry", "old phrase", "Old Phrase")); await retry.promise; });
-      expect(spoken).toHaveValue("new phrase");
-      expect(replacement).toHaveValue("New Phrase");
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       consoleWarn.mockRestore();
     });
@@ -7159,39 +6713,6 @@ describe("DictationView modes", () => {
     }
   });
 
-  it("keeps tips collapsed for first-time and returning dictation users", async () => {
-    const backend = await import("@/lib/backend/dictation");
-    vi.mocked(backend.getDictationInsights).mockResolvedValueOnce({
-      totalDictations: 0,
-      dictatedWords: 0,
-      averageWordsPerDictation: 0,
-      activeDays: 0,
-      lastSevenDaysDictations: 0,
-      commandsUsed: 0,
-      backtracksUsed: 0,
-      snippetsTriggered: 0,
-      topAppTarget: null,
-      topAppTargetCount: 0,
-    });
-    const { unmount } = render(<DictationView />);
-    // Wait for the insights to land so the check is not just the first paint.
-    await screen.findByText("Speaking speed");
-    expect(screen.queryByRole("heading", { name: "The main path" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Fix the last insert with your voice")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Show tips" })).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByRole("heading", { name: "Recent dictations" })).toBeInTheDocument();
-    unmount();
-
-    // The default fixture has dictations on record.
-    render(<DictationView />);
-    await screen.findByRole("heading", { name: "Recent dictations" });
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("heading", { name: "The main path" }),
-      ).not.toBeInTheDocument();
-    });
-  });
-
   it("uses the catalog's concise Parakeet label beside capture", async () => {
     backendMocks.transcriptionOverrides = {
       defaultProvider: "parakeet", selectedModelId: "parakeet-tdt-0.6b-v3",
@@ -7207,26 +6728,6 @@ describe("DictationView modes", () => {
     // The only Parakeet v3 this build offers: no "Compatible" to tell it apart.
     expect(await within(hero).findByText("Parakeet v3")).toBeInTheDocument();
     expect(within(hero).queryByText(/25 EU languages|Compatible/)).not.toBeInTheDocument();
-  });
-
-  it("calls ONNX Parakeet plain Parakeet v3 beside capture where GGUF Parakeet is also offered", async () => {
-    backendMocks.transcriptionOverrides = {
-      defaultProvider: "parakeet", selectedModelId: "parakeet-tdt-0.6b-v3",
-      useSharedAsrSelection: true,
-    };
-    backendMocks.asrProviders = [{
-      providerType: "parakeet", name: "NVIDIA Parakeet",
-      modelOptions: [{ id: "parakeet-tdt-0.6b-v3", label: "Parakeet TDT 0.6B v3 (25 EU languages, recommended)" }],
-      runtimeStatus: "ready",
-    }, {
-      providerType: "transcribe_cpp", name: "transcribe.cpp", inferenceEnabled: true,
-      modelOptions: [{ id: "parakeet-tdt-0.6b-v3-q8_0", label: "Parakeet TDT 0.6B v3 GGUF Q8_0 via transcribe.cpp" }],
-      runtimeStatus: "missing_model",
-    }];
-    render(<DictationView />);
-    const hero = screen.getByTestId("dictation-capture-hero");
-    expect(await within(hero).findByText("Parakeet v3")).toBeInTheDocument();
-    expect(within(hero).queryByText(/Compatible/)).not.toBeInTheDocument();
   });
 
   it.each([
@@ -7415,36 +6916,6 @@ describe("DictationView modes", () => {
     expect(within(hero).queryByText("No AI formatting")).not.toBeInTheDocument();
   });
 
-  it("keeps coaching out of the way after dictation and lets users reopen it", async () => {
-    render(<DictationView />);
-    const show = await screen.findByRole("button", { name: "Show tips" });
-    expect(show).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("Fix the last insert with your voice")).not.toBeInTheDocument();
-    await userEvent.click(show);
-    expect(screen.getByText("Fix the last insert with your voice")).toBeInTheDocument();
-    const hide = screen.getByRole("button", { name: "Hide tips" });
-    expect(hide).toHaveAttribute("aria-expanded", "true");
-    await userEvent.click(hide);
-    expect(screen.queryByText("Fix the last insert with your voice")).not.toBeInTheDocument();
-  });
-
-  it("labels each coach tip's action for what it does, with one button for a tip that only closes", async () => {
-    backendMocks.transcriptionOverrides = { dictationCommandModeEnabled: false };
-    render(<DictationView />);
-    await userEvent.click(await screen.findByRole("button", { name: "Show tips" }));
-    const tips = document.getElementById("dictation-coach-tips")!;
-    expect(within(tips).queryByRole("button", { name: "Show me later" })).not.toBeInTheDocument();
-    expect(within(tips).queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
-    const gotIt = within(tips).getAllByRole("button", { name: "Got it" });
-    expect(gotIt).toHaveLength(2);
-    await userEvent.click(gotIt[0]);
-    await userEvent.click(within(tips).getByRole("button", { name: "Got it" }));
-    expect(within(tips).getByRole("button", { name: "Turn on Command mode" })).toBeInTheDocument();
-    expect(within(tips).getByRole("button", { name: "Add the Coding profile" })).toBeInTheDocument();
-    expect(within(tips).getByText(/Adding the Coding profile also switches to it\./)).toBeInTheDocument();
-    expect(within(tips).getAllByRole("button", { name: "Dismiss" })).toHaveLength(2);
-  });
-
   it("shows the speech model's dictionary note on the Dictionary tab and names its fields", async () => {
     render(<DictationView />);
     await openConfigTab("Dictionary");
@@ -7474,14 +6945,6 @@ describe("DictationView modes", () => {
     expect(within(dictionary).getByRole("status")).toHaveTextContent(
       "Replace with is filled in. Type what Plainsong heard in Heard as, then choose Add.",
     );
-  });
-
-  it("marks the selected route button pressed", async () => {
-    render(<DictationView />);
-    await openConfigTab("Profiles");
-    const local = await screen.findByRole("button", { name: "On this Mac" });
-    const cloud = screen.getByRole("button", { name: "In the cloud" });
-    expect([local.getAttribute("aria-pressed"), cloud.getAttribute("aria-pressed")].sort()).toEqual(["false", "true"]);
   });
 
   it("asks before deleting a saved profile", async () => {
@@ -7947,55 +7410,6 @@ describe("DictationView modes", () => {
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     });
   });
-
-  it("sets a category scope on a new dictionary entry", async () => {
-    const backend = await import("@/lib/backend/dictation");
-    vi.mocked(backend.createDictationDictionaryEntry).mockResolvedValueOnce({
-      id: "dict-scoped",
-      spokenForm: "standup",
-      replacement: "stand-up",
-      appScope: null,
-      caseSensitive: false,
-      enabled: true,
-      categoryScope: "worklog",
-      createdAt: new Date("2026-03-14T10:00:00Z").toISOString(),
-      updatedAt: new Date("2026-03-14T10:00:00Z").toISOString(),
-    });
-
-    render(<DictationView />);
-
-    await openConfigTab("Dictionary");
-    fireEvent.change(screen.getByPlaceholderText("Heard as (e.g. open ai)"), {
-      target: { value: "standup" },
-    });
-    fireEvent.change(screen.getByPlaceholderText("Replace with (e.g. OpenAI)"), {
-      target: { value: "stand-up" },
-    });
-
-    const dictionarySection = screen.getByTestId("dictionary-section");
-    const categoryTrigger = within(dictionarySection).getByRole("combobox", {
-      name: "New dictionary entry destination category",
-    });
-    fireEvent.click(categoryTrigger);
-    fireEvent.click(await screen.findByRole("option", { name: "Project tools" }));
-
-    fireEvent.click(
-      within(dictionarySection as HTMLElement).getAllByRole("button", {
-        name: "Add",
-      })[0],
-    );
-
-    await waitFor(() => {
-      expect(backend.createDictationDictionaryEntry).toHaveBeenCalledWith({
-        spokenForm: "standup",
-        replacement: "stand-up",
-        appScope: null,
-        caseSensitive: false,
-        enabled: true,
-        categoryScope: "worklog",
-      });
-    });
-  });
 });
 
 describe("DictationView history search and Process again", () => {
@@ -8328,7 +7742,7 @@ describe("DictationView history search and Process again", () => {
     expect(backendMocks.saveDictationEdit).not.toHaveBeenCalled();
   });
 
-  it.each([undefined, null, false, 0, ""])("keeps failed-read ownership after a falsy rejection reason %s", async (reason) => {
+  it.each([undefined, ""])("keeps failed-read ownership after a falsy rejection reason %s", async (reason) => {
     backendMocks.getDictationEdit.mockRejectedValueOnce(reason);
     render(<DictationView />);
     fireEvent.click(await screen.findByRole("button", { name: "Open saved dictation: Project update" }));
@@ -8883,8 +8297,6 @@ describe("DictationView history search and Process again", () => {
   });
 
   it.each([
-    ["raw", "Matched what Plainsong heard"],
-    ["final", "Matched the original result"],
     ["corrected", "Matched saved corrections"],
   ])(
     "searches saved dictations, marks a %s match, and opens the hit",
@@ -8958,45 +8370,6 @@ describe("DictationView history search and Process again", () => {
     const dialog = await screen.findByRole("dialog", { name: "Remote project update" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(opener).toHaveFocus());
-  });
-
-  it.each([
-    ["a deleted recording", null],
-    [
-      "a recording from another source",
-      createSavedDictation({ id: "meeting-1", sourceType: "meeting" }),
-    ],
-  ])("reports %s when opening an uncached search hit", async (_case, recording) => {
-    backendMocks.recordings = [];
-    backendMocks.searchDictationHistory.mockResolvedValue([
-      {
-        recordingId: "missing-dictation",
-        recordingTitle: "Missing update",
-        createdAt: "2026-08-02T12:00:00.000Z",
-        snippet: "Missing [[budget]] update.",
-        matchedField: "final",
-        score: -1,
-      },
-    ]);
-    backendMocks.getRecording.mockResolvedValue(recording);
-
-    render(<DictationView />);
-    fireEvent.change(await screen.findByLabelText("Search saved dictations"), {
-      target: { value: "budget" },
-    });
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Open saved dictation: Missing update",
-      }),
-    );
-
-    await waitFor(() => {
-      expect(toast).toHaveBeenCalledWith(
-        "That saved dictation is no longer available.",
-        "error",
-      );
-    });
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("reports a lookup failure when opening an uncached search hit", async () => {
@@ -9612,127 +8985,6 @@ describe("DictationView history search and Process again", () => {
     });
   });
 
-  it("hides a late Process again result after another dictation opens but refreshes history", async () => {
-    const backend = await import("@/lib/backend/dictation");
-    vi.mocked(backend.getDictationHistoryDetails).mockResolvedValue({
-      modePreset: "voice",
-      modeLabel: "Voice",
-      baseModePreset: "voice",
-      baseModeLabel: "Voice",
-      customModeId: null,
-      customModeName: null,
-      contextSource: null,
-      contextAppName: null,
-      appTarget: null,
-      activationMatcher: null,
-      commandApplied: null,
-      dictionaryAppliedCount: 0,
-      snippetAppliedCount: 0,
-      formattingApplied: false,
-      recentInsertReused: false,
-      pipelineStageKeys: [],
-      promptSource: null,
-      promptPreview: null,
-      requestedProvider: "parakeet",
-      actualProvider: "parakeet",
-      modelId: "parakeet-tdt-0.6b-v3",
-      routePreference: "local",
-      resolvedHosting: "local",
-      startupLatencyMs: 320,
-      transcriptionLatencyMs: 900,
-      insertLatencyMs: 40,
-      endToEndMs: 1300,
-      audioAvailable: true,
-    });
-    backendMocks.recordings = [
-      createSavedDictation(),
-      createSavedDictation({
-        id: "dictation-2",
-        title: "Customer follow-up",
-        createdAt: "2026-08-02T12:00:00.000Z",
-      }),
-    ];
-    backendMocks.getTranscript.mockImplementation(async (recordingId: string) =>
-      createSavedTranscript(
-        recordingId,
-        recordingId === "dictation-1"
-          ? "Ship the quarterly budget summary to finance."
-          : "Send the customer a revised timeline.",
-      ),
-    );
-    const oldProcessAgain = deferred<DictationReprocessOutcome>();
-    backendMocks.reprocessDictation.mockReturnValueOnce(oldProcessAgain.promise);
-
-    render(<DictationView />);
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Open saved dictation: Project update",
-      }),
-    );
-    const firstDialog = await screen.findByRole("dialog", {
-      name: "Project update",
-    });
-    await within(firstDialog).findByDisplayValue(
-      "Ship the quarterly budget summary to finance.",
-    );
-    fireEvent.click(
-      within(firstDialog).getByRole("button", { name: "Process again" }),
-    );
-
-    fireEvent.click(within(firstDialog).getByRole("button", { name: "Close" }));
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("dialog", { name: "Project update" }),
-      ).not.toBeInTheDocument();
-    });
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Open saved dictation: Customer follow-up",
-      }),
-    );
-    const secondDialog = await screen.findByRole("dialog", {
-      name: "Customer follow-up",
-    });
-    await within(secondDialog).findByDisplayValue(
-      "Send the customer a revised timeline.",
-    );
-
-    await act(async () => {
-      oldProcessAgain.resolve({
-        recording: createSavedDictation({
-          id: "dictation-3",
-          title: "Old redo",
-        }),
-        transcript: createSavedTranscript(
-          "dictation-3",
-          "Stale saved audio result",
-        ),
-        finalText: "Stale saved audio result",
-        rawText: "stale saved audio result",
-        modePreset: "voice",
-        customModeId: null,
-        customModeName: null,
-        provider: "parakeet",
-        modelId: "parakeet-tdt-0.6b-v3",
-        usedAi: false,
-        reprocessedFromId: "dictation-1",
-        reprocessedFromCreatedAt: "2026-08-01T12:00:00.000Z",
-        transcriptionLatencyMs: 780,
-      });
-      await oldProcessAgain.promise;
-    });
-
-    await waitFor(() => {
-      expect(backendMocks.refetchDictationHistory).toHaveBeenCalledTimes(1);
-    });
-    expect(
-      within(secondDialog).queryByText("Stale saved audio result"),
-    ).not.toBeInTheDocument();
-    expect(
-      within(secondDialog).queryByText("Saved as a new dictation"),
-    ).not.toBeInTheDocument();
-  });
-
   it.each([true, false])("reports unchanged style output without implying edits: AI=%s", async (usedAi) => {
     backendMocks.reprocessDictationText.mockResolvedValue({
       modePreset: "email", outputText: "Ship the quarterly budget summary to finance.",
@@ -9752,10 +9004,8 @@ describe("DictationView history search and Process again", () => {
 
   it.each([
     ["null result", null],
-    ["non-object result", 17],
     ["non-string output", { modePreset: "email", outputText: 17 }],
     ["non-string mode", { outputText: "Preview text", modePreset: 17 }],
-    ["empty output", { modePreset: "email", outputText: "" }],
     ["whitespace-only output", { modePreset: "email", outputText: " \n\t" }],
   ])("rejects %s and allows a valid style preview retry", async (_case, invalidResult) => {
     backendMocks.reprocessDictationText

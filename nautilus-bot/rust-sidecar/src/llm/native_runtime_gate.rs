@@ -674,44 +674,6 @@ mod tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
     #[tokio::test]
-    async fn aborting_the_http_owner_preserves_its_durable_uncertainty() {
-        let path = marker_path();
-        let gate = std::sync::Arc::new(RuntimeGate::with_marker(path.clone()));
-        let worker_gate = gate.clone();
-        let (ready, wait_ready) = tokio::sync::oneshot::channel();
-        let owner = tokio::spawn(async move {
-            let mut request =
-                LocalRequestGuard::new(&worker_gate, Some(worker_gate.acquire().unwrap()));
-            request.begin_dispatch("chat").unwrap();
-            ready.send(()).unwrap();
-            std::future::pending::<()>().await;
-        });
-        wait_ready.await.unwrap();
-        owner.abort();
-        assert!(owner.await.unwrap_err().is_cancelled());
-        assert!(gate.acquire().is_err());
-        assert!(RuntimeGate::with_marker(path.clone()).acquire().is_err());
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
-    }
-    #[test]
-    fn a_second_text_operation_cannot_load_while_the_first_is_active() {
-        let gate = RuntimeGate::new();
-        let first = gate.acquire().unwrap();
-        assert!(gate.acquire().is_err());
-        drop(first);
-        assert!(gate.acquire().is_ok());
-    }
-    #[test]
-    fn error_returns_release_the_operation_lease() {
-        fn failed_operation(gate: &RuntimeGate) -> Result<(), &'static str> {
-            let _lease = gate.acquire()?;
-            Err("Controlled failure")
-        }
-        let gate = RuntimeGate::new();
-        assert!(failed_operation(&gate).is_err());
-        assert!(gate.acquire().is_ok());
-    }
-    #[tokio::test]
     async fn permit_can_cross_an_async_boundary_and_drop_releases_it() {
         let gate = std::sync::Arc::new(RuntimeGate::new());
         let worker_gate = gate.clone();

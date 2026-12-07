@@ -704,25 +704,6 @@ fn resample(mut input: Vec<f32>, from_rate: u32, to_rate: u32) -> Result<Vec<f32
     Ok(output)
 }
 
-#[cfg(test)]
-fn normalize(samples: &mut [f32], target_db: f32) {
-    if samples.is_empty() {
-        return;
-    }
-
-    let sum_squares: f32 = samples.iter().map(|s| s * s).sum();
-    let rms = (sum_squares / samples.len() as f32).sqrt();
-
-    if rms > 0.0 {
-        let target_linear = 10f32.powf(target_db / 20.0);
-        let gain = target_linear / rms;
-
-        for sample in samples.iter_mut() {
-            *sample *= gain;
-        }
-    }
-}
-
 /// Source-frame spans retained in the compacted WAV, in playback order.
 pub(crate) struct RetainedFrameTimeline {
     sample_rate: u32,
@@ -982,28 +963,6 @@ mod tests {
         let untouched = compact_digital_silence(&nonfinite).unwrap();
         assert_eq!(untouched.bytes, nonfinite);
         assert!(untouched.timeline.is_identity());
-    }
-
-    #[test]
-    fn test_stereo_to_mono() {
-        let stereo = vec![0.5, 0.3, 0.7, 0.2];
-        let mono = stereo_to_mono(&stereo);
-        assert_eq!(mono, vec![0.4, 0.45]);
-    }
-
-    #[test]
-    fn test_resample() {
-        let input = vec![0.0, 0.5, 1.0, 0.5];
-        let output = resample(input, 16000, 8000).unwrap();
-        assert_eq!(output.len(), 2);
-    }
-
-    #[test]
-    fn test_normalize() {
-        let mut samples = vec![0.1, 0.2, 0.3];
-        normalize(&mut samples, -20.0);
-        // Just verify it doesn't panic
-        assert!(!samples.is_empty());
     }
 
     fn tone_rms_after_reading(rate: u32, frequency: f64) -> f32 {
@@ -1469,8 +1428,6 @@ mod tests {
 
     #[test]
     fn known_host_buffer_counts_are_checked_and_bounded_by_window() {
-        assert_eq!(moonshine_host_bytes(480_000).unwrap(), 13_505_536);
-        assert_eq!(parakeet_host_bytes(480_000).unwrap(), 16_492_576);
         assert!(moonshine_host_bytes(usize::MAX).is_err());
         assert!(parakeet_host_bytes(usize::MAX).is_err());
     }

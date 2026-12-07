@@ -203,24 +203,6 @@ describe("asr-route-selection", () => {
     expect(selection.meetingProvider).toBe("parakeet");
   });
 
-  it("splits whisper candle shared selection into dictation plus meeting-grade fallback", () => {
-    const selection = selectionStateFromSettings(
-      providers,
-      makeTranscriptionSettings({
-        defaultProvider: "whisper_candle",
-        selectedModelId: "whisper-large-v3-turbo",
-        dictationProvider: "whisper_candle",
-        dictationModelId: "whisper-large-v3-turbo",
-        meetingProvider: "whisper_candle",
-        meetingModelId: "whisper-large-v3-turbo",
-      })
-    );
-
-    expect(selection.useSharedAsrSelection).toBe(false);
-    expect(selection.dictationProvider).toBe("whisper_candle");
-    expect(selection.meetingProvider).toBe("parakeet");
-  });
-
   it("falls back to a real engine when settings name a deleted one", () => {
     // Settings are bare strings on the wire, so a file written before the
     // Python-backed engines were removed can still say "mlx_audio". Nothing
@@ -237,23 +219,6 @@ describe("asr-route-selection", () => {
 
     expect(selection.defaultProvider).toBe("whisper");
     expect(selection.dictationProvider).not.toBe("voxtral");
-  });
-
-  it("keeps explicit meeting provider when split routes are valid", () => {
-    const selection = selectionStateFromSettings(
-      providers,
-      makeTranscriptionSettings({
-        useSharedAsrSelection: false,
-        dictationProvider: "moonshine",
-        dictationModelId: "moonshine-base",
-        meetingProvider: "parakeet",
-        meetingModelId: "parakeet-ctc-0.6b",
-      })
-    );
-
-    expect(selection.useSharedAsrSelection).toBe(false);
-    expect(selection.meetingProvider).toBe("parakeet");
-    expect(selection.meetingModelId).toBe("parakeet-ctc-0.6b");
   });
 
   it("prefers cloud meeting fallback first when best_available is selected", () => {

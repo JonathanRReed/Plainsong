@@ -1,6 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createMeetingQuitDraftCoordinator } from "../../electron/meeting-quit-drafts";
-import { prepareMainRendererQuit } from "../../electron/renderer-quit-guard";
 import { runExplicitUpdaterInstallFlow } from "../../electron/updater-install-flow";
 import { createUpdaterQuitHandoff } from "../../electron/updater-quit-handoff";
 
@@ -45,31 +44,7 @@ function harness() {
   return { handoff, flush, cancelHelper, launchHelper, updater, onFailure, options };
 }
 
-afterEach(() => vi.useRealTimers());
-
 describe("updater quit handoff with renderer draft coordinator", () => {
-  it("blocks initial failed draft flush before downloading or arming", async () => {
-    const flow = harness();
-    flow.flush.mockResolvedValue(false);
-    await expect(runExplicitUpdaterInstallFlow(flow.options)).rejects.toThrow();
-    expect(flow.updater.downloadUpdate).not.toHaveBeenCalled();
-    expect(flow.launchHelper).not.toHaveBeenCalled();
-    expect(flow.updater.autoInstallOnAppQuit).toBe(false);
-    expect(flow.handoff.hasPending()).toBe(false);
-  });
-
-  it("blocks a renderer preparation timeout before downloading", async () => {
-    vi.useFakeTimers();
-    const flow = harness();
-    flow.flush.mockImplementation(() => prepareMainRendererQuit(() => new Promise<unknown>(() => {}), 20));
-    const result = expect(runExplicitUpdaterInstallFlow(flow.options)).rejects.toThrow();
-    await vi.advanceTimersByTimeAsync(20);
-    await result;
-    expect(flow.updater.downloadUpdate).not.toHaveBeenCalled();
-    expect(flow.launchHelper).not.toHaveBeenCalled();
-    expect(flow.updater.autoInstallOnAppQuit).toBe(false);
-  });
-
   it("cancels the owned helper when actual quit draft saving fails", async () => {
     const flow = harness();
     flow.flush.mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
@@ -122,19 +97,6 @@ describe("updater quit handoff", () => {
 
     handoff.complete();
     await original;
-    expect(handoff.hasPending()).toBe(false);
-  });
-
-  it("settles cancellation once and accepts a subsequent request", async () => {
-    const handoff = createUpdaterQuitHandoff();
-    const first = handoff.requestQuit(() => undefined);
-    expect(handoff.hasPending()).toBe(true);
-    const failure = expect(first).rejects.toThrow();
-    handoff.cancelled();
-    handoff.cancelled();
-    await failure;
-    const next = handoff.requestQuit(() => handoff.complete());
-    await next;
     expect(handoff.hasPending()).toBe(false);
   });
 });

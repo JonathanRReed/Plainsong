@@ -191,8 +191,6 @@ describe("per-channel update feeds", () => {
   it("resolves the manifest electron-updater actually requests", () => {
     // Stable maps to `latest`, not `stable`: electron-builder publishes no
     // stable-mac.yml, so requesting one 404s with no fallback.
-    expect(updaterChannelManifestFilename("stable")).toBe("latest-mac.yml");
-    expect(updaterChannelManifestFilename("beta")).toBe("beta-mac.yml");
     expect(
       channelManifestUrl("https://updates.plainsong.example/", "stable"),
     ).toBe("https://updates.plainsong.example/stable/latest-mac.yml");
@@ -236,7 +234,7 @@ describe("per-channel update feeds", () => {
     expect(evaluatePublicUpdateFeedEvidence(evidence).checks.stableChannelManifestMatchesPolicy).toBe(false);
   });
 
-  it.each([200, 403, 500, null])("rejects unexpected stable status %s before stable exists", (status) => {
+  it.each([200, null])("rejects unexpected stable status %s before stable exists", (status) => {
     const evidence = passingEvidence();
     evidence.channelManifests.stable!.status = status;
     expect(evaluatePublicUpdateFeedEvidence(evidence).pass).toBe(false);

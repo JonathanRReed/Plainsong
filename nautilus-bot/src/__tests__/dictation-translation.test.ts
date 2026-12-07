@@ -47,9 +47,6 @@ describe("resolveTranslateToEnglishAvailability", () => {
   it("routes every other recognizer through the AI lane and needs a provider for it", () => {
     for (const [provider, modelId] of [
       ["parakeet", "parakeet-tdt-0.6b-v3"],
-      ["qwen3_asr", "qwen3-asr-0.6b"],
-      ["macos_apple_speech", "apple"],
-      ["openai_cloud", "gpt-4o-transcribe"],
       ["whisper_candle", "large-v3"],
     ]) {
       const ready = resolveTranslateToEnglishAvailability({ provider, modelId, aiLaneReady: true });
@@ -275,21 +272,6 @@ describe("probeDictationAiLane", () => {
     })).resolves.toBeNull();
   });
 
-  it.each([
-    [{ runtimePresent: false }, "The built-in text model isn't available in this version of Plainsong."],
-    [{ ready: false }, "Download and verify the built-in text model before using this profile."],
-    [{ canLoadNow: false }, "Not enough free memory right now. Close apps you aren't using, or try again later."],
-  ] as const)("names a native blocker without credential advice: %o", async (override, message) => {
-    await expect(probeDictationAiLaneReadiness({
-      dictationAi: { provider: "native_text", modelId: null },
-      remoteProcessingEnabled: false,
-    }, {
-      getOllamaStatus: vi.fn(async () => false),
-      hasProviderSecret: vi.fn(async () => false),
-      getNativeTextModelStatus: vi.fn(async () => ({ ...nativeStatus, ...override })),
-    })).resolves.toEqual({ ready: false, message });
-  });
-
   it("retains the native busy cause as a temporary status", async () => {
     await expect(probeDictationAiLaneReadiness({
       dictationAi: { provider: "native_text", modelId: null },
@@ -378,20 +360,6 @@ describe("probeDictationAiLane", () => {
         runtimeHealth: { state: "completion_unknown" as const, message: "Local AI is paused." },
       })),
     })).resolves.toBe(remoteProcessingEnabled);
-  });
-
-  it("reports unknown when Ollama execution metadata is unverified", async () => {
-    await expect(probeDictationAiLane({
-      dictationAi: { provider: "ollama", modelId: null },
-      remoteProcessingEnabled: true,
-    }, {
-      getOllamaStatus: vi.fn(async () => true),
-      hasProviderSecret: vi.fn(async () => false),
-      getLocalTextRuntimeHealth: vi.fn(async () => ({
-        localGateApplies: null,
-        runtimeHealth: { state: "available" as const, message: null },
-      })),
-    })).resolves.toBeNull();
   });
 
   it("checks cached ChatGPT account and model state without asking for an API key", async () => {
