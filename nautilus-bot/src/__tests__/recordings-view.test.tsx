@@ -11192,4 +11192,44 @@ describe("RecordingsView audio import", () => {
     // The meeting can be renamed; the file it came from is stated separately.
     expect(screen.getByText("From Q3 planning call.m4a")).toBeInTheDocument();
   });
+
+  it("keeps the rewrite button busy after the meeting is reopened and shows the result", async () => {
+    backend.getRecording.mockResolvedValue({ ...recordings[0], summary: "", actionItems: [] });
+    const rewrite = deferred<unknown>();
+    backend.summarizeRecordingGrounded.mockReturnValueOnce(rewrite.promise);
+    render(<RecordingsView />);
+    fireEvent.click(screen.getByText("Weekly sync"));
+    await screen.findByLabelText("Summary");
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate summary" }));
+    await waitFor(() => expect(backend.summarizeRecordingGrounded).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "All meetings" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "All meetings" })).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByText("Weekly sync"));
+    await screen.findByLabelText("Summary");
+    const button = screen.getByRole("button", { name: "Regenerate summary" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveTextContent("Picking lines");
+
+    await act(async () => rewrite.resolve({ summary: "Rewritten while away", citations: [], grounded: true }));
+    expect(await screen.findByText("Rewritten while away")).toBeInTheDocument();
+    expect(button).toBeEnabled();
+    expect(backend.summarizeRecordingGrounded).toHaveBeenCalledTimes(1);
+  });
+
+  it("says a rewrite is still running instead of showing the internal duplicate error", async () => {
+    backend.getRecording.mockResolvedValue({ ...recordings[0], summary: "", actionItems: [] });
+    backend.summarizeRecordingGrounded.mockRejectedValueOnce(new Error(
+      "Error invoking remote method 'nautilus:invoke': Error: SIDECAR_DUPLICATE: summarize_recording_grounded is already running for this target.",
+    ));
+    render(<RecordingsView />);
+    fireEvent.click(screen.getByText("Weekly sync"));
+    await screen.findByLabelText("Summary");
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate summary" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(
+      "Still rewriting this summary. Open the meeting again in a moment to see it.",
+      "info",
+    ));
+    expect(toast).not.toHaveBeenCalledWith(expect.stringContaining("SIDECAR_DUPLICATE"), expect.anything());
+  });
 });

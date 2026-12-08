@@ -1276,6 +1276,19 @@ type SectionUndoEntry = {
   index: number;
 };
 
+// Summary rewrites still running, kept outside the view so a reopened meeting knows.
+const summaryRewrites = new Map<string, ReturnType<typeof summarizeRecordingGrounded>>();
+
+function startSummaryRewrite(recordingId: string) {
+  const running = summaryRewrites.get(recordingId);
+  if (running) return running;
+  const rewrite = summarizeRecordingGrounded(recordingId);
+  summaryRewrites.set(recordingId, rewrite);
+  const forget = () => { summaryRewrites.delete(recordingId); };
+  void rewrite.then(forget, forget);
+  return rewrite;
+}
+
 export function RecordingsView() {
   const { productReadiness, engineNotice, dismissEngineNotice } =
     useProductReadinessStatus();
@@ -3463,6 +3476,7 @@ export function RecordingsView() {
     setIsRefreshingSummary(false);
     setIsRefreshingActionItems(false);
     void loadRecordingDetail(recording);
+    if (summaryRewrites.has(recording.id)) void followSummaryRewrite(recording.id);
     const requestToken = meetingChatRequestGuard.beginRequest(recording.id);
     void getMeetingChatMessages(recording.id)
       .then((messages) => {
@@ -4075,15 +4089,11 @@ export function RecordingsView() {
     }
   };
 
-  const handleRefreshSummary = async () => {
-    if (!selectedRecording) {
-      return;
-    }
-
-    const requestToken = meetingSummaryRequestGuard.beginRequest(selectedRecording.id);
+  const followSummaryRewrite = async (recordingId: string) => {
+    const requestToken = meetingSummaryRequestGuard.beginRequest(recordingId);
     setIsRefreshingSummary(true);
     try {
-      const result = await summarizeRecordingGrounded(selectedRecording.id);
+      const result = await startSummaryRewrite(recordingId);
       if (!meetingSummaryRequestGuard.isCurrent(requestToken)) {
         return;
       }
@@ -4098,7 +4108,7 @@ export function RecordingsView() {
       });
       lastSavedMeetingSummaryRef.current = nextSummary;
       setSelectedRecording((current) =>
-        current?.id === selectedRecording.id
+        current?.id === recordingId
           ? { ...current, summary: nextSummary || undefined, summaryProvenance: result.provenance }
           : current
       );
@@ -4109,6 +4119,10 @@ export function RecordingsView() {
       }
       const message =
         error instanceof Error ? stripTransportPrefix(error.message) || "Couldn't rewrite the summary." : "Couldn't rewrite the summary.";
+      if (message.startsWith("SIDECAR_DUPLICATE:")) {
+        toast("Still rewriting this summary. Open the meeting again in a moment to see it.", "info");
+        return;
+      }
       toast(message, "error");
     } finally {
       if (meetingSummaryRequestGuard.isCurrent(requestToken)) {
@@ -4248,7 +4262,7 @@ export function RecordingsView() {
     }
 
     if (scope === "summary") {
-      await handleRefreshSummary();
+      await followSummaryRewrite(selectedRecording.id);
       return;
     }
     await handleRefreshActionItems();
