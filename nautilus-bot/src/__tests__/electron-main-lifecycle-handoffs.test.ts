@@ -1,7 +1,19 @@
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { describe, expect, it, vi } from "vitest";
-import { resolveDictationBindings } from "../../electron/dictation-bindings";
+import { resolveDictationShortcutStartOptions } from "../../electron/dictation-shortcut-controller";
+import {
+  dictationBindingConflictSources,
+  electronFallbackDictationBindings,
+  registrableDictationBindings,
+  resolveDictationBindings,
+  validateDictationBindings,
+} from "../../electron/dictation-bindings";
+import {
+  convertShortcutToAccelerator,
+  findConflictingShortcuts,
+  refusedShortcutConflict,
+} from "../../electron/shortcut-registration";
 import { describeTrayStatus } from "../../electron/tray-status";
 import { dictationSessionCanCancel } from "../../electron/native-macos-shortcut";
 import { updaterInstallBlockedByActiveMeeting } from "../../electron/updater-channel";
@@ -21,6 +33,137 @@ function evaluate(source: string, name: string, dependencies: Record<string, unk
 }
 
 describe("main-process lifecycle handoffs", () => {
+  it.each(["power_rewrite", "normal_speed"])("starts hands-free dictation with the selected %s profile", async (profile) => {
+    const startHandsFree = vi.fn();
+    const handle = evaluate(functionSource("handleDictationVadSignal"), "handleDictationVadSignal", {
+      ipcBridge: {}, dictationPhase: "idle", dictationSessionId: null,
+      resolveDictationVadStop: () => null, qaLog: vi.fn(),
+      latestShortcutSettings: { transcription: { dictationProfile: profile } },
+      resolveDictationShortcutStartOptions, dictationShortcutSignalRuntime: { startHandsFree },
+    });
+    await handle({ signal: "hands_free_start" });
+    expect(startHandsFree).toHaveBeenCalledWith({ profile, handsFreeTrigger: true });
+  });
+
+  it("reapplies shortcuts after the wizard observes an accessibility grant", () => {
+    const commandResolved = main.match(/ipcBridge\.onCommandResolved\(\(([\s\S]+?)\) => \{([\s\S]+?)\n  \}\);/);
+    expect(commandResolved).not.toBeNull();
+    const refreshNativeShortcutPermission = vi.fn();
+    const onCommandResolved = evaluate(
+      `function onCommandResolved(${commandResolved![1]}) {${commandResolved![2]}\n}`,
+      "onCommandResolved",
+      { refreshNativeShortcutPermission },
+    );
+    onCommandResolved("get_permission_diagnostics", {}, { accessibilityReady: true });
+    expect(refreshNativeShortcutPermission).toHaveBeenCalledWith({ accessibilityReady: true });
+  });
+
+  it("retries a degraded helper once when accessibility permission becomes available", () => {
+    const applyElectronGlobalShortcuts = vi.fn();
+    const latestShortcutSettings = { shortcuts: { toggleDictation: "Ctrl+Shift+D" } };
+    const onPermission = evaluate(functionSource("refreshNativeShortcutPermission"), "refreshNativeShortcutPermission", {
+      process: { platform: "darwin" }, isQuitting: false,
+      nativeShortcutAccessibilityGranted: false, nativeShortcutRetryAttempts: 2,
+      nativeShortcutRetryTimer: null, nativeShortcutAvailable: false,
+      latestShortcutSettings, applyElectronGlobalShortcuts,
+    });
+    onPermission({ accessibilityTrusted: false });
+    expect(applyElectronGlobalShortcuts).not.toHaveBeenCalled();
+    onPermission({ accessibilityTrusted: true });
+    onPermission({ accessibilityTrusted: true });
+    expect(applyElectronGlobalShortcuts).toHaveBeenCalledExactlyOnceWith("accessibility granted", latestShortcutSettings);
+  });
+
+  it("schedules bounded recovery when the current native helper crashes", () => {
+    let options: { onUnavailable: (status: unknown) => void } | undefined;
+    const scheduleNativeShortcutRetry = vi.fn();
+    const start = evaluate(functionSource("startNativeShortcutControllerIfNeeded"), "startNativeShortcutControllerIfNeeded", {
+      registrableDictationBindings: (bindings: unknown) => bindings, resolveDictationBindings,
+      buildNativeHelperBindingTable: () => [], normalizeNativeShortcutHelperShortcut: (value: string) => value,
+      resolveDictationShortcutBehavior: () => "hold_to_talk",
+      appliedNativeShortcutConfig: null, nativeShortcutController: null, dictationPhase: "idle",
+      nativeShortcutDownBindings: new Set(), resolveNativeHelperConfigApplication: () => ({ action: "apply" }),
+      pendingNativeShortcutSettings: null, cancelNativeShortcutOwner: vi.fn(), disposeNativeShortcutController: () => {},
+      startNativeMacosShortcutController: (input: typeof options) => {
+        options = input;
+        return { status: { available: true }, setSessionActive: () => {} };
+      },
+      process: { platform: "darwin" }, getNativeShortcutHelperPath: () => "/fake/helper",
+      dictationSessionCanCancel, dictationSessionId: null, setNativeShortcutAvailable: () => {},
+      scheduleNativeShortcutRetry,
+    });
+    start({});
+    options!.onUnavailable({ available: false, reason: "helper_unavailable" });
+    expect(scheduleNativeShortcutRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops respawning after two quick failures and resets the budget after a healthy run", () => {
+    vi.useFakeTimers();
+    try {
+      const applyElectronGlobalShortcuts = vi.fn();
+      const retry = evaluate(functionSource("scheduleNativeShortcutRetry"), "scheduleNativeShortcutRetry", {
+        isQuitting: false, nativeShortcutRetryTimer: null, nativeShortcutRetryAttempts: 0,
+        nativeShortcutAvailable: false, latestShortcutSettings: {}, applyElectronGlobalShortcuts,
+      });
+      retry(0);
+      vi.advanceTimersByTime(1_000);
+      retry(1);
+      vi.advanceTimersByTime(2_000);
+      retry(1);
+      vi.advanceTimersByTime(60_000);
+      expect(applyElectronGlobalShortcuts).toHaveBeenCalledTimes(2);
+      retry(30_000);
+      vi.advanceTimersByTime(1_000);
+      expect(applyElectronGlobalShortcuts).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("queues a resume reopen behind an in-flight hands-free device check", async () => {
+    expect(main.includes('powerMonitor.on("resume",')).toBe(true);
+    const invokeSidecar = vi.fn(async () => null);
+    const refresh = evaluate(functionSource("refreshHandsFreeInput"), "refreshHandsFreeInput", {
+      ipcBridge: { invokeSidecar, getRuntimeStatus: () => ({ ready: true }) },
+      latestShortcutSettings: { transcription: { dictationHandsFreeEnabled: true } },
+      isQuitting: false, handsFreeInputRefresh: null,
+    });
+    refresh(false);
+    refresh(false);
+    refresh(true);
+    expect(invokeSidecar).toHaveBeenCalledExactlyOnceWith("refresh_hands_free_input", { reopen: false });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(invokeSidecar).toHaveBeenNthCalledWith(2, "refresh_hands_free_input", { reopen: true });
+  });
+
+  it("reports a shortcut macOS refuses to register to Settings", async () => {
+    const broadcast = vi.fn();
+    const apply = evaluate(functionSource("applyElectronGlobalShortcuts"), "applyElectronGlobalShortcuts", {
+      ipcBridge: {}, latestShortcutSettings: null, startNativeShortcutControllerIfNeeded: () => {}, isQuitting: false, handsFreeInputCheckTimer: null,
+      nativeShortcutAvailable: false, dictationBindingIssues: [], shortcutConflicts: [],
+      resolveDictationBindings, validateDictationBindings, registrableDictationBindings,
+      findConflictingShortcuts, dictationBindingConflictSources, electronFallbackDictationBindings,
+      convertShortcutToAccelerator, refusedShortcutConflict,
+      broadcastRendererEvent: broadcast, resolveDictationShortcutBehavior: () => "toggle",
+      dictationEscapeFallback: { sync: () => {} }, syncDictationCancelShortcut: () => {},
+      globalShortcut: { unregisterAll: () => {}, register: () => false }, refreshTray: () => {},
+      console: { log: () => {}, warn: () => {}, error: () => {} },
+    });
+
+    await apply("test", {
+      shortcuts: { toggleDictation: "Alt+D", openWindow: "Cmd+Shift+O" },
+      transcription: {},
+    });
+
+    const last = (event: string) => broadcast.mock.calls.filter(([name]) => name === event).at(-1)?.[1];
+    expect(last("dictation-shortcut-capability-changed").bindingIssues).toEqual([
+      expect.objectContaining({ bindingId: "primary", code: "refused_by_system" }),
+    ]);
+    expect(last("shortcut-conflicts-changed").conflicts).toEqual([
+      expect.objectContaining({ field: "openWindow", refused: true }),
+    ]);
+  });
+
   it("P1: routes a deferred helper's release using its original settings", async () => {
     const original = { shortcuts: { dictationBindings: [{ id: "held", trigger: { kind: "key", accelerator: "Ctrl+Shift+D" }, action: { kind: "dictation", behavior: "hold", modeId: null } }] } };
     const latest = { shortcuts: { dictationBindings: [] } };

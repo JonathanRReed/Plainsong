@@ -234,6 +234,7 @@ const ALLOWED_RENDERER_COMMANDS = new Set<string>([
   "get_dictation_insights",
   "get_dictation_overlay_state",
   "hold_dictation_overlay_review",
+  "release_dictation_overlay_review",
   "get_dictation_shortcut_capability_status",
   "get_embedding_status",
   "get_live_preview_engine_status",
@@ -405,7 +406,7 @@ const ALLOWED_RENDERER_COMMANDS = new Set<string>([
   "verify_system_audio_setup",
 ]);
 
-const CAPTURE_START_COMMANDS = new Set(["start_dictation", "start_recording"]);
+const CAPTURE_START_COMMANDS = new Set(["start_dictation", "refresh_hands_free_input", "start_recording"]);
 
 export function isRendererCommandAllowed(command: string): boolean {
   return ALLOWED_RENDERER_COMMANDS.has(command);
@@ -511,6 +512,25 @@ export class IpcBridge {
 
   getRuntimeStatus(): SidecarRuntimeStatus {
     return this.runtimeStatus;
+  }
+
+  canRetryAfterFailure(): boolean {
+    const reason = this.runtimeStatus.reason;
+    return !this.process && !this.shuttingDown && !this.quitPending &&
+      reason !== undefined && reason !== "credential_required";
+  }
+
+  retryAfterFailure(): boolean {
+    if (!this.canRetryAfterFailure()) {
+      return false;
+    }
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
+    this.restartAttempts = 0;
+    this.spawnSidecar();
+    return true;
   }
 
   retryWithCredentialAccess(): void {
@@ -687,25 +707,7 @@ export class IpcBridge {
       this.restartTimer = null;
     }
 
-    if (
-      reason !== "credential_required" &&
-      !this.shuttingDown &&
-      !this.quitPending &&
-      this.restartAttempts < this.maxRestarts
-    ) {
-      const delay = Math.min(1000 * 2 ** this.restartAttempts, 30000);
-      this.restartAttempts++;
-      console.log(`[sidecar] restarting in ${delay}ms (attempt ${this.restartAttempts}/${this.maxRestarts})`);
-      this.restartTimer = setTimeout(() => {
-        this.restartTimer = null;
-        if (this.shuttingDown || this.quitPending) {
-          return;
-        }
-        this.spawnSidecar();
-      }, delay);
-    } else if (this.restartAttempts >= this.maxRestarts) {
-      console.error("[sidecar] max restarts reached, giving up");
-    }
+    this.scheduleRestart();
     const pendingCount = this.pending.size;
     for (const [, pending] of this.pending) {
       clearTimeout(pending.timeout);
@@ -716,6 +718,25 @@ export class IpcBridge {
       console.warn(`[sidecar] rejected ${pendingCount} pending request(s): ${message}`);
     }
     this.terminatedCallback?.(message);
+  }
+
+  private scheduleRestart(): void {
+    if (this.restartTimer || !this.canRetryAfterFailure()) {
+      return;
+    }
+    if (this.restartAttempts >= this.maxRestarts) {
+      console.error("[sidecar] max restarts reached, giving up");
+      return;
+    }
+    const delay = Math.min(1000 * 2 ** this.restartAttempts, 30000);
+    console.log(`[sidecar] restarting in ${delay}ms (attempt ${this.restartAttempts + 1}/${this.maxRestarts})`);
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      if (this.canRetryAfterFailure()) {
+        this.restartAttempts++;
+        this.spawnSidecar();
+      }
+    }, delay);
   }
 
   private handleSidecarMessage(msg: JsonRpcResponse, generation: number): void {
@@ -962,10 +983,15 @@ export class IpcBridge {
   }
 
   setQuitPending(pending: boolean): void {
+    if (this.quitPending === pending) {
+      return;
+    }
     this.quitPending = pending;
     if (pending && this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
+    } else if (!pending) {
+      this.scheduleRestart();
     }
   }
 }

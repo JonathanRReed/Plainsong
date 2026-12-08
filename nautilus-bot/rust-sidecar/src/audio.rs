@@ -718,6 +718,8 @@ pub struct AudioCapture {
     /// Configuration the currently running hands-free monitor was started
     /// with (see [`HandsFreeMonitorConfig`]); `None` when it isn't running.
     hands_free_monitor_config: Option<HandsFreeMonitorConfig>,
+    hands_free_monitor_device: Option<cpal::DeviceId>,
+    hands_free_monitor_preference: Option<settings::AudioInputDevicePreference>,
     /// What the latest hands-free monitor run feeds (see [`HandsFreeTap`]).
     /// Replaced on every monitor start, so a stream already handed to a
     /// session keeps its own tap.
@@ -1632,6 +1634,8 @@ impl AudioCapture {
             hands_free_monitor_active: Arc::new(AtomicBool::new(false)),
             hands_free_monitor_thread: None,
             hands_free_monitor_config: None,
+            hands_free_monitor_device: None,
+            hands_free_monitor_preference: None,
             hands_free_tap: Arc::new(std::sync::Mutex::new(HandsFreeTap::default())),
             dictation_first_sample_us: Arc::new(AtomicU64::new(0)),
             dictation_last_callback_us: Arc::new(AtomicU64::new(0)),
@@ -2696,7 +2700,10 @@ impl AudioCapture {
         // The thread now lives as long as the session's capture, not the monitor.
         self.hands_free_monitor_active
             .store(false, Ordering::SeqCst);
+        self.hands_free_monitor_active = Arc::new(AtomicBool::new(false));
         self.hands_free_monitor_config = None;
+        self.hands_free_monitor_device = None;
+        self.hands_free_monitor_preference = None;
         self.dictation_thread = self.hands_free_monitor_thread.take();
         true
     }
@@ -3868,6 +3875,7 @@ impl AudioCapture {
             return Ok(());
         }
 
+        self.stop_hands_free_monitor();
         // Recorded on successful start so `reconcile_hands_free_monitor` can
         // detect settings changing under a running monitor and restart it.
         let monitor_config = HandsFreeMonitorConfig {
@@ -3878,6 +3886,7 @@ impl AudioCapture {
         };
 
         let (device, resolved_device) = self.resolve_input_device(preference)?;
+        let device_id = device.id().ok();
         let config = device.default_input_config()?;
         let sample_rate = config.sample_rate();
         let num_channels = config.channels() as usize;
@@ -3920,7 +3929,6 @@ impl AudioCapture {
         let monitor_active = Arc::clone(&self.hands_free_monitor_active);
         let (startup_tx, startup_rx) = bounded::<Result<(), String>>(1);
 
-        let monitor_failed = Arc::clone(&self.dictation_stream_failed);
         let active_session_id = Arc::clone(&self.dictation_vad_session_id);
         let is_dictating = Arc::clone(&self.is_dictating);
         let capture_handle = std::thread::spawn(move || {
@@ -3972,7 +3980,6 @@ impl AudioCapture {
             macro_rules! build_hands_free_stream {
                 ($sample_type:ty) => {{
                     let realtime = Arc::clone(&realtime);
-                    let monitor_failed = Arc::clone(&monitor_failed);
                     let input_session_id = Arc::clone(&input_session_id);
                     let active_session_id = Arc::clone(&active_session_id);
                     let is_dictating = Arc::clone(&is_dictating);
@@ -3993,9 +4000,7 @@ impl AudioCapture {
                                 ) {
                                     return;
                                 }
-                                if realtime.push(data, num_channels) > 0 {
-                                    monitor_failed.store(true, Ordering::SeqCst);
-                                }
+                                realtime.push(data, num_channels);
                             });
                         },
                         move |err| {
@@ -4086,7 +4091,12 @@ impl AudioCapture {
                         "Hands-free capture worker fell behind"
                     );
                 }
-                std::thread::sleep(std::time::Duration::from_millis(5));
+                let interval = if monitor_active.load(Ordering::SeqCst) {
+                    Duration::from_millis(20)
+                } else {
+                    Duration::from_millis(5)
+                };
+                std::thread::sleep(interval);
             }
 
             tracing::info!("Hands-free idle monitor stream stopping");
@@ -4105,22 +4115,16 @@ impl AudioCapture {
         match startup_rx.recv_timeout(MICROPHONE_STREAM_PREPARATION_TIMEOUT) {
             Ok(Ok(())) => {
                 self.hands_free_monitor_config = Some(monitor_config);
+                self.hands_free_monitor_device = device_id;
+                self.hands_free_monitor_preference = preference.cloned();
                 Ok(())
             }
             Ok(Err(error)) => {
-                self.hands_free_monitor_active
-                    .store(false, Ordering::SeqCst);
-                if let Some(handle) = self.hands_free_monitor_thread.take() {
-                    let _ = handle.join();
-                }
+                self.stop_hands_free_monitor();
                 Err(anyhow::anyhow!(error))
             }
             Err(_) => {
-                self.hands_free_monitor_active
-                    .store(false, Ordering::SeqCst);
-                if let Some(handle) = self.hands_free_monitor_thread.take() {
-                    let _ = handle.join();
-                }
+                self.stop_hands_free_monitor();
                 Err(anyhow::anyhow!(
                     "Timed out waiting for hands-free monitor stream to start"
                 ))
@@ -4128,19 +4132,44 @@ impl AudioCapture {
         }
     }
 
-    /// Stop the hands-free idle-time monitor stream, if running. Safe to call even if it
-    /// isn't running (no-op). Always call this before opening the real dictation capture
-    /// stream, and again once a dictation session ends (to resume idle listening).
+    /// Stop and reap the idle monitor without touching a handed-off dictation stream.
     pub fn stop_hands_free_monitor(&mut self) {
         self.hands_free_monitor_config = None;
-        if !self.hands_free_monitor_active.load(Ordering::SeqCst) {
-            return;
-        }
+        self.hands_free_monitor_device = None;
+        self.hands_free_monitor_preference = None;
         self.hands_free_monitor_active
             .store(false, Ordering::SeqCst);
         if let Some(handle) = self.hands_free_monitor_thread.take() {
             let _ = handle.join();
         }
+    }
+
+    pub(crate) fn hands_free_input_needs_reconcile(&mut self, reopen: bool) -> bool {
+        if !self.is_hands_free_monitor_active() {
+            return true;
+        }
+        if self.hands_free_tap.lock().is_ok_and(|tap| tap.held) {
+            return false;
+        }
+
+        let reopen = reopen
+            || self
+                .hands_free_monitor_device
+                .as_ref()
+                .is_some_and(|current| {
+                    let next = match self.hands_free_monitor_preference.as_ref() {
+                        Some(preference) => self
+                            .resolve_input_device(Some(preference))
+                            .ok()
+                            .map(|(device, _)| device),
+                        None => self.host.default_input_device(),
+                    };
+                    next.and_then(|device| device.id().ok()).as_ref() != Some(current)
+                });
+        if reopen {
+            self.stop_hands_free_monitor();
+        }
+        reopen
     }
 
     /// Configuration the currently running hands-free monitor was started
@@ -6153,6 +6182,62 @@ mod hands_free_monitor_tests {
 
     fn drain(audio: &AudioCapture) -> Vec<f32> {
         std::iter::from_fn(|| audio.dictation_buffer.pop()).collect()
+    }
+
+    #[test]
+    fn hands_free_input_refresh_retries_inactive_monitors_and_preserves_voice_handoffs() {
+        let mut audio = AudioCapture::new();
+        assert!(audio.hands_free_input_needs_reconcile(false));
+
+        running_monitor(&mut audio, "mic");
+        assert!(!audio.hands_free_input_needs_reconcile(false));
+        audio.hold_hands_free_monitor(true);
+        assert!(!audio.hands_free_input_needs_reconcile(true));
+        assert!(audio.is_hands_free_monitor_active());
+
+        audio.hold_hands_free_monitor(false);
+        assert!(audio.hands_free_input_needs_reconcile(true));
+        assert!(!audio.is_hands_free_monitor_active());
+    }
+
+    #[test]
+    fn hands_free_replacement_cannot_rearm_a_handed_off_worker() {
+        let mut audio = AudioCapture::new();
+        running_monitor(&mut audio, "mic");
+        let old_run = std::sync::Arc::clone(&audio.hands_free_monitor_active);
+        let capture_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let sink = session_sink(&audio, &capture_stop);
+        assert!(audio.hand_monitor_stream_to_session(&sink, &device("mic"), RATE, 1));
+        capture_stop.store(false, Ordering::SeqCst);
+        running_monitor(&mut audio, "replacement");
+        assert!(!old_run.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn hands_free_idle_worker_batches_without_dropping_vad_frames() {
+        let source = include_str!("audio.rs");
+        let (_, worker) = source
+            .split_once("pub fn start_hands_free_monitor(")
+            .unwrap();
+        let (worker, _) = worker
+            .split_once("pub fn stop_hands_free_monitor(")
+            .unwrap();
+        assert!(worker.contains("Duration::from_millis(20)"));
+
+        let tap = std::sync::Mutex::new(super::HandsFreeTap::default());
+        let running = std::sync::atomic::AtomicBool::new(true);
+        let gate = quick_gate();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let handle = SidecarHandle::new(tx);
+        let queue = super::realtime::RealtimeSamples::new(RATE as usize * 2);
+        let mut batch = Vec::new();
+        for _ in 0..3 {
+            assert_eq!(queue.push(&[0.5_f32; 320], 1), 0);
+            queue.drain(&mut batch);
+            super::feed_hands_free_monitor(&batch, 1, &tap, &running, &gate, &handle, 0);
+        }
+        assert!(rx.try_recv().unwrap().contains("hands_free_start"));
+        assert_eq!(queue.take_dropped(), 0);
     }
 
     /// The reason for the hand-off: the stream the monitor heard the opening

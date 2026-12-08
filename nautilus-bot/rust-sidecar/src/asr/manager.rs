@@ -245,7 +245,46 @@ const DISTIL_REQUIRED_FILES: [&str; 4] = [
     "preprocessor_config.json",
 ];
 /// Manages multiple ASR providers
+#[derive(Debug)]
+struct InFlightDownload {
+    token: u64,
+    provider_type: AsrProviderType,
+    model_id: String,
+    percent: f32,
+}
+
+type InFlightDownloads = Arc<std::sync::Mutex<Vec<InFlightDownload>>>;
+
+/// A speech model download that provider readiness reports as running until
+/// this is dropped.
+pub struct ActiveDownload {
+    token: u64,
+    downloads: InFlightDownloads,
+}
+
+impl ActiveDownload {
+    pub fn report(&self, percent: f32) {
+        let mut downloads = self
+            .downloads
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(download) = downloads.iter_mut().find(|item| item.token == self.token) {
+            download.percent = percent;
+        }
+    }
+}
+
+impl Drop for ActiveDownload {
+    fn drop(&mut self) {
+        self.downloads
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .retain(|item| item.token != self.token);
+    }
+}
+
 pub struct AsrManager {
+    in_flight_downloads: InFlightDownloads,
     default_provider: RwLock<AsrProviderType>,
     selected_model_id: RwLock<String>,
     provider_model_ids: RwLock<HashMap<AsrProviderType, String>>,
@@ -336,6 +375,7 @@ impl AsrManager {
             .collect();
 
         Self {
+            in_flight_downloads: InFlightDownloads::default(),
             silence_skip_enabled: RwLock::new(false),
             platform_optimization: RwLock::new(
                 crate::settings::PlatformOptimizationSettings::default(),
@@ -690,7 +730,7 @@ impl AsrManager {
             self.provider_inventory_cache
                 .publish(cache_generation, cached.clone())
                 .await;
-            return Ok(cached);
+            return Ok(self.inventory_with_download_progress(cached));
         }
 
         let provider_models = self.provider_model_map().await;
@@ -759,7 +799,7 @@ impl AsrManager {
         self.provider_inventory_cache
             .publish(cache_generation, inventory.clone())
             .await;
-        Ok(inventory)
+        Ok(self.inventory_with_download_progress(inventory))
     }
 
     /// Get a provider by type - creates fresh instance each time
@@ -1591,7 +1631,7 @@ impl AsrManager {
             self.provider_info_cache
                 .publish(cache_generation, cached.clone())
                 .await;
-            return Ok(cached);
+            return Ok(self.with_download_progress(cached));
         }
 
         let provider_models = self.provider_model_map().await;
@@ -1691,7 +1731,7 @@ impl AsrManager {
         self.provider_info_cache
             .publish(cache_generation, infos.clone())
             .await;
-        Ok(infos)
+        Ok(self.with_download_progress(infos))
     }
 
     fn engine_diagnostics_for_provider(
@@ -1772,6 +1812,80 @@ impl AsrManager {
             anyhow::bail!("Model '{model_id}' is not available for {provider_type:?}");
         }
         Ok(model_id)
+    }
+
+    pub async fn begin_download(
+        &self,
+        provider_type: AsrProviderType,
+        requested_model_id: Option<&str>,
+    ) -> ActiveDownload {
+        static NEXT_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let token = NEXT_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let model_id = match requested_model_id {
+            Some(value) => Self::normalize_model_id(provider_type, value),
+            None => self.provider_model_id(provider_type).await,
+        };
+        self.in_flight_downloads
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(InFlightDownload {
+                token,
+                provider_type,
+                model_id,
+                percent: 0.0,
+            });
+        ActiveDownload {
+            token,
+            downloads: Arc::clone(&self.in_flight_downloads),
+        }
+    }
+
+    /// Applied on the way out, never cached: a half-written model otherwise
+    /// reads as missing, and offering it again is rejected as a duplicate.
+    fn apply_download_progress(
+        &self,
+        provider_type: AsrProviderType,
+        model_id: &str,
+        status: &mut DownloadStatus,
+    ) {
+        if *status == DownloadStatus::Downloaded {
+            return;
+        }
+        let downloads = self
+            .in_flight_downloads
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(download) = downloads
+            .iter()
+            .find(|item| item.provider_type == provider_type && item.model_id == model_id)
+        {
+            *status = DownloadStatus::Downloading(download.percent);
+        }
+    }
+
+    fn with_download_progress(&self, mut infos: Vec<ProviderInfo>) -> Vec<ProviderInfo> {
+        for info in &mut infos {
+            self.apply_download_progress(
+                info.provider_type,
+                &info.selected_model_id,
+                &mut info.download_status,
+            );
+        }
+        infos
+    }
+
+    fn inventory_with_download_progress(
+        &self,
+        mut inventory: Vec<ProviderInventory>,
+    ) -> Vec<ProviderInventory> {
+        for item in &mut inventory {
+            self.apply_download_progress(
+                item.provider_type,
+                &item.selected_model_id,
+                &mut item.download_status,
+            );
+        }
+        inventory
     }
 
     /// Download models for a provider
@@ -3186,6 +3300,40 @@ mod tests {
         assert_eq!(
             manager.provider_model_id(AsrProviderType::Whisper).await,
             before
+        );
+    }
+
+    #[tokio::test]
+    async fn provider_readiness_reports_a_download_in_progress() {
+        let manager = AsrManager::new();
+        let mut infos = manager.get_all_providers_info().await.unwrap();
+        for info in &mut infos {
+            info.download_status = crate::asr::DownloadStatus::NotDownloaded;
+        }
+        let (generation, _) = manager.provider_info_cache.snapshot().await;
+        manager.provider_info_cache.publish(generation, infos).await;
+        let whisper_status = || async {
+            manager
+                .get_all_providers_info()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|info| info.provider_type == AsrProviderType::Whisper)
+                .unwrap()
+                .download_status
+        };
+
+        let download = manager.begin_download(AsrProviderType::Whisper, None).await;
+        download.report(40.0);
+        assert_eq!(
+            whisper_status().await,
+            crate::asr::DownloadStatus::Downloading(40.0)
+        );
+
+        drop(download);
+        assert_eq!(
+            whisper_status().await,
+            crate::asr::DownloadStatus::NotDownloaded
         );
     }
 

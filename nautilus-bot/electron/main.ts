@@ -36,6 +36,7 @@ import {
   Menu,
   net,
   Notification,
+  powerMonitor,
   protocol,
   screen,
   session,
@@ -53,6 +54,7 @@ import {
   playDictationSound,
   type DictationSound,
 } from "./dictation-sounds";
+import { electronClosesDictationError } from "./dictation-feedback";
 import { createMediaMuteController } from "./media-mute";
 import { createNativeMediaMuteBackend } from "./media-mute-runtime";
 import { describeTrayStatus, nextTrayRecoveryResults } from "./tray-status";
@@ -129,6 +131,7 @@ import { describeLoginItem, type LoginItemReading } from "./login-item";
 import {
   convertShortcutToAccelerator,
   findConflictingShortcuts,
+  refusedShortcutConflict,
   type ShortcutConflictInfo,
 } from "./shortcut-registration";
 import {
@@ -508,6 +511,9 @@ const FORCED_QUIT_TIMEOUT_MS = 5_000;
 const DICTATION_SHORTCUT_FAILURE_VISIBLE_MS = 8_000;
 let nativeShortcutController: NativeShortcutController | null = null;
 let nativeShortcutAvailable = false;
+let nativeShortcutRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let nativeShortcutRetryAttempts = 0;
+let nativeShortcutAccessibilityGranted: boolean | null = null;
 let appliedNativeShortcutConfig: string | null = null;
 // Bindings the helper reported down and has not reported up. A helper
 // restart owes each of these a synthetic release, otherwise a hold that was
@@ -521,6 +527,8 @@ let pendingNativeShortcutSettings: AppSettings | null = null;
 // helper survives settings saves that don't change its shortcut, so its
 // onEvent closure must not act on the settings captured at spawn time.
 let latestShortcutSettings: AppSettings = {};
+let handsFreeInputCheckTimer: ReturnType<typeof setInterval> | null = null;
+let handsFreeInputRefresh: Promise<void> | null = null;
 let shortcutConflicts: ShortcutConflictInfo[] = [];
 // Per-binding problems from the last registration pass (a mouse button with
 // no helper, two bindings on one trigger, ...). Mirrored to the Settings
@@ -782,6 +790,13 @@ function buildTrayMenu(): Menu {
 
   return Menu.buildFromTemplate([
     { label: status.statusLine, enabled: false },
+    ...(ipcBridge?.canRetryAfterFailure() ? [{
+      label: "Retry Audio Service",
+      click: () => {
+        ipcBridge?.retryAfterFailure();
+        refreshTray();
+      },
+    }] : []),
     { type: "separator" },
     {
       // The accelerator is display-only here: the real binding is registered
@@ -910,6 +925,7 @@ function currentTrayMenuKey(status: ReturnType<typeof describeTrayStatus>): stri
     loginItemReading,
     bootstrapComplete,
     ipcBridge !== null,
+    ipcBridge?.canRetryAfterFailure(),
     latestShortcutSettings.shortcuts?.toggleDictation ?? null,
     recentDictationResults.map((result) => result.text),
     dictationPermissionSummary,
@@ -3055,7 +3071,10 @@ async function handleDictationVadSignal(payload: unknown): Promise<void> {
     // be seeded from the monitor's pre-roll ring. The sidecar stops the monitor
     // on every start, so the ring is always fresh; without the flag a hotkey
     // press would splice the two seconds before the press onto the transcript.
-    await dictationShortcutSignalRuntime.startHandsFree({ handsFreeTrigger: true });
+    await dictationShortcutSignalRuntime.startHandsFree({
+      ...resolveDictationShortcutStartOptions(latestShortcutSettings.transcription?.dictationProfile, null),
+      handsFreeTrigger: true,
+    });
     return;
   }
 }
@@ -3158,6 +3177,70 @@ function applyDeferredNativeShortcutConfig(reason: string): void {
   startNativeShortcutControllerIfNeeded(pending);
 }
 
+function refreshNativeShortcutPermission(result: unknown): void {
+  if (process.platform !== "darwin" || isQuitting || !result || typeof result !== "object") {
+    return;
+  }
+  const diagnostics = result as { accessibilityTrusted?: boolean; accessibilityReady?: boolean };
+  const granted = diagnostics.accessibilityTrusted ?? diagnostics.accessibilityReady ?? false;
+  // The first reading is a baseline: the helper may still be starting.
+  const newlyGranted = granted && nativeShortcutAccessibilityGranted === false;
+  nativeShortcutAccessibilityGranted = granted;
+  if (!newlyGranted) {
+    return;
+  }
+  nativeShortcutRetryAttempts = 0;
+  if (nativeShortcutRetryTimer) {
+    clearTimeout(nativeShortcutRetryTimer);
+    nativeShortcutRetryTimer = null;
+  }
+  if (!nativeShortcutAvailable) {
+    void applyElectronGlobalShortcuts("accessibility granted", latestShortcutSettings);
+  }
+}
+
+function scheduleNativeShortcutRetry(uptimeMs: number): void {
+  if (isQuitting || nativeShortcutRetryTimer) {
+    return;
+  }
+  if (uptimeMs >= 30_000) {
+    nativeShortcutRetryAttempts = 0;
+  }
+  if (nativeShortcutRetryAttempts >= 2) {
+    return;
+  }
+  const delay = 1000 * 2 ** nativeShortcutRetryAttempts;
+  nativeShortcutRetryAttempts++;
+  nativeShortcutRetryTimer = setTimeout(() => {
+    nativeShortcutRetryTimer = null;
+    if (!isQuitting && !nativeShortcutAvailable) {
+      void applyElectronGlobalShortcuts("native helper recovery", latestShortcutSettings);
+    }
+  }, delay);
+  nativeShortcutRetryTimer.unref();
+}
+
+function refreshHandsFreeInput(reopen: boolean): void {
+  if (!ipcBridge || isQuitting || !latestShortcutSettings.transcription?.dictationHandsFreeEnabled) {
+    return;
+  }
+  if (handsFreeInputRefresh) {
+    if (reopen) {
+      void handsFreeInputRefresh.then(() => refreshHandsFreeInput(true));
+    }
+    return;
+  }
+  if (!ipcBridge.getRuntimeStatus().ready) {
+    return;
+  }
+  handsFreeInputRefresh = ipcBridge.invokeSidecar("refresh_hands_free_input", { reopen })
+    .then(() => {})
+    .catch((error) => console.warn("[hands-free] input refresh failed", error))
+    .finally(() => {
+      handsFreeInputRefresh = null;
+    });
+}
+
 function startNativeShortcutControllerIfNeeded(settings: AppSettings): void {
   // Every binding the helper can watch goes into its table. Validation here
   // assumes the helper is present (that is what is being started); a mouse or
@@ -3207,6 +3290,7 @@ function startNativeShortcutControllerIfNeeded(settings: AppSettings): void {
   cancelNativeShortcutOwner("helper restart");
   disposeNativeShortcutController();
 
+  const startedAt = Date.now();
   const controller = startNativeMacosShortcutController({
     platform: process.platform,
     helperPath: getNativeShortcutHelperPath(),
@@ -3225,6 +3309,7 @@ function startNativeShortcutControllerIfNeeded(settings: AppSettings): void {
       console.warn("[shortcuts] native shortcut helper became unavailable", status);
       cancelNativeShortcutOwner("helper unavailable");
       setNativeShortcutAvailable(false);
+      scheduleNativeShortcutRetry(Date.now() - startedAt);
     },
   });
 
@@ -3247,7 +3332,17 @@ async function applyElectronGlobalShortcuts(reason: string, startupSettings?: Ap
     return;
   }
 
+  if (isQuitting) {
+    return;
+  }
   latestShortcutSettings = settings;
+  if (settings.transcription?.dictationHandsFreeEnabled && !handsFreeInputCheckTimer) {
+    handsFreeInputCheckTimer = setInterval(() => refreshHandsFreeInput(false), 2000);
+    handsFreeInputCheckTimer.unref();
+  } else if (!settings.transcription?.dictationHandsFreeEnabled && handsFreeInputCheckTimer) {
+    clearInterval(handsFreeInputCheckTimer);
+    handsFreeInputCheckTimer = null;
+  }
   startNativeShortcutControllerIfNeeded(settings);
 
   // The dictation binding table (B4). Issues are computed against the helper
@@ -3322,6 +3417,8 @@ async function applyElectronGlobalShortcuts(reason: string, startupSettings?: Ap
   dictationEscapeFallback.sync(null, false);
   globalShortcut.unregisterAll();
   syncDictationCancelShortcut();
+  const refusedIssues: DictationBindingIssue[] = [];
+  const refusedFields: ShortcutConflictInfo[] = [];
 
   for (const { binding, accelerator } of fallbackBindings) {
     const registered = globalShortcut.register(accelerator, () => {
@@ -3336,6 +3433,14 @@ async function applyElectronGlobalShortcuts(reason: string, startupSettings?: Ap
         bindingId: binding.id,
         accelerator,
       });
+      // The native helper delivers the shortcut itself when it is running.
+      if (!nativeShortcutAvailable) {
+        refusedIssues.push({
+          bindingId: binding.id,
+          code: "refused_by_system",
+          message: "macOS didn't accept this shortcut. Another app may be using it. Pick a different one.",
+        });
+      }
     } else {
       console.log("[shortcuts] registered dictation shortcut", {
         reason,
@@ -3352,6 +3457,7 @@ async function applyElectronGlobalShortcuts(reason: string, startupSettings?: Ap
     });
 
     if (!registered) {
+      refusedFields.push(refusedShortcutConflict("openWindow", openWindowShortcut));
       console.error("[shortcuts] failed to register open window shortcut", {
         reason,
         openWindowShortcut,
@@ -3378,12 +3484,25 @@ async function applyElectronGlobalShortcuts(reason: string, startupSettings?: Ap
     });
 
     if (!registered) {
+      refusedFields.push(refusedShortcutConflict(field, accelerator));
       console.error("[shortcuts] failed to register dictation recovery shortcut", {
         reason,
         field,
         accelerator,
       });
     }
+  }
+
+  if (refusedIssues.length > 0) {
+    dictationBindingIssues = [...dictationBindingIssues, ...refusedIssues];
+    broadcastRendererEvent("dictation-shortcut-capability-changed", {
+      nativeShortcutAvailable,
+      bindingIssues: dictationBindingIssues,
+    });
+  }
+  if (refusedFields.length > 0) {
+    shortcutConflicts = [...conflicts, ...refusedFields];
+    broadcastRendererEvent("shortcut-conflicts-changed", { conflicts: shortcutConflicts });
   }
 
   refreshTray();
@@ -3815,7 +3934,7 @@ function createMainWindow(): BrowserWindow {
     width: process.platform === "darwin" ? 1000 : 1200,
     height: process.platform === "darwin" ? 700 : 800,
     ...suspendedMainBounds,
-    backgroundColor: "#171715",
+    backgroundColor: "#080403",
     minWidth: 900,
     minHeight: 600,
     titleBarStyle: "hiddenInset",
@@ -4194,6 +4313,8 @@ app.on("before-quit", (event) => {
 
   updaterQuitHandoff.complete();
   isQuitting = true;
+  if (nativeShortcutRetryTimer) clearTimeout(nativeShortcutRetryTimer);
+  if (handsFreeInputCheckTimer) clearInterval(handsFreeInputCheckTimer);
   if (overlayWarmupTimer) {
     clearTimeout(overlayWarmupTimer);
     overlayWarmupTimer = null;
@@ -4650,9 +4771,14 @@ async function bootstrap() {
       meetingTranscriptionQuitGuard.onMeetingPhase(activeMeetingPhaseForQuit());
       refreshTray();
     }
+    meetingTranscriptionQuitGuard.onSidecarLost();
   });
 
+  powerMonitor.on("resume", () => refreshHandsFreeInput(true));
   ipcBridge.onEvent((eventName: string, payload: unknown) => {
+    if (eventName === "sidecar-runtime-changed") {
+      refreshTray();
+    }
     if (
       eventName === "recording-playback-revoked" &&
       payload &&
@@ -4661,6 +4787,13 @@ async function bootstrap() {
       // Vault locked: the sidecar already deleted the plaintext, so the token
       // must stop resolving here as well. The renderer gets the same event.
       playbackTokens.release((payload as { token?: unknown }).token);
+    }
+
+    if (eventName === "recording-status-changed" && payload && typeof payload === "object") {
+      const { recordingId, status } = payload as { recordingId?: unknown; status?: unknown };
+      if (typeof recordingId === "string" && typeof status === "string") {
+        meetingTranscriptionQuitGuard.onRecordingStatus(recordingId, status);
+      }
     }
 
     if (eventName === "settings-changed" && payload && typeof payload === "object") {
@@ -4768,7 +4901,7 @@ async function bootstrap() {
       // "recording" through any path (VAD auto-stop, overlay stop, Escape).
       dictationShortcutSignalRuntime.onPhase(dictationPhase);
       syncDictationCancelShortcut();
-      if (dictationPhase === "error") {
+      if (dictationPhase === "error" && electronClosesDictationError(payload)) {
         scheduleDictationErrorReset();
       }
     }
@@ -4845,9 +4978,11 @@ async function bootstrap() {
     }
   });
 
-  ipcBridge.onCommandResolved((command, args) => {
+  ipcBridge.onCommandResolved((command, args, result) => {
     if (command === "apply_global_shortcuts_now") {
       void applyElectronGlobalShortcuts(command);
+    } else if (command === "get_permission_diagnostics" || command === "request_dictation_permissions") {
+      refreshNativeShortcutPermission(result);
     } else if (
       command === "update_recording_notes"
       && typeof args === "object"

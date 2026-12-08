@@ -1022,6 +1022,9 @@ struct RecentDictationResult {
     app_target: Option<String>,
     app_bundle_id: Option<String>,
     at_ms: i64,
+    /// A pill already pasted these words; it may not paste them again.
+    #[serde(skip)]
+    session_paste_claimed: bool,
 }
 
 /// How many results the recovery list keeps. Three is what fits in a menu-bar
@@ -1319,6 +1322,16 @@ struct DictationOverlayState {
     /// This dictation takes its audio from a recording meeting (an aside),
     /// so the pill says so after a remount too.
     meeting_aside: bool,
+    /// The finished session's recovery buttons, whether its words were saved
+    /// to history, and how long its result stays up, as the done event sent
+    /// them.
+    actions: Vec<String>,
+    history_saved: Option<bool>,
+    hold_ms: Option<u64>,
+    /// Bumped by every hold and release, so a close timer scheduled before
+    /// either one cannot fire early.
+    #[serde(skip)]
+    idle_reset_epoch: u64,
 }
 
 impl Default for DictationOverlayState {
@@ -1361,6 +1374,10 @@ impl Default for DictationOverlayState {
             expected_transcribe_ms: None,
             expected_polish_ms: None,
             meeting_aside: false,
+            actions: Vec::new(),
+            history_saved: None,
+            hold_ms: None,
+            idle_reset_epoch: 0,
         }
     }
 }
@@ -1369,6 +1386,9 @@ impl DictationOverlayState {
     fn clear_warnings(&mut self) {
         self.warnings.clear();
         self.review_held = false;
+        self.actions.clear();
+        self.history_saved = None;
+        self.hold_ms = None;
     }
 }
 
@@ -4461,6 +4481,11 @@ async fn reset_app_state_for_sidecar(
     let data_dir = crate::paths::data_dir().ok_or_else(|| {
         "Could not determine the application data directory for reset".to_string()
     })?;
+    // Recovery audio and pre-migration database copies hold the same content the
+    // purge removes. They go first, so a folder that cannot be removed stops the
+    // reset while every recording is still intact.
+    remove_reset_owned_data_directories(&data_dir)
+        .map_err(|error| format!("Reset stopped before deleting any recording. {error}"))?;
     let deleted_runtime_audio_directory = remove_decrypted_runtime_audio_directory(&data_dir)?;
 
     let recordings_with_audio = {
@@ -5005,6 +5030,7 @@ pub fn spawn_storage_retention_maintenance(
     state: Arc<AppState>,
     handle: crate::sidecar_handle::SidecarHandle,
 ) {
+    dictation_checkpoint::spawn_dictation_recovery_expiry();
     let compression_state = Arc::clone(&state);
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(60));
@@ -5130,6 +5156,42 @@ async fn reconcile_hands_free_monitor(
         silero_model_path,
     ) {
         tracing::warn!("Failed to start hands-free idle monitor: {}", error);
+    }
+}
+
+/// Spaces out the 2 s hands-free poll when reopening the microphone does not
+/// stick, so a failing input is not opened over and over.
+pub(crate) struct HandsFreeRetry {
+    last: Option<std::time::Instant>,
+    delay: Duration,
+}
+
+impl HandsFreeRetry {
+    const FIRST: Duration = Duration::from_secs(2);
+    const LONGEST: Duration = Duration::from_secs(60);
+
+    pub(crate) const fn new() -> Self {
+        Self {
+            last: None,
+            delay: Self::FIRST,
+        }
+    }
+
+    pub(crate) fn allow(&mut self, now: std::time::Instant) -> bool {
+        if let Some(last) = self.last {
+            let since = now.saturating_duration_since(last);
+            if since < self.delay {
+                return false;
+            }
+            // Needing another reopen soon after the last one means it did not hold.
+            self.delay = if since < self.delay + Duration::from_secs(10) {
+                (self.delay * 2).min(Self::LONGEST)
+            } else {
+                Self::FIRST
+            };
+        }
+        self.last = Some(now);
+        true
     }
 }
 

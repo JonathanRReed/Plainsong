@@ -412,9 +412,9 @@ pub async fn dispatch_command(
                 expected_session_id,
                 stop_gesture_epoch_ms,
             )
-            .await?;
+            .await;
             reconcile_hands_free_monitor(state.as_ref(), handle).await;
-            Ok(serde_json::json!({ "text": result }))
+            Ok(serde_json::json!({ "text": result? }))
         }
         "force_stop_dictation" => {
             let expected_session_id = params.get("sessionId").and_then(|value| value.as_u64());
@@ -465,6 +465,30 @@ pub async fn dispatch_command(
             handle.window_command("hide-dictation-overlay", &serde_json::Value::Null);
             reconcile_hands_free_monitor(state.as_ref(), handle).await;
             Ok(serde_json::json!({ "text": "" }))
+        }
+        "refresh_hands_free_input" => {
+            let reopen = params.get("reopen").and_then(|value| value.as_bool()) == Some(true);
+            let (needs_reconcile, was_active) = {
+                let mut audio = state.audio_capture.lock().await;
+                let active = audio.is_hands_free_monitor_active();
+                (audio.hands_free_input_needs_reconcile(reopen), active)
+            };
+            static RETRY: std::sync::Mutex<HandsFreeRetry> =
+                std::sync::Mutex::new(HandsFreeRetry::new());
+            let allowed = {
+                let mut retry = RETRY
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                // A healthy monitor that must move (new device) reopens at once.
+                if reopen || (needs_reconcile && was_active) {
+                    *retry = HandsFreeRetry::new();
+                }
+                needs_reconcile && retry.allow(std::time::Instant::now())
+            };
+            if allowed {
+                reconcile_hands_free_monitor(state.as_ref(), handle).await;
+            }
+            Ok(serde_json::Value::Null)
         }
         "get_dictation_audio_level" => {
             let audio = state.audio_capture.lock().await;
@@ -2649,7 +2673,21 @@ pub async fn dispatch_command(
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_string);
             let handle_clone = handle.clone();
+            let download = Arc::new(
+                state
+                    .asr_manager
+                    .begin_download(provider_type, model_id.as_deref())
+                    .await,
+            );
+            handle.emit_event(
+                "readiness-invalidated",
+                serde_json::json!({
+                    "reason": "asr-download-started", "providerType": provider_type
+                }),
+            );
+            let reported = Arc::clone(&download);
             let cb: Box<dyn Fn(f32) + Send + Sync> = Box::new(move |progress| {
+                reported.report(progress);
                 handle_clone.emit_event(
                     "asr-download-progress",
                     serde_json::json!([provider_type, progress]),
@@ -2659,6 +2697,7 @@ pub async fn dispatch_command(
                 .asr_manager
                 .download_models(provider_type, model_id.as_deref(), cb)
                 .await;
+            drop(download);
             // Progress can reach 100 before provider readiness is invalidated.
             // This signal follows the authoritative cache update, including failures.
             handle.emit_event(
@@ -5263,6 +5302,28 @@ pub async fn dispatch_command(
             }
             Ok(serde_json::json!({ "held": true, "sessionId": session_id }))
         }
+        "release_dictation_overlay_review" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|session_id| *session_id > 0)
+                .ok_or_else(|| "sessionId must be a positive integer".to_string())?;
+            let released = state
+                .dictation_overlay_state
+                .lock()
+                .map(|mut overlay| release_dictation_overlay_review(&mut overlay, session_id))
+                .map_err(|_| "Could not access the dictation result".to_string())?;
+            if let Some(delay_ms) = released {
+                schedule_dictation_overlay_idle_reset(
+                    state.as_ref(),
+                    handle,
+                    session_id,
+                    "review-released",
+                    delay_ms,
+                );
+            }
+            Ok(serde_json::json!({ "released": released.is_some(), "sessionId": session_id }))
+        }
         "dismiss_dictation_overlay" => {
             // Dismissal hides the HUD; it does not stop capture. Reporting it
             // as phase "idle" made Electron mirror an idle phase while the
@@ -6103,6 +6164,15 @@ mod dictation_start_error_race_tests {
                 assert_eq!(phases.last().map(String::as_str), Some("preparing"));
             }
         });
+    }
+
+    #[test]
+    fn dictation_stop_reconciles_hands_free_before_propagating_failure() {
+        const SOURCE: &str = include_str!("dispatch.rs");
+        let (_, stop) = SOURCE.split_once("\"stop_dictation\" => {").unwrap();
+        let (stop, _) = stop.split_once("\"force_stop_dictation\" => {").unwrap();
+        let (completion, _) = stop.split_once("reconcile_hands_free_monitor(").unwrap();
+        assert!(!completion.contains(".await?"));
     }
 
     #[test]

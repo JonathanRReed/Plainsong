@@ -229,6 +229,52 @@ describe("IpcBridge shutdown lifecycle", () => {
     bridge.shutdown();
   });
 
+  it.each([true, false])("restarts a dead sidecar after cancelling quit (existing backoff: %s)", async (exitedBeforeQuit) => {
+    const { IpcBridge } = await import("../../electron/ipc-bridge");
+    const child = fakeChildProcess();
+    const replacement = fakeChildProcess();
+    const spawnMock = vi.fn().mockReturnValueOnce(child).mockReturnValue(replacement);
+    replyToSidecarRequests(replacement, () => ({ result: "started" }));
+    const bridge = new IpcBridge("/tmp/plainsong-sidecar", spawnMock);
+    bridge.start();
+    if (exitedBeforeQuit) child.emit("exit", 1, null);
+    bridge.setQuitPending(true);
+    if (!exitedBeforeQuit) child.emit("exit", 1, null);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(spawnMock).toHaveBeenCalledTimes(1);
+    bridge.setQuitPending(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(spawnMock).toHaveBeenCalledTimes(2);
+    await expect(bridge.invokeSidecar("start_dictation", {})).resolves.toBe("started");
+    bridge.shutdown();
+  });
+
+  it("lets the user retry after exhausting automatic restarts without starting duplicates", async () => {
+    const { IpcBridge } = await import("../../electron/ipc-bridge");
+    const children: FakeChild[] = [];
+    const spawnMock = vi.fn(() => {
+      const child = fakeChildProcess();
+      children.push(child);
+      return child;
+    });
+    const bridge = new IpcBridge("/tmp/plainsong-sidecar", spawnMock as unknown as typeof import("node:child_process").spawn);
+    bridge.start();
+    for (const delay of [1_000, 2_000, 4_000, 8_000, 16_000, 60_000]) {
+      children.at(-1)!.emit("exit", 1, null);
+      await vi.advanceTimersByTimeAsync(delay);
+    }
+
+    expect(spawnMock).toHaveBeenCalledTimes(6);
+    expect(bridge.retryAfterFailure()).toBe(true);
+    expect(bridge.retryAfterFailure()).toBe(false);
+    expect(spawnMock).toHaveBeenCalledTimes(7);
+    children.at(-1)!.emit("exit", 1, null);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(spawnMock).toHaveBeenCalledTimes(8);
+    bridge.shutdown();
+  });
+
   it("injects trusted relay credentials without forwarding ambient relay or OAuth keys", async () => {
     const { IpcBridge } = await import("../../electron/ipc-bridge");
     const { buildSidecarEnv } = await import("../../electron/sidecar-env");
