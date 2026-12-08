@@ -9447,7 +9447,7 @@ export function RecordingsView() {
                     {/* The label and caption come from the stream itself, so
                         they say how far behind the preview actually is. Nothing
                         here may read as a live caption. */}
-                    <p className="section-heading text-gold-text">{previewDelay.label}</p>
+                    <p className="section-heading">{previewDelay.label}</p>
                     <p className="mb-2 mt-2 text-sm text-muted-foreground">
                       {previewDelay.caption}
                     </p>

@@ -329,6 +329,30 @@ describe("control boundaries", () => {
   });
 });
 
+describe("one metallic mark per view", () => {
+  const files = sourceFiles("src");
+
+  it("keeps the leaf gradient to the wordmark and the transcript versal", () => {
+    // State diamonds repeat all over a view, so they are flat gold.
+    const rules = [...css.matchAll(/\n\s*\.([\w-]+)[^{}]*\{[^}]*var\(--gold-leaf\)/g)].map((m) => m[1]);
+    expect(rules).toEqual(["gilt-text"]);
+    expect(files.filter((file) => !file.endsWith(".css") && read(file).includes("var(--gold-leaf)")))
+      .toEqual(["src/components/transcript-viewer.tsx"]);
+    expect(
+      files.flatMap((file) =>
+        file.endsWith(".css") ? [] : [...read(file).matchAll(/"[^"\n]*\bgilt-text\b[^"\n]*"/g)].map(() => file),
+      ),
+    ).toEqual(["src/components/sidebar.tsx"]);
+  });
+
+  it("sets headings in ink", () => {
+    const gold = literals()
+      .filter(({ text }) => /\b(section-heading|font-serif)\b/.test(text) && /\btext-gold/.test(text))
+      .map(({ file, text }) => `${file}: ${text}`);
+    expect(gold).toEqual([]);
+  });
+});
+
 describe("V5: voice glow", () => {
   afterEach(() => document.documentElement.removeAttribute("style"));
 

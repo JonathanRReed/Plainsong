@@ -508,7 +508,7 @@
     border-radius: 1px;
   }
   .neume-lit {
-    background: var(--gold-leaf);
+    background: var(--brand-warm);
     box-shadow: 0 0 0 0.5px color-mix(in oklab, var(--bole) 60%, transparent);
   }
   .neume-hollow {

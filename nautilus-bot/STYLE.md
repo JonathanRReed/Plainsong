@@ -36,7 +36,7 @@ One coherent OKLCH system. **Dark (Bole) is the default; light is vellum.** Both
 | on gold | `19% .035 55` | primary-foreground |
 | vermilion | wash `23.5% .072 32` · mark `64.5% .195 31` · text `79% .118 42` | rust-wash · brand-rust, destructive (fills and glyphs only) · brand-rust-text, destructive-text |
 
-Depth comes from the lightness steps and a faint top edge, not extra hairlines. One metallic mark per view; plain counts and headings are ink.
+Depth comes from the lightness steps and a faint top edge, not extra hairlines. One metallic mark per view; plain counts and headings are ink. The leaf gradient belongs to the sidebar versal "P" and the opening versal of a transcript; state diamonds are flat gold.
 
 ### Brand tokens
 | Token | Role |
@@ -55,6 +55,7 @@ Depth comes from the lightness steps and a faint top edge, not extra hairlines. 
 | `--gold-ambient` | quieted bronze for *secondary* gold (staff rules, baseline neumes) |
 | `--gold-leaf` | gradient with a hard value-break — reflective leaf, for gilded glyphs via `background-clip:text` (never behind a button label) |
 | `--bole` | bronze under-edge so gilt sits *on* the vellum |
+| `--control-edge` | the border of every field, 3:1 on every surface (secondary ink, faded) |
 | `--ring` | gold focus ring — always full opacity, 3:1 on every surface |
 | `--voice-glow-*` / `--waveform-glow` | hex/rgba mirrors of the golds for canvas effects that cannot read OKLCH |
 
@@ -86,7 +87,7 @@ One of those words survives as a **component variant name**: `<Button variant="a
 
 **Section heading** — the default label for a card/section inside a view: sentence case, `font-sans font-semibold`, no tracking, no uppercase (`.section-heading` utility). Reach for a `.rubric`-style eyebrow only at the true page level; everywhere else, a plain bold sentence-case label plus a one-line muted description does the job without shouting.
 
-**Type-scale floor** — `text-xs` (12px) is for keycaps, timestamps, and true metadata only. Control labels, descriptions, and body copy inside a card use `text-sm` (14px) minimum; that includes the small print under a toggle or the caption line in a status chip. If you're tempted to reach for `text-xs` for anything a user reads as a sentence, use `text-sm`.
+**Type-scale floor** — `text-xs` (12px) is for keycaps, timestamps, and true metadata only. Control labels, descriptions, and body copy inside a card use `text-sm` (14px); a dense chip, rail or inline row may drop to `text-[13px]`, never lower (`src/__tests__/type-floor.test.ts`); that includes the small print under a toggle or the caption line in a status chip. If you're tempted to reach for `text-xs` for anything a user reads as a sentence, use `text-sm`.
 
 **Versals/drop-caps** — a Newsreader letter gilded via `.gilt-text`. It is the **real first letter of real text** — never `aria-hidden`, never content-replacement — so screen readers still read the whole word.
 
@@ -103,7 +104,7 @@ Radius is `0.375rem` (`--radius`). Small and restrained — this is paper, not a
 A small, disciplined vocabulary. Use these names — they are the brand lexicon.
 
 - **The versal "P"** — the gilded illuminated capital; the canonical mark (tab icon, masthead, OG). In-app: the sidebar wordmark's "P" may be gilded with `.gilt-text`.
-- **Neumes** — gold diamonds (a rotated square). They are *notation* and the app's **state glyphs**. Utilities: `.neume` (ambient bronze), `.neume-lit` (filled `--gold-leaf` = set down / local / on), `.neume-hollow` (outline = optional / not-yet / cloud), `.neume-rust` (rust). **Replace stoplight dots and pass/fail check/cross icon pairs with neumes** where a small state glyph is wanted.
+- **Neumes** — gold diamonds (a rotated square). They are *notation* and the app's **state glyphs**. Utilities: `.neume` (ambient bronze), `.neume-lit` (filled flat gold = set down / local / on), `.neume-hollow` (outline = optional / not-yet / cloud), `.neume-rust` (rust). **Replace stoplight dots and pass/fail check/cross icon pairs with neumes** where a small state glyph is wanted.
 - **The chant staff** — faint gold rules reserved for bounded waveform and signature surfaces; the live waveform resolves into gold neumes (`voice → notation → written record`). Do not repeat staff rules across navigation or general application chrome.
 - **Rubrication** — rust opening labels & numerals (`.rubric`).
 - **Gilt as a material** — `.gilt-text` (gold-leaf clipped to text + bole under-edge), `.gilt-edge` (seated gold ring/halo). Reserve for earned marks.

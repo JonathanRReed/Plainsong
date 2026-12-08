@@ -209,8 +209,8 @@ export function MicrophoneStep({
             </>
           ) : heard ? (
             <>
-              <p className="flex items-center gap-2 font-serif text-lg font-semibold text-gold-text">
-                <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+              <p className="flex items-center gap-2 font-serif text-lg font-semibold text-foreground">
+                <CheckCircle2 className="h-5 w-5 text-gold-text" aria-hidden="true" />
                 We hear you
               </p>
               <p className="mt-1 text-sm text-muted-foreground">
