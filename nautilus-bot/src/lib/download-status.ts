@@ -67,6 +67,10 @@ export function normalizeDownloadStatus(status: DownloadStatus | unknown): Norma
     return { kind: "not_downloaded" };
   }
 
+  if ("downloading" in status) {
+    return { kind: "downloading", progress: toProgress(status.downloading) };
+  }
+
   if ("Downloading" in status) {
     const downloading = status.Downloading;
     if (isRecord(downloading)) {

@@ -12,6 +12,7 @@ import {
 import { AsrProviderManager } from "@/components/asr-provider-manager";
 import {
   settingsErrorMessage,
+  isRefusedShortcutError,
   settingsSaveErrorMessage,
 } from "@/components/settings/settings-error-message";
 import {
@@ -144,10 +145,11 @@ import type {
 import type { AsrProviderInfo } from "@/types";
 import type { Settings } from "@/types/settings";
 import { applyThemeScheme, normalizeThemeScheme } from "@/lib/theme-schemes";
+import { describeModelDownloadError } from "@/lib/model-download-error";
 import {
   defaultDictationShortcut,
   formatShortcutForDisplay,
-  normalizeShortcut,
+  formatShortcutFromKeyboardEvent,
 } from "@/lib/shortcuts";
 import {
   probeDictationAiLane,
@@ -246,22 +248,6 @@ const SHORTCUT_FIELD_CONFIG: Array<{
   { key: "recopyLastDictation", label: "Copy last result" },
   { key: "openWindow", label: "Open window" },
 ];
-
-// Base characters for punctuation keys, keyed by KeyboardEvent.code, so a
-// captured shortcut stores the unshifted key the OS-level matchers expect.
-const SHORTCUT_PUNCTUATION_BY_CODE: Record<string, string> = {
-  Backquote: "`",
-  Backslash: "\\",
-  BracketLeft: "[",
-  BracketRight: "]",
-  Comma: ",",
-  Equal: "=",
-  Minus: "-",
-  Period: ".",
-  Quote: "'",
-  Semicolon: ";",
-  Slash: "/",
-};
 
 const SETTINGS_SAVE_DEBOUNCE_MS = 350;
 const SETTINGS_SECONDARY_LOAD_TIMEOUT_MS = 2500;
@@ -423,10 +409,9 @@ type RecordingEncryptionSummary = {
 /**
  * Describe what is actually encrypted on disk.
  *
- * Encryption happens in the vault migration, which rewrites existing files;
- * capture always writes a plain WAV. So a vault that was initialized once does
- * not make everything recorded since encrypted, and a bare "Encrypted at rest"
- * claim would be contradicted by the bytes.
+ * With a vault set up, audio is encrypted as it is finalized, but a vault that
+ * was locked at that moment leaves a plain file behind, so a bare "Encrypted
+ * at rest" claim could still be contradicted by the bytes.
  */
 function describeRecordingEncryption(
   status: SecurityStatus | null,
@@ -446,8 +431,8 @@ function describeRecordingEncryption(
     return {
       chip: "No recordings",
       description: status.vaultInitialized
-        ? "The vault is set up, but new recordings are written unencrypted until you migrate again."
-        : "Nothing is stored yet. Use “Migrate to Encrypted Storage” below to encrypt recordings.",
+        ? "The vault is set up. New recordings are encrypted as they finish, as long as the vault is unlocked."
+        : "Nothing is stored yet. Choose “Encrypt what is on disk now” below to set up the vault.",
       allEncrypted: false,
     };
   }
@@ -456,7 +441,7 @@ function describeRecordingEncryption(
     return {
       chip: `${encrypted} of ${stored} encrypted`,
       description:
-        "Every stored recording is encrypted. New recordings are written unencrypted until you migrate again.",
+        "Every stored recording is encrypted. New recordings are encrypted as they finish, as long as the vault is unlocked.",
       allEncrypted: true,
     };
   }
@@ -465,7 +450,7 @@ function describeRecordingEncryption(
     return {
       chip: `0 of ${stored} encrypted`,
       description:
-        "No stored recording is encrypted. Use “Migrate to Encrypted Storage” below to encrypt them.",
+        "No stored recording is encrypted. Choose “Encrypt what is on disk now” below to encrypt them.",
       allEncrypted: false,
     };
   }
@@ -473,9 +458,24 @@ function describeRecordingEncryption(
   return {
     chip: `${encrypted} of ${stored} encrypted`,
     description:
-      "Recordings made since the last migration are still plaintext. Migrate again to encrypt them.",
+      "Some recordings are still plaintext. Choose “Encrypt what is on disk now” below to encrypt them.",
     allEncrypted: false,
   };
+}
+
+/** What someone with access to the upload folder could read in a full backup. */
+function describeFullBackupExposure(status: SecurityStatus | null): string {
+  if (!status) {
+    return "A full backup can include readable transcripts and recordings.";
+  }
+  const plainRecordings =
+    status.recordingsEncryptedCount < status.recordingsStoredCount;
+  if (!status.databaseEncrypted) {
+    return `A full backup is not encrypted: anyone who can open that folder can read its transcripts${plainRecordings ? " and play its recordings" : ""}.`;
+  }
+  return plainRecordings
+    ? "Some recordings are not encrypted: anyone who can open that folder can play them."
+    : "";
 }
 
 /**
@@ -595,6 +595,12 @@ export function SettingsView() {
   // Key Manager never has to rewrite the analysis provider just to stay accurate.
   const [keyManagerHasApiKey, setKeyManagerHasApiKey] = useState(false);
   const [savingApiKey, setSavingApiKey] = useState(false);
+  // What the last model list request said about a service's key, when it
+  // failed. A stored key is not the same as a working one.
+  const [keyProblem, setKeyProblem] = useState<{
+    provider: string;
+    message: string;
+  } | null>(null);
   const [backupConfig, setBackupConfig] = useState<BackupConfig | null>(null);
   const [backupConfigLoading, setBackupConfigLoading] = useState(false);
   const [backups, setBackups] = useState<BackupInfo[]>([]);
@@ -823,13 +829,32 @@ export function SettingsView() {
           } catch (e) {
             // Other callbacks can enqueue while the native write is awaited.
             const pending = saveSchedulerRef.current.pending;
+            const refusedShortcut = isRefusedShortcutError(e);
+            const retained = refusedShortcut
+              ? {
+                  ...queued.patch,
+                  operations: queued.patch.operations.filter(
+                    (operation) => operation.path[0] !== "shortcuts",
+                  ),
+                }
+              : queued.patch;
             if (pending) {
-              pending.patch = mergeSettingsPatches(queued.patch, pending.patch);
+              pending.patch = mergeSettingsPatches(retained, pending.patch);
             } else {
-              scheduler.failed = mergeSettingsPatches(scheduler.failed, queued.patch);
+              scheduler.failed = mergeSettingsPatches(scheduler.failed, retained);
             }
             queued.waiters.forEach(({ reject }) => reject(e));
             if (mountedRef.current) {
+              const persisted = persistedSettingsRef.current;
+              if (refusedShortcut && persisted) {
+                const draft = applySettingsPatch(
+                  persisted,
+                  pending ? pending.patch : scheduler.failed,
+                );
+                latestSettingsRef.current = draft;
+                setDraftSettings(draft);
+                if (pending) pending.settings = draft;
+              }
               setSettingsSaveError(settingsSaveErrorMessage(e));
             }
           } finally {
@@ -950,50 +975,6 @@ export function SettingsView() {
     }
   }, []);
 
-  const formatShortcutFromKeyboardEvent = useCallback(
-    (event: KeyboardEvent<HTMLInputElement>) => {
-      const parts: string[] = [];
-      if (event.metaKey) parts.push("Cmd");
-      if (event.ctrlKey) parts.push("Ctrl");
-      if (event.altKey) parts.push("Alt");
-      if (event.shiftKey) parts.push("Shift");
-
-      const key = event.key;
-      if (["Meta", "Control", "Alt", "Shift"].includes(key)) {
-        return null;
-      }
-      if (parts.length === 0) {
-        return null;
-      }
-
-      // Prefer the layout-position `event.code` for the main key: `event.key`
-      // is the composed character, so Cmd+Alt+D would store "Cmd+Alt+∂" and
-      // Shift+2 would store "@" — tokens both the Electron accelerator
-      // conversion and the native macOS helper reject or mis-handle.
-      const code = event.code;
-      let mainKey = "";
-      if (/^Key[A-Z]$/.test(code)) {
-        mainKey = code.slice(3);
-      } else if (/^Digit[0-9]$/.test(code)) {
-        mainKey = code.slice(5);
-      } else if (code in SHORTCUT_PUNCTUATION_BY_CODE) {
-        mainKey = SHORTCUT_PUNCTUATION_BY_CODE[code];
-      } else if (key === " " || code === "Space") {
-        mainKey = "Space";
-      } else if (key.length === 1) {
-        mainKey = key.toUpperCase();
-      } else {
-        const normalized = key.startsWith("Arrow")
-          ? key.replace("Arrow", "")
-          : key;
-        mainKey = normalized.charAt(0).toUpperCase() + normalized.slice(1);
-      }
-
-      return normalizeShortcut([...parts, mainKey].join("+"));
-    },
-    [],
-  );
-
   const handleShortcutKeyDown = useCallback(
     (field: ShortcutFieldKey) => (event: KeyboardEvent<HTMLInputElement>) => {
       if (event.key === "Tab") {
@@ -1031,7 +1012,6 @@ export function SettingsView() {
     },
     [
       flushPendingSettingsSave,
-      formatShortcutFromKeyboardEvent,
       queueSettingsSave,
       settings,
     ],
@@ -1503,6 +1483,7 @@ export function SettingsView() {
       return [];
     }
     setModelsLoading(true);
+    setKeyProblem((current) => (current?.provider === providerName ? null : current));
     try {
       switch (providerName) {
         case CHATGPT_PLAN_PROVIDER: {
@@ -1553,6 +1534,20 @@ export function SettingsView() {
       }
     } catch (e) {
       console.error(`Failed to refresh models for ${providerName}:`, e);
+      if (
+        isRemoteAnalysisProvider(providerName) &&
+        providerName !== CHATGPT_PLAN_PROVIDER
+      ) {
+        const service = describeAnalysisDestination(providerName);
+        const refused = /\b40[13]\b|unauthorized|api key not valid|invalid.{0,12}api.?key/i
+          .test(e instanceof Error ? e.message : String(e));
+        setKeyProblem({
+          provider: providerName,
+          message: refused
+            ? `${service} didn't accept this key. Check it, then save it again.`
+            : `Saved, but Plainsong couldn't check it with ${service}. Check your connection, then refresh the model list.`,
+        });
+      }
     } finally {
       setModelsLoading(false);
     }
@@ -2699,8 +2694,9 @@ export function SettingsView() {
                 <div className="mt-2 flex items-start gap-2 rounded-md border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
-                    Same keys as {conflict.conflictsWith} — only one of them
-                    will work.
+                    {conflict.refused
+                      ? "macOS didn't accept this shortcut. Another app may be using it. Pick a different one."
+                      : `Same keys as ${conflict.conflictsWith} — only one of them will work.`}
                   </span>
                 </div>
               )}
@@ -3582,11 +3578,7 @@ export function SettingsView() {
                     const models = await listDiarizationModels();
                     setDiarizationModels(models);
                   } catch (e) {
-                    const msg = settingsErrorMessage(
-                      e,
-                      "Plainsong could not download the model.",
-                    );
-                    setError(`Download failed: ${msg}`);
+                    setError(`Download failed: ${describeModelDownloadError(e)}`);
                   } finally {
                     setDiarizationDownloading(false);
                   }
@@ -4066,9 +4058,11 @@ export function SettingsView() {
             id="provider-api-key"
             type="password"
             placeholder={
-              keyManagerHasApiKey
-                ? "A key is saved — type a new one to replace it"
-                : "Paste the key here"
+              keyProblem?.provider === provider && keyManagerHasApiKey
+                ? "Type a key to replace the saved one"
+                : keyManagerHasApiKey
+                  ? "A key is saved — type a new one to replace it"
+                  : "Paste the key here"
             }
             value={apiKey}
             onChange={(e: ChangeEvent<HTMLInputElement>) =>
@@ -4133,6 +4127,7 @@ export function SettingsView() {
                 try {
                   await clearProviderSecret(provider);
                   setApiKey("");
+                  setKeyProblem(null);
                   setKeyManagerHasApiKey(false);
                   if (provider === settings.privacy.meetingsAi.provider) {
                     setHasApiKey(false);
@@ -4149,13 +4144,18 @@ export function SettingsView() {
             >
               Remove key
             </Button>
-            {keyManagerHasApiKey && (
+            {keyManagerHasApiKey && keyProblem?.provider !== provider && (
               <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
                 <span aria-hidden="true" className="neume neume-lit" />
                 Saved in the keychain
               </span>
             )}
           </div>
+          {keyManagerHasApiKey && keyProblem?.provider === provider ? (
+            <p role="alert" className="text-sm text-rust">
+              {keyProblem.message}
+            </p>
+          ) : null}
         </div>
         <SettingsMore settingId="cloud-check" label="Check cloud setup" hint="Names whatever a cloud summary is missing">
           <div className="space-y-2 py-3">
@@ -4183,6 +4183,8 @@ export function SettingsView() {
                       checks.push(
                         `No key saved for ${describeAnalysisDestination(settings.privacy.meetingsAi.provider)}.`,
                       );
+                    } else if (keyProblem?.provider === settings.privacy.meetingsAi.provider) {
+                      checks.push(keyProblem.message);
                     }
                   }
                   if (checks.length === 0) {
@@ -4577,7 +4579,9 @@ export function SettingsView() {
                               await saveBackupConfig(backupConfig);
                               const info = await createBackupDefault();
                               setBackupStatus(
-                                `Backup created: ${info.id}`,
+                                securityStatus?.databaseEncrypted
+                                  ? `Backup saved as ${info.id}, but this version of Plainsong cannot restore it, because your database is encrypted.`
+                                  : `Backup created: ${info.id}`,
                               );
                               await refreshBackups();
                             } catch (e) {
@@ -4874,7 +4878,7 @@ export function SettingsView() {
                       </SettingsRow>
                       <SettingsRow
                         label="Upload"
-                        description="Sends the latest backup or snapshot to the destination above."
+                        description={`Sends the latest backup or snapshot to the destination above. ${describeFullBackupExposure(securityStatus)}`.trim()}
                         control={
                           <>
                             <Button
@@ -5088,10 +5092,8 @@ export function SettingsView() {
             )}
           </div>
         </SettingsMore>
-        {/* The vault-initialized bit only says a migration once ran.
-            Capture writes a plain WAV either way, so report the count of
-            files that are actually encrypted and say plainly that new
-            recordings are not. */}
+        {/* The vault-initialized bit does not say every file is encrypted,
+            so report the count of files that actually are. */}
         <SettingsMore
           settingId="encryption"
           label="Encryption"
@@ -5105,10 +5107,10 @@ export function SettingsView() {
               id="vault-password-description"
               className="text-sm leading-5 text-muted-foreground"
             >
-              The vault encrypts recordings already saved on this Mac. Enter its
-              password to unlock it, or to encrypt what is on disk now. New
-              recordings are written unencrypted either way, and there is no
-              recovery if you lose the password.
+              The vault encrypts recordings saved on this Mac, including new ones
+              as they finish. Enter its password to unlock it, or to encrypt
+              what is on disk now. There is no recovery if you lose the
+              password.
             </p>
             <Label htmlFor="vault-password">Password</Label>
             <Input
@@ -5417,11 +5419,7 @@ export function SettingsView() {
                               },
                             });
                           } catch (e) {
-                            const msg = settingsErrorMessage(
-                              e,
-                              "Plainsong could not download the model.",
-                            );
-                            setError(`Download failed: ${msg}`);
+                            setError(`Download failed: ${describeModelDownloadError(e)}`);
                           } finally {
                             setSileroVadDownloading(false);
                           }

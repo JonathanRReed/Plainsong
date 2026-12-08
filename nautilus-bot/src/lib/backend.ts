@@ -1630,6 +1630,7 @@ export interface ShortcutConflict {
   shortcut: string;
   conflictsWith: string;
   conflictsWithField: ShortcutFieldKey;
+  refused?: boolean;
 }
 
 export interface ShortcutConflictStatus {

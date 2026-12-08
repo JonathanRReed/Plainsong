@@ -27,6 +27,16 @@ export function settingsErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+// The sentences the engine refuses a shortcut with (`validate_dictation_bindings`
+// in rust-sidecar/src/settings.rs). Resending the same change can only fail
+// again, so it is dropped rather than kept for retry.
+const SHORTCUT_REFUSAL =
+  /dictation bindings?\b|key binding needs|must be used on their own|more than one non-modifier key|cannot be a trigger on its own|would fire on ordinary typing|is reserved by macOS|cannot be bound/i;
+
+export function isRefusedShortcutError(error: unknown): boolean {
+  return error instanceof Error && SHORTCUT_REFUSAL.test(error.message);
+}
+
 const SETTINGS_WRITE_FAILURE = /^Failed to (?:create settings directory|create temp settings file|write temp settings file|sync temp settings file|commit settings file)(?::|$)/;
 
 export function settingsSaveErrorMessage(error: unknown): string {

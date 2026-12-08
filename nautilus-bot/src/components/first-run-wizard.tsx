@@ -76,6 +76,7 @@ import {
 import {
   defaultDictationShortcut,
   formatShortcutForDisplay,
+  formatShortcutFromKeyboardEvent,
   normalizeShortcut,
 } from "@/lib/shortcuts";
 import {
@@ -475,30 +476,6 @@ export function dictationShortcutConflictMessage(
   return `${toggleDictation} conflicts with ${owner}. Choose a different dictation shortcut.`;
 }
 
-function formatShortcutFromKeyboardEvent(event: KeyboardEvent<HTMLInputElement>) {
-  const parts: string[] = [];
-  if (event.metaKey) parts.push("Cmd");
-  if (event.ctrlKey) parts.push("Ctrl");
-  if (event.altKey) parts.push("Alt");
-  if (event.shiftKey) parts.push("Shift");
-
-  const key = event.key;
-  if (["Meta", "Control", "Alt", "Shift"].includes(key) || parts.length === 0) {
-    return null;
-  }
-
-  let mainKey = "";
-  if (key === " ") {
-    mainKey = "Space";
-  } else if (key.length === 1) {
-    mainKey = key.toUpperCase();
-  } else {
-    const normalized = key.startsWith("Arrow") ? key.replace("Arrow", "") : key;
-    mainKey = normalized.charAt(0).toUpperCase() + normalized.slice(1);
-  }
-  return [...parts, mainKey].join("+");
-}
-
 /**
  * The meeting model, named the way the model pickers name it: the plain model
  * name for a model on this Mac, and the service beside it for a cloud one.
@@ -693,6 +670,10 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
   // step they actually saw (Ready can be reached straight from the shortcut
   // step when meetings are skipped).
   const [stepHistory, setStepHistory] = useState<Step[]>([]);
+  // A download can outlive the step that started it, so the code that resumes
+  // after one reads where the reader is now.
+  const currentStepRef = useRef(step);
+  currentStepRef.current = step;
   const goToStep = (next: Step) => {
     setStepHistory((history) => [...history, step]);
     setStep(next);
@@ -1659,6 +1640,9 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
       setScratchError(null);
       setScratchMemoryRefused(false);
     }).then(retain);
+    void listen<{ nativeShortcutAvailable: boolean }>("dictation-shortcut-capability-changed", ({ payload }) => {
+      if (!disposed) setHoldToTalkAvailable(payload.nativeShortcutAvailable);
+    }).then(retain).catch(() => {});
     return () => {
       disposed = true;
       scratchSessionRef.current = null;
@@ -2186,6 +2170,9 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
           return;
         }
       }
+      if (currentStepRef.current !== step) {
+        return;
+      }
       if (memoryRefusedRouteId !== null) {
         setMemoryRefusedRouteId(null);
         goToStep("try-dictation");
@@ -2223,7 +2210,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
       setMeetingsSkipped(false);
       if (meetingTargetReady === false) {
         const fixed = await startMeetingModelDownload();
-        if (!fixed) {
+        if (!fixed || currentStepRef.current !== step) {
           return;
         }
       }
@@ -2232,7 +2219,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
       // why; the next press continues without speaker labels.
       if (speakerModelNeeded && speakerModelState !== "error") {
         const fetched = await startSpeakerModelDownload();
-        if (!fetched) {
+        if (!fetched || currentStepRef.current !== step) {
           return;
         }
       }
@@ -2274,9 +2261,8 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
 
   const previousStep = stepHistory.length > 0 ? stepHistory[stepHistory.length - 1] : null;
   // Back waits for anything this step is in the middle of: a practice
-  // dictation, a save, or a download this step started and shows. A speech
-  // model download that began earlier keeps running and is shown again on
-  // the model step.
+  // dictation, a save, or a download this step started and shows. A download
+  // that began on an earlier step keeps running and is shown again there.
   const backDisabled =
     saveBusy ||
     permissionRequestBusy ||
@@ -2284,10 +2270,10 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
     scratchState === "starting" ||
     scratchState === "listening" ||
     scratchState === "transcribing" ||
-    pairedMeetingState === "downloading" ||
-    meetingModelState === "downloading" ||
-    speakerModelState === "downloading" ||
-    (step === "dictation-model" && modelState === "downloading");
+    (step === "meeting-setup" &&
+      (meetingModelState === "downloading" || speakerModelState === "downloading")) ||
+    (step === "dictation-model" &&
+      (modelState === "downloading" || pairedMeetingState === "downloading"));
   const goBack = () => {
     if (previousStep === null || backDisabled) {
       return;
@@ -2298,8 +2284,12 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
     setStep(previousStep);
   };
 
+  const speechStepDownloading =
+    modelState === "downloading" || pairedMeetingState === "downloading";
   const skipModelDownload = () => {
-    setModelSkipped(true);
+    if (!speechStepDownloading) {
+      setModelSkipped(true);
+    }
     const nextIndex = steps.indexOf(step) + 1;
     if (nextIndex < steps.length) {
       goToStep(steps[nextIndex]);
@@ -2544,6 +2534,10 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
                 onOpenAccessibilitySettings={() =>
                   void openAccessibilitySettingsFromWizard()
                 }
+                onRequestPermissions={() => void requestPermissionsNow()}
+                permissionRequestBusy={permissionRequestBusy}
+                permissionRequestError={permissionRequestError}
+                permissionRequestStatus={permissionRequestStatus}
                 displayShortcut={displayShortcut}
                 onShortcutChange={setShortcutValue}
                 modeChoice={hotkeyModeChoice}
@@ -2719,6 +2713,11 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
                 modeChoice={hotkeyModeChoice}
                 nativeShortcutAvailable={holdToTalkAvailable === true}
                 saveError={saveError}
+                modelName={selectedRoute?.label ?? "Speech model"}
+                modelState={modelState}
+                modelPercent={downloadPercent}
+                modelError={modelError}
+                onRetryModel={() => void startModelDownload(selectedRouteId)}
               />
             ) : null}
 
@@ -2856,14 +2855,13 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
               // The last step has nothing left to skip, and meeting setup has
               // its own "Skip meetings" beside the main button.
               step === "ready" || step === "meeting-setup" ? null : step === "dictation-model" &&
-                modelState !== "done" ? (
+                (modelState !== "done" || speechStepDownloading) ? (
                 <Button
                   variant="ghost"
                   onClick={skipModelDownload}
                   className="text-muted-foreground"
-                  disabled={modelState === "downloading" || pairedMeetingState === "downloading"}
                 >
-                  Skip model download
+                  {speechStepDownloading ? "Continue while it downloads" : "Skip model download"}
                 </Button>
               ) : (
                 <Button
@@ -2894,11 +2892,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
               <Button
                 variant="outline"
                 onClick={() => skipMeetingSetup()}
-                disabled={
-                  meetingModelState === "downloading" ||
-                  speakerModelState === "downloading" ||
-                  saveBusy
-                }
+                disabled={saveBusy}
               >
                 Skip meetings
               </Button>
@@ -2934,13 +2928,10 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
                 (step === "dictation-model" && (modelSelectionHydration !== "ready" || selectedRoute === null)) ||
                 (step === "meeting-setup" &&
                   (meetingModelState === "downloading" || speakerModelState === "downloading")) ||
-                // Only block Continue for a download in progress while the
-                // user is still on a model surface they have to wait on. Ready
-                // never blocks: it is the last step and has no Skip, so a slow
-                // or failed download would otherwise hold the reader in the
-                // modal. The download carries on, and Dictation retries it.
-                (modelState === "downloading" &&
-                  (step === "dictation-model" || step === "try-dictation")) ||
+                // A download only holds Continue on the model step, which has
+                // its own way past it. Nowhere else: the reader is not made
+                // to sit in the modal while a large file arrives.
+                (modelState === "downloading" && step === "dictation-model") ||
                 (step === "dictation-model" && pairedMeetingState === "downloading") ||
                 meetingSetupLoading
               }
@@ -3439,6 +3430,10 @@ function UseEverywhereStep({
   permsLoading,
   onRefreshPermissions,
   onOpenAccessibilitySettings,
+  onRequestPermissions,
+  permissionRequestBusy,
+  permissionRequestError,
+  permissionRequestStatus,
   displayShortcut,
   nativeShortcutAvailable,
   onShortcutChange,
@@ -3453,6 +3448,10 @@ function UseEverywhereStep({
   permsLoading: boolean;
   onRefreshPermissions(): void;
   onOpenAccessibilitySettings(): void;
+  onRequestPermissions(): void;
+  permissionRequestBusy: boolean;
+  permissionRequestError: string | null;
+  permissionRequestStatus: string | null;
   displayShortcut: string;
   nativeShortcutAvailable: boolean;
   onShortcutChange(value: string): void;
@@ -3483,14 +3482,36 @@ function UseEverywhereStep({
             registerRef={() => {}}
           />
         ))}
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={onRefreshPermissions}
-          disabled={permsLoading}
-        >
-          Check again
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {perms?.accessibilityReady === true ? null : (
+            // Asking is what adds Plainsong to the Accessibility list. Opening
+            // System Settings alone can leave nothing there to switch on.
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={onRequestPermissions}
+              disabled={permissionRequestBusy}
+            >
+              Ask macOS for Accessibility
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={onRefreshPermissions}
+            disabled={permsLoading}
+          >
+            Check again
+          </Button>
+        </div>
+        {permissionRequestStatus || permissionRequestError ? (
+          <p
+            className={`text-sm ${permissionRequestError ? "text-destructive" : "text-muted-foreground"}`}
+            role={permissionRequestError ? "alert" : "status"}
+          >
+            {permissionRequestError ?? permissionRequestStatus}
+          </p>
+        ) : null}
       </div>
 
       <div className="space-y-4 border-t border-border pt-5">
@@ -4121,7 +4142,7 @@ function SpeechChoiceSection({
                 value={choice.route.routeId}
                 nativeButton
                 render={<button type="button" />}
-                className={`flex w-full items-baseline gap-3 px-3 py-2 text-left text-[13px] leading-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 ${
+                className={`flex w-full items-baseline gap-3 px-3 py-2 text-left text-[13px] leading-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
                   selected ? "bg-primary/10" : "hover:bg-muted/40"
                 }`}
               >
@@ -4428,12 +4449,22 @@ function HotkeyStep({
   onShortcutChange,
   modeChoice,
   saveError,
+  modelName,
+  modelState,
+  modelPercent,
+  modelError,
+  onRetryModel,
 }: {
   displayShortcut: string;
   nativeShortcutAvailable: boolean;
   onShortcutChange(value: string): void;
   modeChoice: ReactNode;
   saveError: string | null;
+  modelName: string;
+  modelState: "idle" | "downloading" | "done" | "error";
+  modelPercent: number | null;
+  modelError: string | null;
+  onRetryModel(): void;
 }) {
   return (
     <div className="space-y-5">
@@ -4450,6 +4481,25 @@ function HotkeyStep({
       />
 
       {modeChoice}
+
+      <ModelDownloadProgress name={modelName} active={modelState === "downloading"} value={modelPercent} className="h-2" />
+      {modelState === "downloading" ? (
+        <p className="text-sm text-muted-foreground">
+          Downloading {modelName}
+          {modelPercent === null ? "" : `: ${Math.round(modelPercent)}%`}. You can
+          finish now; dictation works once the download is done.
+        </p>
+      ) : null}
+      {modelState === "error" && modelError ? (
+        <div className="space-y-2">
+          <p className="text-sm text-destructive" role="alert">
+            The download didn&apos;t finish. {modelError}
+          </p>
+          <Button size="sm" variant="outline" onClick={onRetryModel}>
+            Retry download
+          </Button>
+        </div>
+      ) : null}
 
       {saveError ? (
         <p className="text-sm text-destructive" role="alert">

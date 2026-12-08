@@ -162,3 +162,36 @@ describe("AsrProviderManager Apple Speech permission", () => {
     );
   });
 });
+
+describe("AsrProviderManager model download", () => {
+  it("explains a failed download without the request text", async () => {
+    mocks.getSettings.mockResolvedValue(appleSettings);
+    mocks.getPermissionDiagnostics.mockResolvedValue({ notes: [] });
+    const whisper = {
+      providerType: "whisper", name: "Whisper", description: "Local",
+      isAvailable: false, inferenceEnabled: true, selectedModelId: "base.en",
+      modelOptions: [{ id: "base.en", label: "Whisper Base (English)" }],
+      downloadStatus: "not_downloaded", platformReadiness: null,
+      runtimeStatus: "missing_model", runtimeMessage: null,
+      runtimeDetails: { setupAction: null }, engineDiagnostics: null,
+      modelInfo: { name: "base.en", size: "142 MB", languages: ["en"], speed: "fast", accuracy: "good" },
+    };
+    mocks.getInventory.mockResolvedValue([whisper]);
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "download_asr_models") {
+        throw new Error(
+          "Error invoking remote method 'sidecar:invoke': Error: error sending request for url (https://example.test/ggml-base.en.bin)",
+        );
+      }
+      if (command === "get_asr_providers") return [whisper];
+      return command === "list_asr_benchmarks" ? [] : null;
+    });
+    render(<AsrProviderManager />);
+
+    fireEvent.click(await screen.findByText("Repair speech models"));
+    fireEvent.click(await screen.findByRole("button", { name: /^download/i }));
+
+    expect(await screen.findByText(/couldn't reach the download server/i)).toBeInTheDocument();
+    expect(screen.queryByText(/sending request/i)).not.toBeInTheDocument();
+  });
+});

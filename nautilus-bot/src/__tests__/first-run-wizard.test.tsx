@@ -2124,6 +2124,75 @@ describe("FirstRunWizard", () => {
     expect(currentSettings.transcription.dictationModelId).toBe("base.en");
   });
 
+  it("lets the reader continue while a slow speech model downloads, without being moved later", async () => {
+    const asrBackend = await import("@/lib/backend/asr");
+    const download = deferred<void>();
+    vi.mocked(asrBackend.downloadAsrModels).mockImplementationOnce(() => download.promise);
+    currentSettings.transcription.dictationProvider = "whisper";
+    currentSettings.transcription.dictationModelId = "base.en";
+    render(<FirstRunWizard onComplete={vi.fn()} />);
+
+    await clickPrimary(/^download.* and continue$/i);
+    await clickPrimary(/^continue while it downloads$/i);
+    await passMicrophoneStep();
+    await clickPrimary(/^continue$/i);
+    await screen.findByLabelText("Dictation shortcut");
+
+    await act(async () => {
+      download.resolve();
+    });
+    expect(screen.getByLabelText("Dictation shortcut")).toBeInTheDocument();
+  });
+
+  it("lets the reader skip meetings while the speaker model downloads", async () => {
+    const asrBackend = await import("@/lib/backend/asr");
+    const download = deferred<void>();
+    vi.mocked(asrBackend.getDiarizationModelPlan).mockResolvedValue(speakerPlan(false));
+    vi.mocked(asrBackend.downloadDiarizationModel).mockImplementationOnce(() => download.promise);
+    render(<FirstRunWizard onComplete={vi.fn()} />);
+
+    await clickPrimary(/skip model download/i);
+    await passMicrophoneStep();
+    await clickPrimary(/^continue$/i);
+    await clickPrimary(/^set up meetings$/i);
+    await clickPrimary(/^download speaker model \(33 MB\)$/i);
+    await clickPrimary(/^skip meetings$/i);
+    await screen.findByRole("heading", { name: /^ready$/i });
+
+    await act(async () => {
+      download.resolve();
+    });
+    expect(screen.getByRole("heading", { name: /^ready$/i })).toBeInTheDocument();
+  });
+
+  it("can still ask macOS for Accessibility once the microphone is already allowed", async () => {
+    const backend = await import("@/lib/backend/settings");
+    const micOnly = {
+      microphoneReady: true,
+      microphonePermissionReady: true,
+      speechRecognitionReady: true,
+      accessibilityReady: false,
+      automationReady: true,
+      notes: [],
+      runningFromDiskImage: false,
+    };
+    const diagnostics = vi.mocked(backend.getPermissionDiagnostics);
+    const grantedImplementation = diagnostics.getMockImplementation()!;
+    diagnostics.mockResolvedValue(micOnly);
+    vi.mocked(backend.requestDictationPermissions).mockClear().mockResolvedValueOnce(micOnly);
+    render(<FirstRunWizard onComplete={vi.fn()} />);
+
+    await clickPrimary(/skip model download/i);
+    await passMicrophoneStep();
+    await clickPrimary(/^continue$/i);
+    expect(backend.requestDictationPermissions).not.toHaveBeenCalled();
+    await clickPrimary(/^ask macos for accessibility$/i);
+
+    expect(backend.requestDictationPermissions).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/asked macos for permission/i)).toBeInTheDocument();
+    diagnostics.mockImplementation(grantedImplementation);
+  });
+
   it("downloads the selected model before the primary action advances", async () => {
     const asrBackend = await import("@/lib/backend/asr");
     const downloadAsrModels = vi.mocked(asrBackend.downloadAsrModels);
@@ -2254,6 +2323,41 @@ describe("FirstRunWizard", () => {
     expect(downloadAsrModels).not.toHaveBeenCalled();
     expect(currentSettings.transcription.dictationProvider).toBe("whisper");
     expect(currentSettings.transcription.dictationModelId).toBe("small.en");
+  });
+
+  it.each([
+    ["Option+D", { key: "∂", code: "KeyD", altKey: true }, "Alt+D"],
+    ["Option+Space", { key: "\u00a0", code: "Space", altKey: true }, "Alt+Space"],
+  ])("records %s from the physical key, not the composed character", async (_name, event, saved) => {
+    render(<FirstRunWizard mode="dictation" onComplete={vi.fn()} />);
+    await clickPrimary(/continue/i);
+    await clickPrimary(/continue/i);
+
+    fireEvent.keyDown(await screen.findByLabelText("Dictation shortcut"), event);
+    await clickPrimary(/finish/i);
+
+    await waitFor(() => expect(currentSettings.shortcuts.toggleDictation).toBe(saved));
+  });
+
+  it("shows the download that setup repair starts, and its failure, with a retry", async () => {
+    const asrBackend = await import("@/lib/backend/asr");
+    const download = deferred<void>();
+    vi.mocked(asrBackend.downloadAsrModels)
+      .mockImplementationOnce(() => download.promise)
+      .mockImplementationOnce(async () => {});
+    render(<FirstRunWizard mode="dictation" onComplete={vi.fn()} />);
+    await clickPrimary(/continue/i);
+    await clickPrimary(/continue/i);
+
+    expect(await screen.findByText(/^Downloading Parakeet/i, { selector: "p:not(.sr-only)" })).toBeInTheDocument();
+
+    await act(async () => {
+      download.reject(new Error("Network unavailable"));
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Network unavailable");
+    await clickPrimary(/^retry download$/i);
+
+    expect(vi.mocked(asrBackend.downloadAsrModels)).toHaveBeenCalledTimes(2);
   });
 
   it("replaces a custom Whisper model when the user selects another model", async () => {

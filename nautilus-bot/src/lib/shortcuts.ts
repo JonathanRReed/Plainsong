@@ -45,6 +45,62 @@ export function normalizeShortcut(shortcut: string): string {
     .join("+");
 }
 
+const SHORTCUT_PUNCTUATION_BY_CODE: Record<string, string> = {
+  Backquote: "`",
+  Backslash: "\\",
+  BracketLeft: "[",
+  BracketRight: "]",
+  Comma: ",",
+  Equal: "=",
+  Minus: "-",
+  Period: ".",
+  Quote: "'",
+  Semicolon: ";",
+  Slash: "/",
+};
+
+/**
+ * The stored shortcut for a recorder keypress, or null until a combination is
+ * complete.
+ */
+export function formatShortcutFromKeyboardEvent(
+  event: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">,
+): string | null {
+  const parts: string[] = [];
+  if (event.metaKey) parts.push("Cmd");
+  if (event.ctrlKey) parts.push("Ctrl");
+  if (event.altKey) parts.push("Alt");
+  if (event.shiftKey) parts.push("Shift");
+
+  const key = event.key;
+  if (["Meta", "Control", "Alt", "Shift"].includes(key) || parts.length === 0) {
+    return null;
+  }
+
+  // Prefer the layout-position `event.code` for the main key: `event.key` is
+  // the composed character, so Cmd+Alt+D would store "Cmd+Alt+∂" and Shift+2
+  // would store "@", which neither the Electron accelerator conversion nor the
+  // native macOS helper accepts.
+  const code = event.code ?? "";
+  let mainKey = "";
+  if (/^Key[A-Z]$/.test(code)) {
+    mainKey = code.slice(3);
+  } else if (/^Digit[0-9]$/.test(code)) {
+    mainKey = code.slice(5);
+  } else if (code in SHORTCUT_PUNCTUATION_BY_CODE) {
+    mainKey = SHORTCUT_PUNCTUATION_BY_CODE[code];
+  } else if (key === " " || code === "Space") {
+    mainKey = "Space";
+  } else if (key.length === 1) {
+    mainKey = key.toUpperCase();
+  } else {
+    const normalized = key.startsWith("Arrow") ? key.replace("Arrow", "") : key;
+    mainKey = normalized.charAt(0).toUpperCase() + normalized.slice(1);
+  }
+
+  return normalizeShortcut([...parts, mainKey].join("+"));
+}
+
 /**
  * A shortcut as the reader sees it: "⌥ Space" or "⌘ ⇧ Space" on macOS, the
  * same glyphs the nav shortcuts use, and "Ctrl + Shift + Space" elsewhere.
@@ -94,6 +150,8 @@ export function matchesShortcut(event: KeyboardEvent, shortcut: string): boolean
     return event.code === "Space";
   }
 
-  const eventKey = event.key.length === 1 ? event.key.toLowerCase() : event.key.toLowerCase();
-  return eventKey === key;
+  // With Option held, `event.key` is the composed character, so compare the
+  // physical key the recorder stored as well.
+  return event.key.toLowerCase() === key
+    || formatShortcutFromKeyboardEvent(event)?.split("+").pop()?.toLowerCase() === key;
 }

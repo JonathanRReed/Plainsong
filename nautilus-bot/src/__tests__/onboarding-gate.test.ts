@@ -206,6 +206,17 @@ describe("resolveOnboardingGate", () => {
     expect(decision.action).toBe("skip");
   });
 
+  it("opens the dictation repair, not first-run setup, when a finished install loses a permission", () => {
+    const decision = resolveOnboardingGate({
+      ...READY,
+      cursorInsertionReady: false,
+      record: COMPLETED_IN_JUNE,
+      legacyFlagComplete: false,
+    });
+    expect(decision.action).toBe("show");
+    expect(decision.mode).toBe("dictation");
+  });
+
   it("speaks up again when something the reader did not defer breaks", () => {
     const deferred: OnboardingSettings = {
       completedAt: "2026-06-19T10:04:00Z",

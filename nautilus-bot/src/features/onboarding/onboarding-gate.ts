@@ -225,13 +225,18 @@ export function resolveOnboardingGate(
   }
 
   if (completed) {
-    return decision(
-      "show",
-      `Setup was completed before, but dictation cannot run now: ${unmet
-        .map(describeOnboardingRequirement)
-        .join("; ")}.`,
-      unmet,
-    );
+    // Something broke on a finished install: repair dictation rather than
+    // walking the reader through first-run setup again.
+    return {
+      ...decision(
+        "show",
+        `Setup was completed before, but dictation cannot run now: ${unmet
+          .map(describeOnboardingRequirement)
+          .join("; ")}.`,
+        unmet,
+      ),
+      mode: "dictation",
+    };
   }
 
   return decision(

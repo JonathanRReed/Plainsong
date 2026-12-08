@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   formatShortcutForDisplay,
+  matchesShortcut,
   normalizeShortcut,
 } from "@/lib/shortcuts";
 import { formatNavShortcut } from "@/lib/nav-shortcuts";
@@ -39,5 +40,15 @@ describe("formatShortcutForDisplay", () => {
     expect(formatShortcutForDisplay(formatShortcutForDisplay("Alt+Space", true), true)).toBe(
       "⌥ Space",
     );
+  });
+});
+
+describe("matchesShortcut", () => {
+  const press = (init: KeyboardEventInit) => new KeyboardEvent("keydown", init);
+
+  it("matches an Option letter by its physical key, not the composed character", () => {
+    expect(matchesShortcut(press({ altKey: true, key: "∂", code: "KeyD" }), "Alt+D")).toBe(true);
+    expect(matchesShortcut(press({ altKey: true, key: "ƒ", code: "KeyF" }), "Alt+D")).toBe(false);
+    expect(matchesShortcut(press({ metaKey: true, key: "j", code: "KeyJ" }), "Cmd+J")).toBe(true);
   });
 });

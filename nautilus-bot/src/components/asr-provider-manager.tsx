@@ -1,6 +1,7 @@
 import { describeDictationVocabularyNote } from "@/lib/dictation-ui-message";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { cn } from "@/lib/utils";
+import { describeModelDownloadError } from "@/lib/model-download-error";
 import { normalizeDownloadStatus } from "@/lib/download-status";
 import { formatModelSize, getAsrModelCapabilityFor } from "@/lib/asr-capabilities";
 import { getProviderSelectionStatus } from "@/lib/asr-provider-selection";
@@ -573,7 +574,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
       await loadProviders();
     } catch (error) {
       console.error("Failed to download models:", error);
-      const message = error instanceof Error ? error.message : String(error);
+      const message = describeModelDownloadError(error);
       setProviderErrors((prev) => ({
         ...prev,
         [providerType]: message,

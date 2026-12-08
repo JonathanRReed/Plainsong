@@ -107,7 +107,7 @@ export function SpeechLaneRow({
         disabled={!route.selectable}
         className={cn(
           "w-full rounded-md border p-3 text-left transition-smooth",
-          "focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+          "focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring",
           selected
             ? "border-gold/40 bg-gold/10"
             : "border-border/60 bg-background hover:border-border",
