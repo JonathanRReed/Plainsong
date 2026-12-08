@@ -4702,9 +4702,12 @@ async function bootstrap() {
     status => broadcastRendererEvent("chatgpt-account-changed", status));
   chatgptPlanRelay = await startChatGPTPlanRelay({ session: chatgptSession,
     status: () => chatgptPlanController!.relayStatus(), models: () => chatgptPlanController!.relayModels() });
-  ipcBridge = new IpcBridge(sidecarPath, spawn, chatgptPlanRelay.sidecarEnvironment);
+  ipcBridge = new IpcBridge(sidecarPath, spawn, chatgptPlanRelay.sidecarEnvironment, () =>
+    activeMeetingRecordingId !== null || dictationSessionCanCancel(dictationPhase) || dictationPhase === "delivering",
+  );
   ipcBridge.onSpawned(() => {
     recordLaunchMilestone("sidecar-spawned");
+    refreshTray();
     // A restarted sidecar starts with no names; the first spawn sends none
     // because the saved settings have not been read yet.
     if (dictationContactNamesEnabled) syncDictationContactNames(true);

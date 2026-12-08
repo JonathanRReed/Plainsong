@@ -39,6 +39,7 @@ export async function retryOnceAfterMicrophonePreparationTimeout<T>(
   attempt: () => Promise<T>,
   recover: (remainingMs: number) => Promise<void>,
   recoveryBudgetMs = MICROPHONE_RECOVERY_BUDGET_MS,
+  canRecover = () => true,
 ): Promise<T> {
   // Capture attempts use IpcBridge's command timeout. Only replacing an
   // unhealthy process uses this recovery timer.
@@ -76,6 +77,10 @@ export async function retryOnceAfterMicrophonePreparationTimeout<T>(
     if (!shouldRecycleSidecarAfterCommandError(command, firstError)) {
       throw firstError;
     }
+  }
+
+  if (!canRecover()) {
+    throw new Error("Microphone setup stalled. Retry when audio capture is available.");
   }
 
   startedAt = Date.now();
