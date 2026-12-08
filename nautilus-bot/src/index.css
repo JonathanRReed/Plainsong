@@ -228,6 +228,7 @@
   --voice-glow-4: #96692e;
   --waveform-glow: rgba(200, 149, 67, 0.45);
 
+  --shade: hsl(34 26% 4%); /* drop shadows, in both themes */
   --radius: 0.375rem; /* small, restrained corners — paper, not a SaaS card */
   color-scheme: light;
 }

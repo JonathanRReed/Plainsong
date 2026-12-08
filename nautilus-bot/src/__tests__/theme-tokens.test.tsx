@@ -353,6 +353,19 @@ describe("one metallic mark per view", () => {
   });
 });
 
+describe("colours come from the theme", () => {
+  it("writes no colour outside index.css", () => {
+    const literal =
+      /#(?:[0-9a-f]{8}|[0-9a-f]{6})\b|\[#[0-9a-f]{3,4}\]|(?:rgba?|oklch|oklab|hwb)\(\s*[\d.]|hsla?\(\s*\d|\b(?:bg|text|border|ring|fill|stroke|from|via|to|outline|shadow|decoration)-(?:white|black|(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|slate|gray|zinc|neutral|stone)-\d+)(?:\/\d+)?/gi;
+    const found = sourceFiles("src")
+      // The dictation pill keeps its own shadows.
+      .filter((file) => !file.endsWith(".css") && !file.endsWith("dictation-popup.tsx"))
+      .flatMap((file) => [...read(file).matchAll(literal)].map((m) => `${file}: ${m[0]}`));
+    // A scrim dims whatever is behind it, so it is black in any theme.
+    expect(found).toEqual(["src/components/ui/dialog.tsx: bg-black/70"]);
+  });
+});
+
 describe("V5: voice glow", () => {
   afterEach(() => document.documentElement.removeAttribute("style"));
 

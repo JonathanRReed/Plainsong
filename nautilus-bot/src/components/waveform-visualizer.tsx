@@ -35,6 +35,10 @@ function SettledNeumeRow({ count = 6 }: { count?: number }) {
   );
 }
 
+function withAlpha(color: string, alpha?: number): string {
+  return alpha === undefined ? color : `color-mix(in oklab, ${color} ${alpha * 100}%, transparent)`;
+}
+
 // Canvas can't use CSS utility classes, so read the brand tokens at draw time.
 // active/live stroke -> --brand-warm (gold); secondary stroke -> --gold-ambient (bronze).
 // Falls back to the ink/foreground token so strokes still track light/dark + theme.
@@ -46,19 +50,19 @@ function resolveCanvasColor(
     token === "active" ? "--brand-warm" : token === "trusted" ? "--gold-ambient" : "--foreground";
 
   if (typeof window === "undefined") {
-    // SSR fallback: neutral ink so we never emit a forbidden hue.
-    return alpha === undefined ? "#4a4336" : `rgba(74, 67, 54, ${alpha})`;
+    // SSR fallback: the system ink, so we never emit a forbidden hue.
+    return withAlpha("CanvasText", alpha);
   }
 
   const value = getComputedStyle(document.documentElement).getPropertyValue(tokenVar).trim();
 
   if (!value) {
-    return alpha === undefined ? "#4a4336" : `rgba(74, 67, 54, ${alpha})`;
+    return withAlpha("CanvasText", alpha);
   }
 
   // Tokens may be raw color() values (oklch) or bare HSL channels.
   const color = value.includes("(") ? value : `hsl(${value})`;
-  return alpha === undefined ? color : `color-mix(in oklab, ${color} ${alpha * 100}%, transparent)`;
+  return withAlpha(color, alpha);
 }
 
 export function WaveformVisualizer({

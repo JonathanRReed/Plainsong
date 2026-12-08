@@ -979,7 +979,7 @@ export function RecordingPopup() {
         className="flex h-screen w-screen items-center justify-center bg-transparent"
       >
         {statusAnnouncer}
-        <div className={`flex max-w-[calc(100vw-8px)] items-center gap-2 rounded-full border border-border/80 bg-background ${activeMicrophoneFallback ? "px-2" : "px-3"} py-1 text-foreground shadow-[0_20px_60px_hsl(34_26%_4%/0.45)]`}>
+        <div className={`flex max-w-[calc(100vw-8px)] items-center gap-2 rounded-full border border-border/80 bg-background ${activeMicrophoneFallback ? "px-2" : "px-3"} py-1 text-foreground shadow-[0_20px_60px_color-mix(in_oklab,var(--shade)_45%,transparent)]`}>
           {captureWarning ? (
             <button type="button" className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-rust/15 text-rust"
               aria-label="Show meeting warning" title={captureWarning}
@@ -1077,7 +1077,7 @@ export function RecordingPopup() {
       <div
         ref={recordingCardRef}
         data-recording-card
-        className={`${displayMode === "full" ? "max-h-[calc(100vh-24px)]" : ""} overflow-y-auto rounded-[24px] border border-border/80 bg-background px-4 py-3 text-foreground shadow-[0_24px_80px_hsl(34_26%_4%/0.5)]`}
+        className={`${displayMode === "full" ? "max-h-[calc(100vh-24px)]" : ""} overflow-y-auto rounded-[24px] border border-border/80 bg-background px-4 py-3 text-foreground shadow-[0_24px_80px_color-mix(in_oklab,var(--shade)_50%,transparent)]`}
         style={displayMode === "compact" ? { maxHeight: OVERLAY_MAX_SIZE.recording.height - RECORDING_CARD_MARGIN } : undefined}
       >
         <div ref={recordingContentRef}>

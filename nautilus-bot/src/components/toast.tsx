@@ -152,7 +152,7 @@ function ToastItem({
                 if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
             }}
             className={cn(
-                "group relative overflow-hidden rounded-md border border-l-[3px] bg-card shadow-[0_14px_38px_hsl(34_26%_4%/0.18)]",
+                "group relative overflow-hidden rounded-md border border-l-[3px] bg-card shadow-[0_14px_38px_color-mix(in_oklab,var(--shade)_18%,transparent)]",
                 "animate-in slide-in-from-right-4 fade-in duration-300 ease-out",
                 style.accent,
             )}

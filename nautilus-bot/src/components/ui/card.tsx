@@ -15,7 +15,7 @@ const Card = React.forwardRef<
     className={cn(
       "rounded-md border border-border/60 bg-card text-card-foreground transition-smooth",
       variant === "interactive" &&
-        "cursor-pointer hover:-translate-y-0.5 hover:border-border hover:shadow-[0_14px_38px_hsl(34_26%_4%/0.12)] active:translate-y-0",
+        "cursor-pointer hover:-translate-y-0.5 hover:border-border hover:shadow-[0_14px_38px_color-mix(in_oklab,var(--shade)_12%,transparent)] active:translate-y-0",
       className
     )}
     {...props}

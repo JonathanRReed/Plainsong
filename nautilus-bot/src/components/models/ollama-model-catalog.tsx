@@ -45,7 +45,7 @@ export function OllamaModelCatalog({ models, busyModelId, progressPercent, error
                   <p className="text-[13px] text-muted-foreground">{model.id} · {model.provider} · {size(model.diskSizeBytes)} · {formatNumber(model.contextTokens)} context</p>
                   <p className="text-[13px] text-muted-foreground">{model.license} · For {model.lanes.join(" and ")}</p>
                 </div>
-                {model.ready ? <span className="text-[13px] text-emerald-600">Files verified</span> : busy ? (
+                {model.ready ? <span className="text-[13px] text-gold-text">Files verified</span> : busy ? (
                   <button type="button" className="rounded border px-2 py-1 text-[13px]" onClick={onCancel}>Cancel{progressPercent === null ? "" : ` ${progressPercent}%`}</button>
                 ) : (
                   <button type="button" className="rounded border px-2 py-1 text-[13px]" disabled={busyModelId !== null || (needsAcceptance && !accepted[model.id])} onClick={() => onInstall(model.id, accepted[model.id] === true)}>Install</button>
