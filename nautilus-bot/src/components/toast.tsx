@@ -43,7 +43,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
     const toast = useCallback((message: string, variant: ToastVariant = "info") => {
         const id = crypto.randomUUID();
-        setToasts((prev) => [...prev, { id, message, variant }]);
+        // A repeat replaces its twin, so it is announced again and gets its full time.
+        setToasts((prev) => [
+            ...prev.filter((t) => t.message !== message || t.variant !== variant),
+            { id, message, variant },
+        ]);
     }, []);
 
     const dismiss = useCallback((id: string) => {
@@ -164,7 +168,11 @@ function ToastItem({
                     type="button"
                     onClick={() => onDismiss(t.id)}
                     aria-label="Dismiss notification"
-                    className="ml-auto rounded-sm opacity-0 transition-opacity group-hover:opacity-70 hover:opacity-100! focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className={cn(
+                        "ml-auto rounded-sm transition-opacity hover:opacity-100! focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        // Errors stay until dismissed, so the way out has to show.
+                        t.variant === "error" ? "opacity-70" : "opacity-0 group-hover:opacity-70",
+                    )}
                 >
                     <X className="h-4 w-4" />
                 </button>
