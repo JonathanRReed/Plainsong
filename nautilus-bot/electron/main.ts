@@ -1028,7 +1028,11 @@ function resendOverlayEventWhenReady(
 function broadcastRendererEvent(eventName: string, payload: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {
     const requests = mainWindowRequests.get(win);
-    if (requests && (eventName === "main-view-requested" || eventName === "meeting-call-capture-requested")) {
+    if (requests && (
+      eventName === "main-view-requested" ||
+      eventName === "meeting-call-capture-requested" ||
+      eventName === "meeting-start-requested"
+    )) {
       requests.request(eventName, payload);
       continue;
     }
@@ -1422,7 +1426,8 @@ async function installUpdateInElectron(): Promise<void> {
     },
     quitApp: () => updaterQuitHandoff.requestQuit(() => app.quit()),
     onFailure: (error, state) => {
-      updateReadyToInstall = state.downloaded;
+      // On macOS downloadUpdate reuses the cached archive and starts native staging again.
+      updateReadyToInstall = state.downloaded && (process.platform !== "darwin" || state.staged);
       const message =
         error instanceof Error ? error.message : "Failed to install update";
       setUpdateStatus({
@@ -5008,9 +5013,9 @@ async function bootstrap() {
     console.error("[main] Failed to read window ui settings:", error);
   }
 
-  // createMainWindow() runs after the settings read and applies the
-  // window-level settings itself, so every creation path gets them.
-  mainWindow = createMainWindow();
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    mainWindow = createMainWindow();
+  }
   loadOverlayPlacements();
   // A hotkey can still create the pill on demand. Warming its hidden renderer
   // waits for the main view, with a fallback if that view fails to load.

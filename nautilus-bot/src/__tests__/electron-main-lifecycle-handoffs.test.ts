@@ -33,6 +33,60 @@ function evaluate(source: string, name: string, dependencies: Record<string, unk
 }
 
 describe("main-process lifecycle handoffs", () => {
+  it("reuses a main window opened by a second launch while startup settings are pending", async () => {
+    const bootstrap = functionSource("bootstrap");
+    const handlerStart = bootstrap.indexOf('app.on("second-instance"');
+    const handler = bootstrap.slice(handlerStart, bootstrap.indexOf("\n  });", handlerStart) + 6);
+    const startup = bootstrap.slice(bootstrap.indexOf("  ipcBridge.start();"), bootstrap.lastIndexOf("\n}"));
+    const window = {
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      show: vi.fn(),
+      focus: vi.fn(),
+    };
+    const createMainWindow = vi.fn(() => ({ ...window }));
+    const applyUiSettings = vi.fn();
+    let finishSettings: (settings: object) => void = () => { throw new Error("settings were not requested"); };
+    const settings = new Promise<object>((resolve) => { finishSettings = resolve; });
+    let secondInstance: ((_event: unknown, args: string[]) => void) | undefined;
+    const run = evaluate(`
+      let mainWindow = null;
+      let overlayWarmupTimer;
+      let bootstrapComplete = false;
+      ${functionSource("showAndFocusMainWindow")}
+      ${handler}
+      async function finishBootstrap() {
+        ${startup}
+        return mainWindow;
+      }
+    `, "finishBootstrap", {
+      app: {
+        on: (_event: string, callback: typeof secondInstance) => { secondInstance = callback; },
+        focus: vi.fn(),
+      },
+      deepLinkFromArgv: () => null,
+      createMainWindow,
+      ipcBridge: { start: () => {}, invoke: () => settings },
+      applyUiSettings,
+      loadOverlayPlacements: () => {},
+      prepareOverlayWindows: () => {},
+      setTimeout: () => ({ unref: () => {} }),
+      applyElectronGlobalShortcuts: async () => {},
+      createTray: () => {},
+      refreshTray: () => {},
+      flushPendingDeepLinks: () => {},
+    });
+    const bootstrapped = run();
+    secondInstance!(null, []);
+    const firstWindow = createMainWindow.mock.results[0]?.value;
+    finishSettings({ ui: { alwaysOnTop: true } });
+
+    expect(await bootstrapped).toBe(firstWindow);
+    expect(createMainWindow).toHaveBeenCalledOnce();
+    expect(firstWindow?.focus).toHaveBeenCalledOnce();
+    expect(applyUiSettings).toHaveBeenCalledWith({ ui: { alwaysOnTop: true } });
+  });
+
   it.each(["power_rewrite", "normal_speed"])("starts hands-free dictation with the selected %s profile", async (profile) => {
     const startHandsFree = vi.fn();
     const handle = evaluate(functionSource("handleDictationVadSignal"), "handleDictationVadSignal", {
