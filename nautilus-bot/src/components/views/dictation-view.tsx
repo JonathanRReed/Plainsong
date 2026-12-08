@@ -6011,11 +6011,11 @@ export function DictationView() {
                         <p className="font-medium">
                           {lastDictationStatus.title}
                         </p>
-                        <p className="mt-1 text-current/85">
+                        <p className="mt-1 text-current">
                           {lastDictationStatus.detail}
                         </p>
                         <details className="mt-3" data-testid="latest-dictation-details">
-                          <summary className="cursor-pointer text-current/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          <summary className="cursor-pointer text-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                             Dictation details
                           </summary>
                           <div className="mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -6027,7 +6027,7 @@ export function DictationView() {
                                 <span className="sr-only">
                                   {item.label}: {item.value}
                                 </span>
-                                <p className="rubric-muted text-current/70">
+                                <p className="rubric-muted text-current">
                                   {item.label}
                                 </p>
                                 <p className="mt-0.5 truncate font-medium">
@@ -6038,7 +6038,7 @@ export function DictationView() {
                           </div>
                         </details>
                         {lastDictationStatus.nextAction ? (
-                          <p className="mt-3 border-t border-current/15 pt-3 text-current/90">
+                          <p className="mt-3 border-t border-current/15 pt-3 text-current">
                             Next: {lastDictationStatus.nextAction}
                           </p>
                         ) : null}
@@ -6298,7 +6298,7 @@ export function DictationView() {
                           run.matched ? (
                             <mark
                               key={runIndex}
-                              className="rounded-sm bg-gold/25 text-foreground"
+                              className="rounded-sm bg-gold/20 text-foreground"
                             >
                               {run.text}
                             </mark>

@@ -167,7 +167,7 @@ export function DictationCaptureHero({
                       aria-hidden="true"
                       className="absolute inset-[10px] rounded-full border border-gold/20 opacity-60"
                     />
-                    <Mic className="relative h-10 w-10 text-gold" />
+                    <Mic className="relative h-10 w-10 text-gold-text" />
                   </>
                 ) : isBusy ? (
                   <RefreshCw className="h-10 w-10 animate-spin text-foreground" />
@@ -203,7 +203,7 @@ export function DictationCaptureHero({
                       className={cn(
                         "relative transition-colors",
                         iconClass,
-                        hotkeyPressed ? "text-gold" : "text-muted-foreground",
+                        hotkeyPressed ? "text-gold-text" : "text-muted-foreground",
                       )}
                     />
                   </>

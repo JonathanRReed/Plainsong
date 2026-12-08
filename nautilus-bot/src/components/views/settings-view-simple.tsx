@@ -2048,13 +2048,13 @@ export function SettingsView() {
         <div className="flex h-full items-center justify-center px-6">
           <div
             role="alert"
-            className="max-w-md rounded-2xl border border-destructive/25 bg-destructive/10 p-5 text-sm text-destructive"
+            className="max-w-md rounded-2xl border border-destructive/25 bg-destructive/10 p-5 text-sm text-rust"
           >
             <div className="flex items-start gap-3">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
               <div>
                 <p className="font-medium">Settings could not load</p>
-                <p className="mt-1 leading-6 text-destructive/85">
+                <p className="mt-1 leading-6">
                   Plainsong could not open your settings right now. Try again.
                 </p>
                 <Button
@@ -2336,7 +2336,7 @@ export function SettingsView() {
               aria-invalid={issue ? true : undefined}
               className={`h-9 w-36 text-center font-mono text-xs ${
                 isRecording
-                  ? "border-primary ring-1 ring-primary"
+                  ? "border-ring ring-1 ring-ring"
                   : issue
                     ? "border-destructive/60"
                     : ""
@@ -2464,7 +2464,7 @@ export function SettingsView() {
           </div>
         )}
         {issue && (
-          <div className="flex items-start gap-2 rounded-xl border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+          <div className="flex items-start gap-2 rounded-xl border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-rust">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{issue.message}</span>
           </div>
@@ -2660,7 +2660,7 @@ export function SettingsView() {
                       readOnly
                       aria-label={`${label} shortcut`}
                       aria-invalid={conflict ? true : undefined}
-                      className={`h-9 w-36 text-center font-mono text-xs ${isCapturing ? "border-primary ring-1 ring-primary" : conflict ? "border-destructive/60" : ""}`}
+                      className={`h-9 w-36 text-center font-mono text-xs ${isCapturing ? "border-ring ring-1 ring-ring" : conflict ? "border-destructive/60" : ""}`}
                       onFocus={() => setCapturingShortcut(key)}
                       onBlur={() => {
                         if (capturingShortcut === key) {
@@ -2691,7 +2691,7 @@ export function SettingsView() {
                 </div>
               </div>
               {conflict && (
-                <div className="mt-2 flex items-start gap-2 rounded-md border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                <div className="mt-2 flex items-start gap-2 rounded-md border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-rust">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
                     {conflict.refused
@@ -5610,7 +5610,7 @@ export function SettingsView() {
       <div ref={contentScrollRef} className="@container min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
         <div className="mx-auto max-w-[46rem] px-6 pb-16 pt-7 @lg:px-10">
           {settingsSaveError && (
-            <div role="alert" className="mb-6 flex flex-wrap items-center gap-3 rounded-lg border border-destructive/25 bg-destructive/10 p-3 text-sm text-destructive">
+            <div role="alert" className="mb-6 flex flex-wrap items-center gap-3 rounded-lg border border-destructive/25 bg-destructive/10 p-3 text-sm text-rust">
               <AlertCircle aria-hidden="true" className="h-4 w-4 shrink-0" />
               <p className="min-w-0 flex-1">{settingsSaveError}</p>
               {hasUnsavedChanges && (
@@ -5633,7 +5633,7 @@ export function SettingsView() {
             </div>
           )}
           {error && (
-            <div role="alert" className="mb-6 flex items-center gap-2 rounded-lg border border-destructive/25 bg-destructive/10 p-3 text-sm text-destructive">
+            <div role="alert" className="mb-6 flex items-center gap-2 rounded-lg border border-destructive/25 bg-destructive/10 p-3 text-sm text-rust">
               <AlertCircle aria-hidden="true" className="h-4 w-4 shrink-0" />
               {error}
             </div>

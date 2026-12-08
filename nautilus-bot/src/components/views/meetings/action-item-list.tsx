@@ -224,7 +224,7 @@ export function ActionItemList({
                     <blockquote className="manuscript text-sm leading-relaxed">“{quote.quote}”</blockquote>
                     {quote.speaker || quote.time ? (
                       <p className="text-xs text-muted-foreground">
-                        {quote.speaker ? <span className="font-medium text-foreground/80">{quote.speaker}</span> : null}
+                        {quote.speaker ? <span className="font-medium text-foreground/80 dark:text-foreground">{quote.speaker}</span> : null}
                         {quote.speaker && quote.time ? " · " : null}
                         {quote.time ? <span className="time-spec">{quote.time}</span> : null}
                       </p>
@@ -290,7 +290,7 @@ export function ActionItemList({
               onSubmit={(event) => { event.preventDefault(); void saveEdit(); }}>
               {(["task", "owner", "dueDate"] as const).map((field) => <label key={field} className="block text-sm">
                 {field === "dueDate" ? "Due date" : field === "task" ? "Task" : "Owner"}
-                <input className="block w-full rounded border border-border bg-background p-2" disabled={savingEdit} autoFocus={field === "task"}
+                <input className="block w-full rounded border bg-background p-2" disabled={savingEdit} autoFocus={field === "task"}
                   value={editor[field]} onChange={(event) => setEditor({ ...editor, [field]: event.target.value, error: null })} />
               </label>)}
               {editor.error && <p role="alert" className="text-sm text-rust">{editor.error}</p>}

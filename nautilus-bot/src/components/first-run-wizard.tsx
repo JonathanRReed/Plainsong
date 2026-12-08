@@ -3321,7 +3321,7 @@ function HotkeyModeChoice({
             // the same height with its text on the same top line.
             className={`flex h-full flex-col items-start justify-start gap-0.5 rounded-lg border-2 p-3 text-left transition-colors motion-reduce:transition-none ${
               mode === option
-                ? "border-primary bg-primary/5"
+                ? "border-ring bg-primary/5"
                 : "border-border hover:border-primary/40"
             }`}
           >
@@ -4086,7 +4086,7 @@ function SpeechChoiceSection({
   return (
     <div role="group" aria-labelledby={headingId} aria-describedby={`${headingId}-hint`} className="space-y-2">
       <p className="flex flex-wrap items-baseline gap-x-2 px-1 text-[13px]">
-        <span id={headingId} className="font-semibold uppercase tracking-wide text-card-foreground/80">
+        <span id={headingId} className="font-semibold uppercase tracking-wide text-card-foreground/80 dark:text-card-foreground">
           {title}
         </span>
         <span id={`${headingId}-hint`} className="text-muted-foreground">
@@ -4100,7 +4100,7 @@ function SpeechChoiceSection({
           render={<button type="button" />}
           className={`flex w-full items-start justify-between gap-4 rounded-lg border-2 p-3 text-left ${
             selectedRouteId === recommended.route.routeId
-              ? "border-primary bg-primary/5"
+              ? "border-ring bg-primary/5"
               : "border-border hover:border-primary/40"
           }`}
         >
@@ -4149,7 +4149,7 @@ function SpeechChoiceSection({
                 <span
                   aria-hidden="true"
                   className={`relative top-0.5 h-3 w-3 shrink-0 rounded-full border ${
-                    selected ? "border-primary bg-primary" : "border-muted-foreground/50"
+                    selected ? "border-ring bg-primary" : "border-muted-foreground/50"
                   }`}
                 />
                 <span className="min-w-0 flex-1">
@@ -4193,7 +4193,7 @@ function MeetingPairingRow({ pairing }: { pairing: MeetingPairing }) {
         <select
           id={selectId}
           aria-describedby={sentenceId}
-          className="min-w-0 flex-1 rounded-md border border-border bg-background p-2 text-sm"
+          className="min-w-0 flex-1 rounded-md border bg-background p-2 text-sm"
           value={pairing.value}
           disabled={pairing.state === "downloading"}
           onChange={(event) => pairing.onChange(event.target.value)}
@@ -4325,7 +4325,7 @@ function DictationModelStep({
             render={<button type="button" />}
             className={`flex w-full items-start justify-between gap-4 rounded-lg border-2 p-3 text-left ${
               selectedRouteId === preservedRoute.routeId
-                ? "border-primary bg-primary/5"
+                ? "border-ring bg-primary/5"
                 : "border-border hover:border-primary/40"
             }`}
           >
@@ -4610,7 +4610,7 @@ function AiNotesStep({
             render={<button type="button" />}
             className={`flex w-full items-start justify-between gap-3 rounded-lg border-2 p-3 text-left transition-all ${
               choice === option.id
-                ? "border-primary bg-primary/5"
+                ? "border-ring bg-primary/5"
                 : "border-border hover:border-primary/40"
             }`}
           >
@@ -4974,7 +4974,7 @@ function MeetingSetupStep({
                 </label>
                 <select
                   id="first-run-meeting-model"
-                  className="min-w-0 flex-1 rounded-md border border-border bg-background p-2 text-sm"
+                  className="min-w-0 flex-1 rounded-md border bg-background p-2 text-sm"
                   value={modelPicker.value}
                   disabled={modelPicker.disabled}
                   onChange={(event) => modelPicker.onChange(event.target.value)}
@@ -5149,7 +5149,7 @@ function MeetingSetupStep({
             </label>
             <select
               id="first-run-meeting-audio-storage"
-              className="w-full rounded-md border border-border bg-background p-2 text-sm"
+              className="w-full rounded-md border bg-background p-2 text-sm"
               value={meetingAudioStorageMode}
               onChange={(event) =>
                 onMeetingAudioStorageModeChange(event.target.value as "always" | "transcript_only")
@@ -5166,7 +5166,7 @@ function MeetingSetupStep({
             </label>
             <select
               id="first-run-meeting-retention"
-              className="w-full rounded-md border border-border bg-background p-2 text-sm"
+              className="w-full rounded-md border bg-background p-2 text-sm"
               value={meetingRetentionPreset}
               onChange={(event) =>
                 onMeetingRetentionPresetChange(
@@ -5213,7 +5213,7 @@ function MeetingSetupStep({
               </label>
               <select
                 id="first-run-retention-delete-mode"
-                className="w-full rounded-md border border-border bg-background p-2 text-sm"
+                className="w-full rounded-md border bg-background p-2 text-sm"
                 value={meetingRetentionDeleteMode}
                 onChange={(event) =>
                   onMeetingRetentionDeleteModeChange(

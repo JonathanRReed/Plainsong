@@ -1363,7 +1363,7 @@ export const TranscriptViewer = memo(function TranscriptViewer({
               rows={3}
               aria-label={`Edit transcript for ${speakerLabel} at ${timestampLabel}`}
               aria-describedby={editHintId}
-              className="w-full text-sm bg-background border border-gold rounded-md px-2 py-1 resize-none focus:outline-none focus:ring-1 focus:ring-gold"
+              className="w-full text-sm bg-background border border-ring rounded-md px-2 py-1 resize-none focus:outline-none focus:ring-1 focus:ring-ring"
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return;
                 if (e.key === "Escape" && !isSavingEdit) { onCancelEdit(); }

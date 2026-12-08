@@ -390,7 +390,7 @@ type MeetingSearchStatus =
 const RECAP_AUTHORSHIP_TREATMENT: Record<RecapAuthorship, string> = {
   plainsong: "border-l-2 border-l-gold-ambient/60 text-muted-foreground",
   user: "text-foreground",
-  unrecorded: "border-l-2 border-l-border text-foreground/70",
+  unrecorded: "border-l-2 border-l-border text-foreground/70 dark:text-muted-foreground",
 };
 
 // The button under these captions is labelled "Regenerate". The only "Refresh"
@@ -874,7 +874,7 @@ function TranscriptStreamLineRow({ line }: { line: TranscriptStreamLine }) {
   if (line.kind === "gap") {
     return (
       <p className="flex items-start gap-2 text-sm leading-relaxed text-rust">
-        <span className="time-spec mt-1.5 font-mono text-xs text-rust/70">
+        <span className="time-spec mt-1.5 font-mono text-xs text-rust">
           {formatDuration(Math.floor(line.startTime))}
         </span>
         <span
@@ -7902,7 +7902,7 @@ export function RecordingsView() {
                               )}
                               {meetingRecallCancelStatus && <p role="status" className="text-sm text-muted-foreground">{meetingRecallCancelStatus}</p>}
                               {meetingRecallError ? (
-                                <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                                <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-rust">
                                   {meetingRecallError}
                                 </div>
                               ) : null}
@@ -9440,7 +9440,7 @@ export function RecordingsView() {
                       aria-label="Live meeting notes"
                       placeholder="Decisions, names, risks, and next steps as the conversation moves."
                       rows={8}
-                      className="w-full resize-none rounded-md border border-border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground/80 focus:outline-none focus:ring-1 focus:ring-gold"
+                      className="w-full resize-none rounded-md border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
                     />
                   </div>
                   <div>

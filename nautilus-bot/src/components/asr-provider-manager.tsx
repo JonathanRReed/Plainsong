@@ -1428,7 +1428,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
         className={cn(
           "transition-all",
           defaultProvider === provider.providerType &&
-            "border-gold/40 ring-1 ring-gold",
+            "border-gold/40 ring-1 ring-ring",
         )}
       >
         <CardHeader className="pb-3">

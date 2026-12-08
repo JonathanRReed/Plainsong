@@ -19,8 +19,8 @@ const buttonVariants = cva(
         ghost:
           "hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50",
         destructive:
-          "bg-rust/10 text-rust hover:bg-rust/20 dark:bg-rust-wash dark:hover:border-rust dark:hover:bg-rust-wash",
-        active: "bg-gold/15 text-gold-text border-gold/30 hover:bg-gold/20 dark:bg-gold/20 dark:hover:bg-gold/30",
+          "bg-rust/10 text-rust hover:bg-rust/15 dark:bg-rust-wash dark:hover:border-rust dark:hover:bg-rust-wash",
+        active: "bg-gold/15 text-gold-text border-gold/30 hover:bg-gold/20 dark:bg-gold/10 dark:hover:bg-gold/15",
       },
       // Every size keeps the base `text-sm`: a button label is a control label,
       // and the type-scale floor is 14px.

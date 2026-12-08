@@ -796,7 +796,7 @@ export function AiAnalysisPanel({
       {error && (
         <div
           role="alert"
-          className="p-3 bg-destructive/10 border border-destructive/20 rounded-lg flex items-start gap-2 text-sm text-destructive"
+          className="p-3 bg-destructive/10 border border-destructive/20 rounded-lg flex items-start gap-2 text-sm text-rust"
         >
           <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0" aria-hidden="true" />
           <div className="flex-1">

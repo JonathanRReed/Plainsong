@@ -180,6 +180,7 @@
   --border: oklch(80% 0.024 82); /* paper hairline */
   --input: oklch(83% 0.022 82);
   --ring: oklch(58% 0.13 72); /* gold focus, 3:1 on every surface */
+  --control-edge: color-mix(in oklab, var(--muted-foreground) 65%, transparent); /* field borders, 3:1 */
 
   /* Brand */
   --brand-warm: oklch(70% 0.122 78); /* the gold accent (decorative) */
@@ -257,6 +258,7 @@
   --border: oklch(28.5% 0.025 65); /* edge */
   --input: oklch(28.5% 0.025 65);
   --ring: oklch(80% 0.135 80);
+  --control-edge: color-mix(in oklab, var(--muted-foreground) 50%, transparent);
 
   --brand-warm: oklch(80% 0.135 80); /* g3 */
   --brand-warm-strong: oklch(89% 0.105 90); /* g4 */
@@ -306,6 +308,12 @@
 @layer base {
   * {
     @apply border-border outline-ring;
+  }
+  input,
+  textarea,
+  select,
+  [role="combobox"] {
+    border-color: var(--control-edge);
   }
   body {
     @apply bg-background text-foreground font-sans;

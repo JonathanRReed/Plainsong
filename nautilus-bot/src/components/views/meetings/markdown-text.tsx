@@ -56,7 +56,7 @@ function QuoteList({ quotes }: { quotes: RecapQuote[] }) {
           <blockquote className="manuscript text-[0.95rem] leading-[1.7]">“{quote.quote}”</blockquote>
           {quote.speaker || quote.time ? (
             <p className="mt-0.5 text-xs text-muted-foreground">
-              {quote.speaker ? <span className="font-medium text-foreground/80">{quote.speaker}</span> : null}
+              {quote.speaker ? <span className="font-medium text-foreground/80 dark:text-foreground">{quote.speaker}</span> : null}
               {quote.speaker && quote.time ? " · " : null}
               {quote.time ? <span className="time-spec">{quote.time}</span> : null}
             </p>
@@ -142,7 +142,7 @@ export function MarkdownText({ value, className }: MarkdownTextProps) {
             if (text.startsWith(RECAP_TOPICS_PREFIX) && !text.includes("\n")) {
               return (
                 <p key={index} className="max-w-prose text-sm text-muted-foreground">
-                  <span className="font-medium text-foreground/80">Topics</span>{" "}
+                  <span className="font-medium text-foreground/80 dark:text-foreground">Topics</span>{" "}
                   {text.slice(RECAP_TOPICS_PREFIX.length)}
                 </p>
               );

@@ -42,7 +42,7 @@ const Switch = React.forwardRef<
   <SwitchPrimitives.Root
     className={cn(
       switchVariants({ size }),
-      "data-[state=checked]:bg-primary data-[state=unchecked]:border-muted-foreground data-[state=unchecked]:bg-input",
+      "data-[state=checked]:border-ring data-[state=checked]:bg-primary dark:data-[state=checked]:border-transparent data-[state=unchecked]:border-muted-foreground data-[state=unchecked]:bg-input",
       className
     )}
     {...props}

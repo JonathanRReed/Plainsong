@@ -285,7 +285,7 @@ export function Sidebar({
                             {isActive ? (
                               <span className="neume neume-lit" aria-hidden="true" />
                             ) : (
-                              <span className="text-xs text-muted-foreground/80">{item.shortcut}</span>
+                              <span className="text-xs text-muted-foreground">{item.shortcut}</span>
                             )}
                           </>
                         )}
@@ -337,7 +337,7 @@ export function Sidebar({
                             {isActive ? (
                               <span className="neume neume-lit" aria-hidden="true" />
                             ) : (
-                              <span className="text-xs text-muted-foreground/80">{item.shortcut}</span>
+                              <span className="text-xs text-muted-foreground">{item.shortcut}</span>
                             )}
                           </>
                         )}
@@ -522,7 +522,7 @@ export function Sidebar({
                     <button
                       type="button"
                       onClick={() => onViewChange("settings")}
-                      className="min-w-0 flex-1 truncate rounded-lg px-1.5 py-0.5 text-left font-mono text-xs leading-none text-muted-foreground/80 transition-colors hover:text-foreground"
+                      className="min-w-0 flex-1 truncate rounded-lg px-1.5 py-0.5 text-left font-mono text-xs leading-none text-muted-foreground transition-colors hover:text-foreground"
                     >
                       Dictation · {dictationHotkey.label}
                     </button>

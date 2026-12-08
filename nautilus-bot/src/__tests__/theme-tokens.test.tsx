@@ -191,6 +191,144 @@ describe("focus and colour usage", () => {
   });
 });
 
+const ink = (name: string) =>
+  ({ gold: "brand-warm", "gold-strong": "brand-warm-strong", rust: "brand-rust" })[name] ?? name;
+const textInk = (name: string) =>
+  name === "gold-text"
+    ? "brand-warm-text"
+    : name === "rust" || name === "destructive"
+      ? textToken(name)
+      : name;
+
+/** `color` at `alpha` painted over `ground`, as the browser composites it. */
+function over(color: string, ground: string, alpha: number): string {
+  const under = srgb(ground);
+  return `#${srgb(color)
+    .map((v, i) => Math.round((v * alpha + under[i] * (1 - alpha)) * 255).toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
+const floor = (token: string) => (/^(card-)?foreground$/.test(token) ? 75 : 60);
+const lightGrounds = ["background", "card", "popover", "sidebar"];
+
+function literals(): { file: string; text: string }[] {
+  return sourceFiles("src")
+    .filter((file) => !file.endsWith(".css") && !file.endsWith("dictation-popup.tsx"))
+    .flatMap((file) =>
+      [...read(file).matchAll(/"([^"\n]*)"|`([^`]*)`/g)].map((m) => ({ file, text: m[1] ?? m[2] })),
+    );
+}
+
+describe("text as it is used", () => {
+  it("never fades words below the floor", () => {
+    const bad = literals().flatMap(({ file, text }) =>
+      [...text.matchAll(/(?<![\w-])((?:placeholder:)?)text-(foreground|card-foreground|muted-foreground|rust|destructive|gold-text|current)\/(\d+)/g)]
+        // The separator dot between facts is decoration, not words.
+        .filter(([, , name, alpha]) => !(name === "muted-foreground" && alpha === "40"))
+        .filter(([, prefix, name, alpha]) => {
+          if (name === "current") return true;
+          const token = textInk(name);
+          const faded = (theme: Record<string, string>, ground: string) =>
+            over(theme[token], theme[ground], Number(alpha) / 100);
+          const light = lightGrounds.every(
+            (g) => wcag(faded(themes.light, g), themes.light[g]) >= 4.5,
+          );
+          const dark =
+            new RegExp(`dark:${prefix}text-`).test(text) ||
+            surfaces.every((g) => apca(faded(themes.dark, g), themes.dark[g]) >= floor(token));
+          return !light || !dark;
+        })
+        .map((m) => `${file}: ${m[0]}`),
+    );
+    expect(bad).toEqual([]);
+  });
+
+  it("keeps words on a tinted fill readable", () => {
+    const bad = literals().flatMap(({ file, text }) => {
+      const words = text.match(
+        /(?<![\w:-])text-(foreground|primary-foreground|rust|destructive|gold-text)(?![\w/-])/,
+      );
+      if (!words) return [];
+      const token = textInk(words[1]);
+      const fill = (prefix: string) =>
+        text.match(
+          new RegExp(
+            `(?<![\\w:\\]-])${prefix}bg-(rust-wash|rust|destructive|gold-strong|gold|primary)(?:/(\\d+))?(?![\\w-])`,
+          ),
+        );
+      const found: string[] = [];
+      for (const state of ["", "hover:"]) {
+        for (const name of ["light", "dark"] as const) {
+          const theme = themes[name];
+          const match = (name === "dark" ? fill(`dark:${state}`) : null) ?? fill(state);
+          if (!match) continue;
+          // The gilt button's gradient covers its flat fill on dark.
+          if (name === "dark" && text.includes("dark:bg-linear-to-b")) continue;
+          const grounds = name === "dark" ? surfaces : lightGrounds;
+          const worst = Math.min(
+            ...grounds.map((g) => {
+              const painted = over(theme[ink(match[1])], theme[g], Number(match[2] ?? 100) / 100);
+              return name === "dark" ? apca(theme[token], painted) : wcag(theme[token], painted);
+            }),
+          );
+          const need = name === "light" ? 4.5 : token === "foreground" ? 75 : 60;
+          // APCA is read in whole points.
+          if ((name === "dark" ? Math.round(worst) : worst) < need) found.push(`${file}: ${name} ${words[0]} on ${match[0]} ${worst.toFixed(2)}`);
+        }
+      }
+      return found;
+    });
+    expect(bad).toEqual([]);
+  });
+});
+
+describe("control boundaries", () => {
+  it.each(["light", "dark"] as const)("draws %s field borders at 3:1", (name) => {
+    const theme = themes[name];
+    const start = css.indexOf(`\n${name === "light" ? ":root" : ".dark"} {`);
+    const block = css.slice(start, css.indexOf("\n}", start));
+    const edge = block.match(
+      /--control-edge: color-mix\(in oklab, var\(--([\w-]+)\) (\d+)%, transparent\)/,
+    )!;
+    expect(edge).not.toBeNull();
+    for (const ground of surfaces) {
+      const painted = over(theme[edge[1]], theme[ground], Number(edge[2]) / 100);
+      expect(wcag(painted, theme[ground]), `field on ${ground}`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("gives every field that border", () => {
+    expect(css).toMatch(
+      /input,\s*textarea,\s*select,\s*\[role="combobox"\] \{\s*border-color: var\(--control-edge\);/,
+    );
+    // A border colour utility on a field would quietly override it.
+    const overridden = sourceFiles("src").flatMap((file) =>
+      [...read(file).matchAll(/<(input|textarea|select|Input|Textarea|SelectTrigger|SelectPrimitive\.Trigger)\b[\s\S]*?\/?>\n/g)]
+        .filter((m) => /(?<![\w:-])border-(border|input)(?![\w-])/.test(m[0]))
+        .map((m) => `${file}: <${m[1]}>`),
+    );
+    expect(overridden).toEqual([]);
+  });
+
+  it("marks a chosen or focused control with the ring colour, not a paler gold", () => {
+    const pale = literals()
+      .filter(({ text }) => /(?<![\w-])(focus:ring-gold|ring-primary|ring-gold)(?![\w/-])/.test(text))
+      .map(({ file, text }) => `${file}: ${text}`);
+    expect(pale).toEqual([]);
+  });
+
+  it("edges an on switch at 3:1 on Vellum", () => {
+    render(<Switch aria-label="Setting" defaultChecked />);
+    const edge = classToken(
+      screen.getByRole("switch"),
+      /(?<!dark:)data-\[state=checked\]:border-([\w-]+)/,
+    );
+    for (const ground of surfaces) {
+      expect(wcag(themes.light[edge], themes.light[ground])).toBeGreaterThanOrEqual(3);
+    }
+  });
+});
+
 describe("V5: voice glow", () => {
   afterEach(() => document.documentElement.removeAttribute("style"));
 
