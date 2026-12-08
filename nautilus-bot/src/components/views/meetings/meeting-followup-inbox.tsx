@@ -256,7 +256,7 @@ export function MeetingFollowupInbox({
                     <div className="min-w-0 flex-1">
                       <p className={`font-serif text-sm leading-relaxed ${item.completed ? "text-muted-foreground line-through" : "text-foreground"}`}>{parsed.task}</p>
                       <div className="mt-1 flex flex-wrap items-center gap-2">
-                        {item.needsReview ? <span className="text-xs text-rust">Needs source review</span> : null}
+                        {item.needsReview ? <span className="text-[13px] text-rust">Needs source review</span> : null}
                         {parsed.owner ? <ActionItemChip label="Owner" value={parsed.owner} /> : null}
                         {parsed.dueDate ? <ActionItemChip label="Due" value={parsed.dueDate} /> : null}
                         <button

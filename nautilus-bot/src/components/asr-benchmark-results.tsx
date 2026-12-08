@@ -21,7 +21,7 @@ export function AsrBenchmarkResults({ results }: { results: BenchmarkResult[] })
             </div>
             <div className="ml-4 shrink-0 text-right">
               <p className="font-mono font-medium tabular-nums">{(result.processingTimeMs / 1000).toFixed(2)}s</p>
-              <p className="text-xs text-muted-foreground">{failed ? "Attempt duration" : "Processing time"}</p>
+              <p className="text-[13px] text-muted-foreground">{failed ? "Attempt duration" : "Processing time"}</p>
             </div>
           </div>
         );

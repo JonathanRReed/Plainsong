@@ -2455,7 +2455,7 @@ export function SettingsView() {
             <Button
               variant="outline"
               size="sm"
-              className="h-7 text-xs"
+              className="h-7 text-[13px]"
               aria-label={`Open System Settings to turn on Accessibility for ${rowLabel.toLowerCase()} hold`}
               onClick={() => void openPermissionSettings("accessibility")}
             >
@@ -2860,7 +2860,7 @@ export function SettingsView() {
               {micTestActive && (
                 <>
                   {micTest.usingSystemDefault ? (
-                    <p className="mt-3 text-xs text-muted-foreground">
+                    <p className="mt-3 text-sm text-muted-foreground">
                       The chosen microphone can&apos;t be checked here, so
                       this is the system default. Dictation still uses the
                       one you chose.

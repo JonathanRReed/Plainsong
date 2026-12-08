@@ -231,7 +231,7 @@ export function RecordingWaveform({
       {isRecording && (
         <div className="settle-in absolute top-2 right-2 flex items-center gap-1.5">
           <span className="neume neume-lit motion-safe:animate-pulse" aria-hidden="true" />
-          <span className="font-mono text-[0.6875rem] font-medium uppercase tracking-[0.18em] text-gold-text">
+          <span className="font-mono text-xs font-medium uppercase tracking-[0.18em] text-gold-text">
             LIVE
           </span>
         </div>

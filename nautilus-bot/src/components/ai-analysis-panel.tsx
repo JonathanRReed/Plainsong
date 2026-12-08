@@ -132,7 +132,7 @@ function CitationQuote({ citation, recordingId, notes }: {citation: CitationSour
     typeof citation.startTime === "number" && typeof citation.endTime === "number");
   const label = isNote ? "Written note" : knownTranscript ? "Transcript" : citation.sourceKind == null ? "Source not recorded" : "Unknown source";
   return (
-    <p className="text-xs text-muted-foreground italic">
+    <p className="text-sm text-muted-foreground italic">
       <span className="not-italic font-medium">{label}{usable ? "" : " · Unverified reference"}</span>{" "}
       &ldquo;{citation.text}&rdquo;
       {knownTranscript && usable ? <span className="not-italic ml-1">({citation.startTime!.toFixed(1)}s - {citation.endTime!.toFixed(1)}s)</span> : null}
@@ -667,7 +667,7 @@ export function AiAnalysisPanel({
               {getTemplateIcon(template.icon)}
               {template.name}
             </div>
-            <p className="text-xs text-muted-foreground font-normal">
+            <p className="text-sm text-muted-foreground font-normal">
               {template.description}
             </p>
           </Button>
@@ -741,7 +741,7 @@ export function AiAnalysisPanel({
                             Save as prompt
                           </Button>
                         ) : null}
-                        <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                        <p className="font-mono text-xs text-muted-foreground tabular-nums">
                           {formatTime(message.createdAt)}
                         </p>
                       </div>
@@ -772,7 +772,7 @@ export function AiAnalysisPanel({
             <span>{analysisProgress.message}</span>
           </div>
           {analysisProgress.strategy === "chunked" && analysisProgress.total > 0 ? (
-            <p className="mt-1 text-xs">
+            <p className="mt-1 text-sm">
               Full transcript coverage · {analysisProgress.completed} of{" "}
               {analysisProgress.total}
             </p>
@@ -805,7 +805,7 @@ export function AiAnalysisPanel({
               // One way forward, in the app: the built-in model needs no
               // terminal and no account, and Ollama or a cloud key are
               // choices made in Search & AI.
-              <div className="mt-3 space-y-2 rounded-lg bg-muted p-3 text-xs text-muted-foreground">
+              <div className="mt-3 space-y-2 rounded-lg bg-muted p-3 text-sm text-muted-foreground">
                 <p>
                   Choose who answers in Search &amp; AI. The built-in model runs on this Mac
                   without an account; Ollama and cloud providers are optional.
@@ -869,7 +869,7 @@ export function AiAnalysisPanel({
             </ScrollArea>
             
             {showUncertaintyBanner && (
-              <div className="mt-4 p-2 rounded-md bg-rust/10 text-rust text-xs">
+              <div className="mt-4 p-2 rounded-md bg-rust/10 text-rust text-sm">
                 {answerReviewWarning}
               </div>
             )}
@@ -969,7 +969,7 @@ export function AiAnalysisPanel({
             </div>
 
             {taskReviewWarning && (
-              <div className="mt-4 rounded-md bg-rust/10 p-2 text-xs text-rust">
+              <div className="mt-4 rounded-md bg-rust/10 p-2 text-sm text-rust">
                 {taskReviewWarning}
               </div>
             )}

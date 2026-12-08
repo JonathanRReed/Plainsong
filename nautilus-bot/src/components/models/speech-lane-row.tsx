@@ -228,7 +228,7 @@ export function SpeechLaneRow({
               >
                 <p
                   aria-hidden="true"
-                  className="pt-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+                  className="pt-1 text-[13px] font-semibold uppercase tracking-wide text-muted-foreground"
                 >
                   {section.title}
                 </p>

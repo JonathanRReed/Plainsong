@@ -34,7 +34,7 @@ export function MeetingMicrophoneFallback({ recordingId, input, dismissed = fals
   return <section aria-label="Meeting microphone" className="rounded-md border border-rust/30 bg-rust/10 p-3 text-sm">
     <p role="status">Using {input.resolvedName}.</p>
     <p className="mt-1">{input.requestedName ? `${input.requestedName} is unavailable, so Plainsong is using this microphone.` : "Plainsong is using a fallback microphone."}</p>
-    <p className="mt-1 text-xs text-muted-foreground">Microphone changes apply to the next recording.</p>
+    <p className="mt-1 text-sm text-muted-foreground">Microphone changes apply to the next recording.</p>
     <div className="mt-2 flex gap-2">
       <Button type="button" variant="outline" size="sm" onClick={() => {
         void Promise.resolve().then(onSettings).catch(() => {

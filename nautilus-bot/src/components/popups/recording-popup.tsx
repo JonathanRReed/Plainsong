@@ -945,7 +945,7 @@ export function RecordingPopup() {
     </>
   ) : null;
   const statusBadge = (
-    <span className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+    <span className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-xs font-medium ${
       isFailure || isTranscribing || isPreparing || (captureIsLive && pauseView.paused)
         ? "border-rust/30 bg-rust/10 text-rust"
         : `border-gold/40 bg-gold/10 text-gold-text${displayMode === "full" ? " gilt-halo" : ""}`
@@ -1004,7 +1004,7 @@ export function RecordingPopup() {
           </div>
           )}
           {!activeMicrophoneFallback && <span
-            className={`min-w-0 truncate font-mono text-xs font-medium${
+            className={`min-w-0 truncate font-mono text-[13px] font-medium${
               captureIsLive && pauseView.paused ? " text-rust" : ""
             }`}
           >
@@ -1138,12 +1138,12 @@ export function RecordingPopup() {
         <div className="flex flex-wrap items-center gap-2">
           {displayMode === "full" && statusBadge}
           {displayMode === "full" && captureIsLive && (
-            <span className="inline-flex items-center gap-2 rounded-full border border-border/80 bg-muted/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+            <span className="inline-flex items-center gap-2 rounded-full border border-border/80 bg-muted/60 px-2.5 py-1 text-xs font-medium text-muted-foreground">
               <span className="neume neume-hollow" />
               Instant notes
             </span>
           )}
-          <span className="inline-flex items-center gap-2 rounded-full border border-border/80 bg-muted/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+          <span className="inline-flex items-center gap-2 rounded-full border border-border/80 bg-muted/60 px-2.5 py-1 text-xs font-medium text-muted-foreground">
             {systemAudioActive ? (
               <Monitor className="h-3.5 w-3.5" />
             ) : (
@@ -1151,23 +1151,23 @@ export function RecordingPopup() {
             )}
             {captureModeLabel}
           </span>
-          {displayMode === "full" && <span className="inline-flex items-center gap-2 rounded-full border border-border/80 bg-muted/60 px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+          {displayMode === "full" && <span className="inline-flex items-center gap-2 rounded-full border border-border/80 bg-muted/60 px-2.5 py-1 text-xs font-medium text-muted-foreground">
             Template: {meetingTemplateLabel}
           </span>}
           {consentStatus.tracked ? (
-            <span className="inline-flex items-center gap-2 rounded-full border border-border/80 bg-muted/60 px-2.5 py-1 text-[11px] font-medium text-foreground">
+            <span className="inline-flex items-center gap-2 rounded-full border border-border/80 bg-muted/60 px-2.5 py-1 text-xs font-medium text-foreground">
               <CheckCircle2 className="h-3.5 w-3.5" />
               {consentStatus.label}
             </span>
           ) : null}
           {transcriptionPreview.trim() ? (
-            <span className="inline-flex items-center gap-2 rounded-full border border-border/80 bg-muted/60 px-2.5 py-1 text-[11px] font-medium text-foreground">
+            <span className="inline-flex items-center gap-2 rounded-full border border-border/80 bg-muted/60 px-2.5 py-1 text-xs font-medium text-foreground">
               <CheckCircle2 className="h-3.5 w-3.5" />
               {previewDelay.label}
             </span>
           ) : null}
           {lostAudioSeconds > 0 ? (
-            <span className="inline-flex items-center gap-2 rounded-full border border-rust/30 bg-rust/10 px-2.5 py-1 text-[11px] font-medium text-rust">
+            <span className="inline-flex items-center gap-2 rounded-full border border-rust/30 bg-rust/10 px-2.5 py-1 text-[13px] font-medium text-rust">
               <span className="neume neume-hollow" aria-hidden="true" />
               {Math.round(lostAudioSeconds)}s not transcribed
             </span>
@@ -1184,7 +1184,7 @@ export function RecordingPopup() {
         {captureWarning ? (
           <div role="alert" className="mt-3 rounded-xl border border-rust/30 bg-rust/10 p-2.5 text-sm leading-5 text-rust">
             <p>{captureWarning}</p>
-            <button type="button" className="mt-2 rounded-md border border-rust/30 px-2.5 py-1 text-xs font-medium hover:bg-rust/10"
+            <button type="button" className="mt-2 rounded-md border border-rust/30 px-2.5 py-1 text-[13px] font-medium hover:bg-rust/10"
               onClick={() => void openMainApp("settings")}>
               Open settings
             </button>
@@ -1258,7 +1258,7 @@ export function RecordingPopup() {
 
           <div className="flex items-center gap-3">
             <div className="rounded-2xl border border-border/80 bg-muted/40 px-3 py-2 text-right shadow-lg shadow-foreground/10">
-              <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+              <p className="font-mono text-xs uppercase tracking-[0.18em] text-muted-foreground">
                 {captureIsLive ? (pauseView.paused ? "Paused" : "Elapsed") : "Status"}
               </p>
               <p
@@ -1276,7 +1276,7 @@ export function RecordingPopup() {
 
         {displayMode === "full" && (
           <div className="mt-4 flex flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
               <button
                 type="button"
                 className="rounded-lg border border-border/80 bg-muted/50 px-2.5 py-1.5 hover:bg-muted"
@@ -1308,10 +1308,10 @@ export function RecordingPopup() {
             <div className="grid gap-3 lg:grid-cols-[minmax(0,1.05fr)_minmax(220px,0.95fr)]">
               <div className="rounded-2xl border border-border/80 bg-muted/30 p-3">
                 <div className="mb-2 flex items-center justify-between">
-                  <p className="font-mono text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
+                  <p className="font-mono text-[13px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
                     Live notes
                   </p>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-[13px] text-muted-foreground">
                     Autosaves to this meeting
                   </p>
                 </div>
@@ -1339,7 +1339,7 @@ export function RecordingPopup() {
                 }`}
               >
                 <div className="mb-1 flex items-center justify-between">
-                  <p className="font-mono text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
+                  <p className="font-mono text-[13px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
                     {previewDelay.label}
                   </p>
                 </div>
@@ -1360,7 +1360,7 @@ export function RecordingPopup() {
           <p aria-label="Transcript preview" className="manuscript mt-2 line-clamp-2 text-sm leading-5 text-foreground">{transcriptionPreview}</p>
         )}
         {displayMode === "compact" && consentStatus.needsManualNotice && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
             <button type="button" className="rounded-lg border border-border/80 bg-muted/50 px-2.5 py-1.5 hover:bg-muted"
               disabled={copyingNotice} onClick={() => void handleCopyNotice()}>
               {copyingNotice ? "Copying…" : "Copy notice"}

@@ -3976,7 +3976,7 @@ function PermRow({
       className="flex items-start justify-between gap-3 rounded-lg border border-border p-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <div className="flex min-w-0 items-start gap-2.5">
-        <span className="rubric-muted mt-0.5 shrink-0 text-[0.65rem]" aria-hidden="true">
+        <span className="rubric-muted mt-0.5 shrink-0 text-xs" aria-hidden="true">
           {order}
         </span>
         <span className="mt-0.5 shrink-0 text-muted-foreground">{icon}</span>
@@ -4031,7 +4031,7 @@ function PermRow({
             variant="outline"
             size="sm"
             onClick={onFix}
-            className="h-7 text-xs"
+            className="h-7 text-[13px]"
             // Two rows send the reader to the same Accessibility list, so the
             // accessible name says which row's button this is.
             aria-label={`Open macOS ${gate.settingsLabel} settings for ${gate.label}`}
@@ -4085,7 +4085,7 @@ function SpeechChoiceSection({
   const others = choices.filter((choice) => !choice.recommended);
   return (
     <div role="group" aria-labelledby={headingId} aria-describedby={`${headingId}-hint`} className="space-y-2">
-      <p className="flex flex-wrap items-baseline gap-x-2 px-1 text-xs">
+      <p className="flex flex-wrap items-baseline gap-x-2 px-1 text-[13px]">
         <span id={headingId} className="font-semibold uppercase tracking-wide text-card-foreground/80">
           {title}
         </span>
@@ -4335,7 +4335,7 @@ function DictationModelStep({
                 Already set up and ready on this Mac.
               </span>
             </span>
-            <span className="flex shrink-0 flex-col items-end pt-0.5 text-xs text-muted-foreground">
+            <span className="flex shrink-0 flex-col items-end pt-0.5 text-[13px] text-muted-foreground">
               {preservedRoute.label}
             </span>
           </Radio.Root>
@@ -5111,7 +5111,7 @@ function MeetingSetupStep({
                 What Plainsong&apos;s own check reported, for troubleshooting.
               </p>
               {details.map((line) => (
-                <p key={line} className="break-words font-mono text-xs text-muted-foreground">
+                <p key={line} className="break-words font-mono text-[13px] text-muted-foreground">
                   {line}
                 </p>
               ))}

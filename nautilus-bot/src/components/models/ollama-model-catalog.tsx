@@ -42,30 +42,30 @@ export function OllamaModelCatalog({ models, busyModelId, progressPercent, error
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <p className="text-sm font-medium">{model.displayName}</p>
-                  <p className="text-xs text-muted-foreground">{model.id} · {model.provider} · {size(model.diskSizeBytes)} · {formatNumber(model.contextTokens)} context</p>
-                  <p className="text-xs text-muted-foreground">{model.license} · For {model.lanes.join(" and ")}</p>
+                  <p className="text-[13px] text-muted-foreground">{model.id} · {model.provider} · {size(model.diskSizeBytes)} · {formatNumber(model.contextTokens)} context</p>
+                  <p className="text-[13px] text-muted-foreground">{model.license} · For {model.lanes.join(" and ")}</p>
                 </div>
-                {model.ready ? <span className="text-xs text-emerald-600">Files verified</span> : busy ? (
-                  <button type="button" className="rounded border px-2 py-1 text-xs" onClick={onCancel}>Cancel{progressPercent === null ? "" : ` ${progressPercent}%`}</button>
+                {model.ready ? <span className="text-[13px] text-emerald-600">Files verified</span> : busy ? (
+                  <button type="button" className="rounded border px-2 py-1 text-[13px]" onClick={onCancel}>Cancel{progressPercent === null ? "" : ` ${progressPercent}%`}</button>
                 ) : (
-                  <button type="button" className="rounded border px-2 py-1 text-xs" disabled={busyModelId !== null || (needsAcceptance && !accepted[model.id])} onClick={() => onInstall(model.id, accepted[model.id] === true)}>Install</button>
+                  <button type="button" className="rounded border px-2 py-1 text-[13px]" disabled={busyModelId !== null || (needsAcceptance && !accepted[model.id])} onClick={() => onInstall(model.id, accepted[model.id] === true)}>Install</button>
                 )}
               </div>
               {minimumMemory || recommendedMemory ? (
-                <p className="mt-2 text-xs text-muted-foreground">
+                <p className="mt-2 text-sm text-muted-foreground">
                   Memory: {[minimumMemory && `${minimumMemory} minimum`, recommendedMemory && `${recommendedMemory} recommended`].filter(Boolean).join(" · ")}
                 </p>
               ) : null}
               {model.disclosure && (!needsAcceptance || model.ready) ? (
-                <p className="mt-2 text-xs text-muted-foreground">{model.disclosure}</p>
+                <p className="mt-2 text-sm text-muted-foreground">{model.disclosure}</p>
               ) : null}
               {needsAcceptance && !model.ready ? (
-                <label className="mt-2 flex gap-2 text-xs text-muted-foreground">
+                <label className="mt-2 flex gap-2 text-sm text-muted-foreground">
                   <input type="checkbox" checked={accepted[model.id] === true} onChange={(event) => setAccepted((previous) => ({ ...previous, [model.id]: event.target.checked }))} />
                   <span>{model.disclosure}</span>
                 </label>
               ) : null}
-              {digestMismatch ? <p className="mt-2 text-xs text-rust">The installed copy doesn&apos;t match the version Plainsong checked. Install it again before choosing it.</p> : null}
+              {digestMismatch ? <p className="mt-2 text-sm text-rust">The installed copy doesn&apos;t match the version Plainsong checked. Install it again before choosing it.</p> : null}
             </div>
           );
         })}

@@ -145,7 +145,7 @@ export const EditableTitle = forwardRef<EditableTitleHandle, EditableTitleProps>
         className
       )}
     />
-    {saveFailed && <span id={saveErrorId} role="alert" className="block font-sans text-xs font-normal tracking-normal text-rust">
+    {saveFailed && <span id={saveErrorId} role="alert" className="block font-sans text-sm font-normal tracking-normal text-rust">
       Could not save the title. Your edit is still here. Press Enter to retry.
     </span>}
     </>

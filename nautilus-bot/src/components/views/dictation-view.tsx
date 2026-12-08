@@ -5825,13 +5825,13 @@ export function DictationView() {
                     changeLatestDraft(text, true);
                   }}
                 />
-                {latestEditTargetId && <p className="text-xs text-muted-foreground" role="status">
+                {latestEditTargetId && <p className="text-sm text-muted-foreground" role="status">
                   {latestEditSaving ? "Saving changes…" : transcribedText !== (latestSavedEdit ?? latestEditContextRef.current.original)
                     ? "Not saved to history" : latestEditStatus ?? "Saved in history"}
                 </p>}
                 {latestRecoveryDraft ? (
                   <div aria-label="Draft recovery" role={latestRecoveryDraft.status === "error" ? "alert" : "status"}
-                    className={`flex flex-wrap items-center justify-between gap-2 text-xs ${latestRecoveryDraft.status === "error" ? "text-rust" : "text-muted-foreground"}`}>
+                    className={`flex flex-wrap items-center justify-between gap-2 text-sm ${latestRecoveryDraft.status === "error" ? "text-rust" : "text-muted-foreground"}`}>
                     <p>{latestRecoveryDraft.status === "pending"
                       ? "Saving a recovery copy on this Mac…"
                       : latestRecoveryDraft.status === "saved"
@@ -6173,7 +6173,7 @@ export function DictationView() {
             {dictationInsights ? (
               <div className="space-y-3">
                 <DictationStats insights={dictationInsights} />
-                <div className="flex flex-wrap gap-x-6 gap-y-2 px-1 text-xs text-muted-foreground">
+                <div className="flex flex-wrap gap-x-6 gap-y-2 px-1 text-[13px] text-muted-foreground">
                   {[
                     { label: "Last 7 days", value: formatNumber(Math.round(dictationInsights.lastSevenDaysDictations)) },
                     { label: "Active days", value: formatNumber(Math.round(dictationInsights.activeDays)) },

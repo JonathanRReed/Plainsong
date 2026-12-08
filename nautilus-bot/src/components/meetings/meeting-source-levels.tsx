@@ -33,7 +33,7 @@ function LevelRow({
   const fill = meterFill(level);
   return (
     <div className="flex items-center gap-2">
-      <span className="flex w-28 shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+      <span className="flex w-28 shrink-0 items-center gap-1.5 text-[13px] text-muted-foreground">
         {icon}
         {label}
       </span>
@@ -51,7 +51,7 @@ function LevelRow({
         />
       </div>
       {note ? (
-        <span className="shrink-0 text-xs text-muted-foreground">{note}</span>
+        <span className="shrink-0 text-[13px] text-muted-foreground">{note}</span>
       ) : null}
     </div>
   );

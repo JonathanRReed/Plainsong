@@ -7329,7 +7329,7 @@ export function RecordingsView() {
                                       onEdit={!isEditingActionItems ? (original, replacement) => mutateActionRow(original, replacement) : undefined}
                                       onAdd={!isEditingActionItems ? (replacement) => mutateActionRow(null, replacement) : undefined}
                                       onDelete={!isEditingActionItems ? (original, sourceIndex) => mutateActionRow(original, null, sourceIndex) : undefined} />
-                                    {savingActionCompletion ? <p role="status" className="text-xs text-muted-foreground">Saving task change…</p> : null}
+                                    {savingActionCompletion ? <p role="status" className="text-[13px] text-muted-foreground">Saving task change…</p> : null}
                                     {actionCompletionError ? <p role="alert" className="text-sm text-rust">{actionCompletionError}</p> : null}
                                   </div>
                                 }
@@ -8374,7 +8374,7 @@ export function RecordingsView() {
                       repeated here. */}
                   <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-muted-foreground">
                     <details key={selectedRecording?.id} className="min-w-0 flex-1">
-                      <summary className="cursor-pointer text-xs">Transcription details</summary>
+                      <summary className="cursor-pointer text-[13px]">Transcription details</summary>
                       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
                     <span>
                       {selectedTranscriptDetails?.actualProvider ??

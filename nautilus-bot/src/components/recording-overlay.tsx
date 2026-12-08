@@ -358,7 +358,7 @@ export function ConsentDialog({
                   <div className="font-medium">
                     {t.label}
                     {t.isCustom ? (
-                      <span className="ml-1.5 rounded-full border border-border bg-muted px-1.5 py-0.5 align-middle font-mono text-[9px] font-medium uppercase tracking-wide text-muted-foreground">
+                      <span className="ml-1.5 rounded-full border border-border bg-muted px-1.5 py-0.5 align-middle font-mono text-xs font-medium uppercase tracking-wide text-muted-foreground">
                         Yours
                       </span>
                     ) : null}
@@ -376,7 +376,7 @@ export function ConsentDialog({
                   {selectedTemplate.description}
                 </p>
               </div>
-              <span className="shrink-0 rounded-full border bg-background px-2 py-1 font-mono text-[11px] font-medium tracking-wide text-muted-foreground">
+              <span className="shrink-0 rounded-full border bg-background px-2 py-1 font-mono text-xs font-medium tracking-wide text-muted-foreground">
                 {captureMode === "me_them" ? "Me + Them" : "Mic only"}
               </span>
             </div>
@@ -384,7 +384,7 @@ export function ConsentDialog({
               {selectedTemplate.notesOutline.slice(0, 4).map((section) => (
                 <span
                   key={section}
-                  className="rounded-full border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground"
+                  className="rounded-full border border-border bg-background px-2 py-1 text-[13px] text-muted-foreground"
                 >
                   {section}
                 </span>

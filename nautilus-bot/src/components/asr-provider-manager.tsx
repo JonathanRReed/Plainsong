@@ -1524,7 +1524,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
             )}
 
           <div className="space-y-2">
-            <Label className="text-xs text-muted-foreground">Model</Label>
+            <Label className="text-[13px] text-muted-foreground">Model</Label>
             {modelOptions.length > 1 ? (
               <Select
                 value={selectedModelId}
@@ -1551,7 +1551,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
           </div>
 
           {provider.engineDiagnostics ? (
-            <div className="rounded-md border border-border/60 bg-muted/20 px-3 py-2 text-xs space-y-1">
+            <div className="rounded-md border border-border/60 bg-muted/20 px-3 py-2 text-sm space-y-1">
               <p className="text-muted-foreground">
                 Active engine:{" "}
                 <span className="font-mono">
@@ -1604,7 +1604,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
                   href={provider.modelInfo.sourceUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-xs text-muted-foreground hover:underline"
+                  className="text-[13px] text-muted-foreground hover:underline"
                 >
                   Learn more
                 </a>
@@ -1690,7 +1690,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
                 <span
                   role="status"
                   aria-label={`${provider.name} needs setup before it can be used. Use the setup steps below.`}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-rust/30 bg-rust/10 px-2.5 py-1.5 text-xs font-medium text-rust"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-rust/30 bg-rust/10 px-2.5 py-1.5 text-[13px] font-medium text-rust"
                 >
                   <span aria-hidden="true" className="neume neume-rust" />
                   Needs setup
@@ -1699,7 +1699,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
                 <span
                   role="status"
                   aria-label={`${provider.name} is not enabled in this build and cannot be selected.`}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-xs font-medium text-muted-foreground"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-[13px] font-medium text-muted-foreground"
                 >
                   <span aria-hidden="true" className="neume neume-hollow" />
                   Not enabled
@@ -1708,7 +1708,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
             </div>
           </div>
           {(runtimeIssue || providerError) && (
-            <div className="space-y-2 rounded-md border border-rust/30 bg-rust/10 px-3 py-2 text-xs text-rust">
+            <div className="space-y-2 rounded-md border border-rust/30 bg-rust/10 px-3 py-2 text-sm text-rust">
               <p>{providerError ?? runtimeIssue}</p>
               {selection.reason === "runtime_unavailable" && (
                 <>
@@ -1874,7 +1874,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
             {benchmarkHistory.map((entry) => (
               <div
                 key={entry.id}
-                className="flex items-center justify-between rounded-lg border p-2 text-xs"
+                className="flex items-center justify-between rounded-lg border p-2 text-sm"
               >
                 <div>
                   <p className="font-medium">{entry.providerName}</p>

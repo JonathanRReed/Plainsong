@@ -150,8 +150,8 @@ export function UnfinishedDictationEdits({
                 <p
                   className={
                     draft.status === "error"
-                      ? "text-xs text-rust"
-                      : "text-xs text-muted-foreground"
+                      ? "text-sm text-rust"
+                      : "text-sm text-muted-foreground"
                   }
                 >
                   {statusLabel(draft)}
@@ -219,8 +219,8 @@ export function UnfinishedDictationEdits({
               <p
                 className={
                   copyStatus.result === "error"
-                    ? "text-xs text-rust"
-                    : "text-xs text-muted-foreground"
+                    ? "text-sm text-rust"
+                    : "text-sm text-muted-foreground"
                 }
                 role={copyStatus.result === "error" ? "alert" : "status"}
               >
@@ -230,7 +230,7 @@ export function UnfinishedDictationEdits({
               </p>
             ) : null}
             {draft.status === "error" && draft.error ? (
-              <p className="text-xs text-rust">{draft.error}</p>
+              <p className="text-sm text-rust">{draft.error}</p>
             ) : null}
           </article>
         ))}
