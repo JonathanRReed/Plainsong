@@ -299,6 +299,7 @@ vi.mock("@/lib/backend", () => ({
   deleteModelFile: vi.fn(async () => {}),
   isSileroVadModelDownloaded: vi.fn(async () => false),
   downloadSileroVadModel: vi.fn(async () => {}),
+  getRecordings: vi.fn(async () => []),
   migrateToEncryptedStorage: vi.fn(),
   openPermissionSettings: vi.fn(),
   refreshAsrRuntimeProbes: vi.fn(async () => {}),
@@ -3202,6 +3203,53 @@ describe("Settings structure", () => {
     expect(retry).toBeEnabled();
     fireEvent.click(retry);
     await waitFor(() => expect(backend.testSystemAudioCapture).toHaveBeenCalled());
+  });
+
+  describe("shorter dictation auto-delete", () => {
+    async function openRetention(overrides: Record<string, unknown> = {}) {
+      const backend = await import("@/lib/backend");
+      const created = new Date(Date.now() - 100 * 3_600_000).toISOString();
+      vi.mocked(backend.getRecordings).mockResolvedValue(
+        [1, 2].map((id) => ({ id: `d${id}`, sourceType: "dictation", status: "completed", createdAt: created })) as never,
+      );
+      vi.mocked(backend.getSettings).mockResolvedValueOnce({
+        ...baseSettings,
+        transcription: { ...baseSettings.transcription, ...overrides },
+      } as unknown as Awaited<ReturnType<typeof backend.getSettings>>);
+      render(<ToastProvider><SettingsView /></ToastProvider>);
+      await screen.findByText("How Plainsong listens, writes, and what it keeps.");
+      openSection("Privacy & data");
+    }
+    const saved = () => patchStore?.transcription.dictationRetentionPreset;
+
+    it("asks first, keeps the setting on cancel and saves on confirm", async () => {
+      await openRetention({ dictationRetentionPreset: "never" });
+      const picker = await screen.findByRole("combobox", { name: "Auto-delete dictations" });
+      await chooseOption(picker, "After 24 hours");
+      const ask = await screen.findByRole("dialog", { name: "Delete 2 dictations older than 24 hours?" });
+      expect(within(ask).getByRole("button", { name: "Cancel" })).toHaveFocus();
+      fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(picker).toHaveTextContent("Never");
+      expect(settingsSave).not.toHaveBeenCalled();
+
+      await chooseOption(picker, "After 24 hours");
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete dictations" }));
+      await waitFor(() => expect(saved()).toBe("24h"));
+    });
+
+    it("does not save custom hours while they are being typed", async () => {
+      await openRetention({ dictationRetentionPreset: "custom", dictationRetentionCustomHours: 500 });
+      const hours = await screen.findByRole("spinbutton", { name: "Custom retention hours" });
+      fireEvent.change(hours, { target: { value: "7" } });
+      fireEvent.change(hours, { target: { value: "72" } });
+      expect(settingsSave).not.toHaveBeenCalled();
+      fireEvent.blur(hours);
+      const ask = await screen.findByRole("dialog", { name: "Delete 2 dictations older than 72 hours?" });
+      fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.getByRole("spinbutton", { name: "Custom retention hours" })).toHaveValue(500));
+      expect(settingsSave).not.toHaveBeenCalled();
+    });
   });
 
 });

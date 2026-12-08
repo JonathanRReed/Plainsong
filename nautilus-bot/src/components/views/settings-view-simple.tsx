@@ -44,6 +44,8 @@ import {
   SettingsSwitch,
   settingAnchorId,
 } from "@/components/ui/settings-control";
+import { CommittedNumberInput } from "@/components/ui/committed-number-input";
+import { useDictationRetentionConfirm } from "@/components/dictation-retention-confirm";
 import { CalendarSettingsSection } from "@/components/meetings/calendar-settings-section";
 import { LocalToolsSection } from "@/components/local-tools-section";
 import { RememberedVoicesSection } from "@/components/remembered-voices-section";
@@ -183,6 +185,7 @@ import {
   resolveSettingsSection,
   type SettingsSectionId,
   type SettingsTabRequest,
+  registerViewLeaveGuard,
 } from "@/lib/navigation";
 import {
   SETTINGS_SECTIONS,
@@ -1670,6 +1673,46 @@ export function SettingsView() {
     },
     [flushPendingSettingsSave, queueSettingsSave],
   );
+
+  const {
+    requestRetentionChange,
+    isAskingAboutRetention,
+    cancelledCount: retentionCancelledCount,
+    retentionConfirmDialog,
+  } = useDictationRetentionConfirm();
+  const changeDictationRetention = (change: {
+    dictationRetentionPreset?: "custom" | "immediate" | "24h" | "72h" | "never";
+    dictationRetentionCustomHours?: number;
+  }) => {
+    const transcription = latestSettingsRef.current?.transcription;
+    if (!transcription) return;
+    const current = {
+      preset: transcription.dictationRetentionPreset ?? "never",
+      customHours: transcription.dictationRetentionCustomHours ?? 24,
+    };
+    requestRetentionChange(
+      current,
+      {
+        preset: change.dictationRetentionPreset ?? current.preset,
+        customHours: change.dictationRetentionCustomHours ?? current.customHours,
+      },
+      () => {
+        const latest = latestSettingsRef.current;
+        if (!latest) return;
+        updateSettings(
+          { ...latest, transcription: { ...latest.transcription, ...change } },
+          { immediate: true },
+        );
+      },
+    );
+  };
+  // A navigation shortcut unmounts the view before the hours field can blur.
+  useEffect(() => registerViewLeaveGuard("settings", async () => {
+    if (document.activeElement instanceof HTMLElement && document.activeElement.id === "retention-custom-hours") {
+      document.activeElement.blur();
+    }
+    return !isAskingAboutRetention();
+  }));
 
   const persistSavedPrompts = useCallback(
     async (next: readonly SavedPrompt[]): Promise<boolean> => {
@@ -4434,42 +4477,28 @@ export function SettingsView() {
             "never"
           }
           onChange={(value) =>
-            void updateSettings({
-              ...settings,
-              transcription: {
-                ...settings.transcription,
-                dictationRetentionPreset: value as "custom" | "immediate" | "24h" | "72h" | "never",
-              },
+            changeDictationRetention({
+              dictationRetentionPreset: value as "custom" | "immediate" | "24h" | "72h" | "never",
             })
           }
           footnote={
             (settings.transcription.dictationRetentionPreset ??
               "never") === "custom" ? (
-              <SettingsInput
+              <SettingsRow
                 className="pt-2"
                 label="Custom retention hours"
                 description="How many hours a dictation survives before it is deleted. The clock starts when it was captured."
-                type="number"
-                min={1}
-                value={String(
-                  settings.transcription
-                    .dictationRetentionCustomHours ?? 24,
-                )}
-                onBlur={handleSettingsTextBlur}
-                onKeyDown={handleSettingsTextKeyDown}
-                onChange={(value) => {
-                  const nextHours = Math.max(
-                    1,
-                    Number(value) || 1,
-                  );
-                  void updateSettings({
-                    ...settings,
-                    transcription: {
-                      ...settings.transcription,
-                      dictationRetentionCustomHours: nextHours,
-                    },
-                  });
-                }}
+                control={
+                  <CommittedNumberInput
+                    key={retentionCancelledCount}
+                    id="retention-custom-hours"
+                    aria-label="Custom retention hours"
+                    min={1}
+                    className="h-9 w-full shrink-0 rounded-md border bg-background px-3 text-sm @md:w-56"
+                    value={settings.transcription.dictationRetentionCustomHours ?? 24}
+                    onCommit={(hours) => changeDictationRetention({ dictationRetentionCustomHours: hours })}
+                  />
+                }
               />
             ) : null
           }
@@ -5692,6 +5721,7 @@ export function SettingsView() {
           )}
         </div>
       </div>
+      {retentionConfirmDialog}
     </div>
   );
 }

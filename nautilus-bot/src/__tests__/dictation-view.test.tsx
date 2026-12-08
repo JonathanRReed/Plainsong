@@ -156,6 +156,7 @@ const backendMocks = vi.hoisted(() => ({
   recordingsError: null as string | null,
   recordingsLoading: false,
   deleteRecording: vi.fn(async () => {}),
+  getRecordings: vi.fn(async (): Promise<Recording[]> => []),
   startDictation: vi.fn(async () => {}),
   stopDictation: vi.fn(async () => ""),
   invoke: vi.fn(async (_command: string, _params?: unknown): Promise<unknown> => ({ pasted: true, copied: false })),
@@ -415,6 +416,7 @@ vi.mock("@/lib/backend/recordings", () => ({
   getRecording: backendMocks.getRecording,
   getTranscript: backendMocks.getTranscript,
   deleteRecording: backendMocks.deleteRecording,
+  getRecordings: backendMocks.getRecordings,
 }));
 
 vi.mock("@/lib/backend/dictation-drafts", () => ({
@@ -6263,7 +6265,7 @@ describe("DictationView modes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Import CSV" }));
 
     expect(await screen.findByText("Import Dictionary CSV")).toBeInTheDocument();
-    const csvEditor = screen.getByDisplayValue(/spoken_form,replacement/);
+    const csvEditor = screen.getByRole("textbox", { name: "Dictionary CSV" });
     fireEvent.change(csvEditor, {
       target: { value: "spoken_form,replacement\nopen ai,OpenAI" },
     });
@@ -7423,6 +7425,213 @@ describe("DictationView modes", () => {
       });
       expect(screen.queryByDisplayValue("john")).not.toBeInTheDocument();
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("work is not destroyed without a question", () => {
+    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+    const history = () => [
+      createSavedDictation({ id: "old-1", createdAt: hoursAgo(100) }),
+      createSavedDictation({ id: "old-2", createdAt: hoursAgo(30) }),
+      createSavedDictation({ id: "new-1", createdAt: hoursAgo(1) }),
+      createSavedDictation({ id: "unfinished", createdAt: hoursAgo(100), status: "processing" }),
+      createSavedDictation({ id: "meeting", createdAt: hoursAgo(100), sourceType: "meeting" }),
+    ];
+    const savedRetention = () =>
+      backendMocks.saveSettings.mock.calls.map(([settings]) => settings.transcription.dictationRetentionPreset);
+
+    async function chooseRetention(option: string) {
+      await openConfigTab("Capture");
+      const picker = await screen.findByRole("combobox", { name: "Auto-delete dictation recordings" });
+      fireEvent.keyDown(picker, { key: "ArrowDown" });
+      fireEvent.click(await screen.findByRole("option", { name: option }));
+      return picker;
+    }
+
+    it("asks before a shorter auto-delete period and counts what goes now", async () => {
+      backendMocks.getRecordings.mockResolvedValue(history());
+      render(<DictationView />);
+      const picker = await chooseRetention("After 24 hours");
+      const ask = await screen.findByRole("dialog", { name: "Delete 2 dictations older than 24 hours?" });
+      expect(within(ask).getByRole("button", { name: "Cancel" })).toHaveFocus();
+      fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(picker).toHaveTextContent("Never");
+      expect(savedRetention()).not.toContain("24h");
+
+      await chooseRetention("After 24 hours");
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete dictations" }));
+      await waitFor(() => expect(savedRetention()).toContain("24h"));
+      expect(picker).toHaveTextContent("After 24 hours");
+    });
+
+    it("counts every finished dictation before Immediately", async () => {
+      backendMocks.getRecordings.mockResolvedValue(history());
+      render(<DictationView />);
+      await chooseRetention("Immediately");
+      expect(await screen.findByRole("dialog", { name: "Delete all 3 dictations now?" })).toBeInTheDocument();
+      expect(savedRetention()).not.toContain("immediate");
+    });
+
+    it("says what goes in words when the history cannot be counted", async () => {
+      backendMocks.getRecordings.mockRejectedValue(new Error("unavailable"));
+      render(<DictationView />);
+      await chooseRetention("After 72 hours");
+      expect(await screen.findByRole("dialog", { name: "Delete dictations older than 72 hours?" })).toBeInTheDocument();
+    });
+
+    it("lengthens auto-delete without asking", async () => {
+      backendMocks.transcriptionOverrides.dictationRetentionPreset = "24h";
+      render(<DictationView />);
+      await chooseRetention("After 72 hours");
+      await waitFor(() => expect(savedRetention()).toContain("72h"));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("asks before fewer custom hours and restores the number on cancel", async () => {
+      backendMocks.transcriptionOverrides.dictationRetentionPreset = "custom";
+      backendMocks.transcriptionOverrides.dictationRetentionCustomHours = 200;
+      backendMocks.getRecordings.mockResolvedValue(history());
+      render(<DictationView />);
+      await openConfigTab("Capture");
+      const hours = await screen.findByLabelText("Custom hours");
+      await waitFor(() => expect(hours).toHaveValue(200));
+      fireEvent.change(hours, { target: { value: "48" } });
+      fireEvent.blur(hours);
+      const ask = await screen.findByRole("dialog", { name: "Delete 1 dictation older than 48 hours?" });
+      fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.getByLabelText("Custom hours")).toHaveValue(200));
+      expect(backendMocks.saveSettings).not.toHaveBeenCalled();
+    });
+
+    const profile = (id: string, name: string) => ({
+      id, name, description: "", profile: "normal_speed", customPrompt: null, insertionMode: "auto",
+      contextSource: "none", saveToInbox: true, copyToClipboard: false, commandModeEnabled: false,
+      dictationProvider: "moonshine", dictationModelId: "moonshine-base",
+    });
+    async function openSelectedProfile() {
+      backendMocks.transcriptionOverrides.dictationModePreset = "custom";
+      backendMocks.transcriptionOverrides.dictationSelectedCustomModeId = "one";
+      backendMocks.transcriptionOverrides.dictationCustomModes = [profile("one", "Standup notes"), profile("two", "Email")];
+      render(<DictationView />);
+      await openConfigTab("Profiles");
+      const name = await screen.findByLabelText("Profile name");
+      await waitFor(() => expect(name).toHaveValue("Standup notes"));
+      return name;
+    }
+
+    it("asks before the profile editor deletes a profile", async () => {
+      await openSelectedProfile();
+      fireEvent.click(screen.getByRole("button", { name: "Delete profile" }));
+      expect(screen.getByRole("group", { name: "Confirm deleting Standup notes" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Keep profile" })).toHaveFocus();
+      expect(backendMocks.saveSettings).not.toHaveBeenCalled();
+    });
+
+    it("asks before Use profile replaces unsaved profile edits", async () => {
+      const name = await openSelectedProfile();
+      fireEvent.change(name, { target: { value: "Standup, longer" } });
+      fireEvent.click(screen.getByRole("button", { name: "Use profile" }));
+      const ask = await screen.findByRole("dialog", { name: "Discard your unsaved profile changes?" });
+      fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+      expect(screen.getByLabelText("Profile name")).toHaveValue("Standup, longer");
+      fireEvent.click(screen.getByRole("button", { name: "Use profile" }));
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard changes" }));
+      await waitFor(() => expect(screen.getByLabelText("Profile name")).toHaveValue("Email"));
+    });
+
+    it("asks before leaving with unsaved profile edits", async () => {
+      const name = await openSelectedProfile();
+      await expect(canLeaveMainView("dictation")).resolves.toBe(true);
+      fireEvent.change(name, { target: { value: "Half typed" } });
+
+      let leaving!: Promise<boolean>;
+      act(() => { leaving = canLeaveMainView("dictation"); });
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+      await expect(leaving).resolves.toBe(false);
+      expect(screen.getByLabelText("Profile name")).toHaveValue("Half typed");
+
+      act(() => { leaving = canLeaveMainView("dictation"); });
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard changes" }));
+      await expect(leaving).resolves.toBe(true);
+    });
+
+    it("has nothing to ask about once the profile is saved", async () => {
+      const name = await openSelectedProfile();
+      fireEvent.change(name, { target: { value: "Renamed" } });
+      fireEvent.click(screen.getByRole("button", { name: "Update profile" }));
+      await waitFor(() => expect(backendMocks.saveSettings).toHaveBeenCalled());
+      await expect(canLeaveMainView("dictation")).resolves.toBe(true);
+    });
+
+    const snippet = { id: "snippet-1", trigger: "brb", expansion: "be right back", appScope: null,
+      caseSensitive: false, enabled: true, categoryScope: null,
+      createdAt: "2026-03-14T10:00:00Z", updatedAt: "2026-03-14T10:00:00Z" };
+
+    it("asks before removing a snippet and says when removal fails", async () => {
+      const backend = await import("@/lib/backend/dictation");
+      vi.mocked(backend.listDictationSnippets).mockResolvedValueOnce([snippet]);
+      vi.mocked(backend.deleteDictationSnippet).mockRejectedValueOnce(new Error("disk")).mockResolvedValueOnce(undefined as never);
+      render(<DictationView />);
+      await openConfigTab("Snippets");
+      await screen.findByDisplayValue("brb");
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+      const ask = await screen.findByRole("dialog", { name: "Remove the snippet “brb”?" });
+      expect(backend.deleteDictationSnippet).not.toHaveBeenCalled();
+      fireEvent.click(within(ask).getByRole("button", { name: "Remove snippet" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't remove this snippet");
+      expect(screen.getByDisplayValue("brb")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove snippet" }));
+      await waitFor(() => expect(screen.queryByDisplayValue("brb")).not.toBeInTheDocument());
+    });
+
+    it("saves the snippet field being typed in before the view is left", async () => {
+      const backend = await import("@/lib/backend/dictation");
+      vi.mocked(backend.listDictationSnippets).mockResolvedValueOnce([snippet]);
+      vi.mocked(backend.updateDictationSnippet).mockImplementation(async (_id, updates) => ({ ...snippet, ...updates }) as typeof snippet);
+      render(<DictationView />);
+      await openConfigTab("Snippets");
+      const expansion = await screen.findByDisplayValue("be right back");
+      act(() => expansion.focus());
+      fireEvent.change(expansion, { target: { value: "back in five" } });
+      let allowed = false;
+      await act(async () => { allowed = await canLeaveMainView("dictation"); });
+      expect(allowed).toBe(true);
+      expect(backend.updateDictationSnippet).toHaveBeenCalledWith(snippet.id, { expansion: "back in five" });
+    });
+
+    it("stays on the view when the dictionary field being left cannot be saved", async () => {
+      const backend = await import("@/lib/backend/dictation");
+      vi.mocked(backend.listDictationDictionaryEntries).mockResolvedValueOnce([dictionaryEntryFixture()]);
+      vi.mocked(backend.updateDictationDictionaryEntry).mockRejectedValueOnce(new Error("disk"));
+      render(<DictationView />);
+      await openConfigTab("Dictionary");
+      const replacement = await screen.findByDisplayValue("John");
+      act(() => replacement.focus());
+      fireEvent.change(replacement, { target: { value: "Jonathan" } });
+      let allowed = true;
+      await act(async () => { allowed = await canLeaveMainView("dictation"); });
+      expect(backend.updateDictationDictionaryEntry).toHaveBeenCalledWith("learned-1", { replacement: "Jonathan" });
+      expect(allowed).toBe(false);
+      expect(screen.getByDisplayValue("Jonathan")).toBeInTheDocument();
+    });
+
+    it("imports nothing until CSV is pasted and says why an import failed", async () => {
+      const backend = await import("@/lib/backend/dictation");
+      vi.mocked(backend.importDictationDictionaryCsv).mockRejectedValueOnce(new Error("Error: The database is locked."));
+      render(<DictationView />);
+      await openConfigTab("Dictionary");
+      fireEvent.click(screen.getByRole("button", { name: "Import CSV" }));
+      const editor = await screen.findByRole("textbox", { name: "Dictionary CSV" });
+      expect(editor).toHaveValue("");
+      expect(editor).toHaveAttribute("placeholder", expect.stringContaining("open ai,OpenAI"));
+      const importButton = screen.getByRole("button", { name: "Import & Merge" });
+      expect(importButton).toBeDisabled();
+      fireEvent.change(editor, { target: { value: "jon,John" } });
+      expect(importButton).toBeEnabled();
+      fireEvent.click(importButton);
+      expect((await screen.findAllByText("Dictionary import failed. The database is locked.")).length).toBeGreaterThan(0);
     });
   });
 });

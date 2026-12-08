@@ -20,6 +20,9 @@ import { RecordingDurationText, useRecordingSession } from "@/hooks/use-recordin
 import { useProjects } from "@/hooks/use-projects";
 import { useRecordings } from "@/hooks/use-recordings";
 import { CommittedNumberInput } from "@/components/ui/committed-number-input";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useDictationRetentionConfirm } from "@/components/dictation-retention-confirm";
+import { userFacingErrorMessage } from "@/lib/user-facing-error";
 import {
   listDictationDictionaryEntries,
   createDictationDictionaryEntry,
@@ -1027,6 +1030,42 @@ export function DictationView() {
   >(null);
   const [customModeDraft, setCustomModeDraft] =
     useState<DictationCustomModeDraft>(createCustomModeDraft());
+  const [customModeBaseline, setCustomModeBaseline] = useState(customModeDraft);
+  const loadCustomModeDraft = useCallback((draft: DictationCustomModeDraft) => {
+    setCustomModeDraft(draft);
+    setCustomModeBaseline(draft);
+  }, []);
+  const profileDraftDirty =
+    JSON.stringify(customModeDraft) !== JSON.stringify(customModeBaseline);
+  const discardAskRef = useRef<((discard: boolean) => void) | null>(null);
+  const [discardAskOpen, setDiscardAskOpen] = useState(false);
+  const askToDiscardProfileDraft = useCallback(() => new Promise<boolean>((resolve) => {
+    discardAskRef.current?.(false);
+    discardAskRef.current = resolve;
+    setDiscardAskOpen(true);
+  }), []);
+  const answerDiscardAsk = (discard: boolean) => {
+    const resolve = discardAskRef.current;
+    discardAskRef.current = null;
+    setDiscardAskOpen(false);
+    if (discard) setCustomModeDraft(customModeBaseline);
+    resolve?.(discard);
+  };
+  useEffect(() => () => discardAskRef.current?.(false), []);
+  const {
+    requestRetentionChange,
+    isAskingAboutRetention,
+    cancelledCount: retentionCancelledCount,
+    retentionConfirmDialog,
+  } = useDictationRetentionConfirm();
+  const [pendingSnippetRemoval, setPendingSnippetRemoval] = useState<{ id: string; trigger: string; expansion: string } | null>(null);
+  const [snippetRemoveFailedId, setSnippetRemoveFailedId] = useState<string | null>(null);
+  const wordWritesRef = useRef(new Set<Promise<void>>());
+  const wordWriteFailuresRef = useRef(0);
+  const trackWordWrite = (write: Promise<void>) => {
+    wordWritesRef.current.add(write);
+    void write.finally(() => wordWritesRef.current.delete(write));
+  };
   const [defaultProjectId, setDefaultProjectId] = useState("inbox");
   // Must match the shipped default in rust-sidecar/src/settings.rs
   // (`dictation_push_to_talk: false` — "Toggle mode is safer for new users and
@@ -3068,13 +3107,15 @@ export function DictationView() {
     setSelectedCustomModeId(null);
     const definition = DICTATION_MODE_DEFINITION_BY_ID[modeId];
     if (!definition || modeId === "custom") {
-      setCustomModeDraft((current) => ({
+      const withBase = (current: DictationCustomModeDraft) => ({
         ...current,
         baseModePreset:
           dictationModePreset === "custom"
             ? current.baseModePreset
             : coerceBaseModePreset(dictationModePreset),
-      }));
+      });
+      setCustomModeDraft(withBase);
+      setCustomModeBaseline(withBase);
       void persistDictationPreferences({
         modePreset: modeId,
         selectedCustomModeId: null,
@@ -3199,7 +3240,7 @@ export function DictationView() {
     const insertionMode = normalizeInsertionMode(mode.insertionMode);
     setDictationModePreset("custom");
     setSelectedCustomModeId(mode.id);
-    setCustomModeDraft(
+    loadCustomModeDraft(
       createCustomModeDraft({
         name: mode.name,
         description: mode.description,
@@ -3264,7 +3305,7 @@ export function DictationView() {
     setDictationCustomModes(nextModes);
     setDictationModePreset("custom");
     setSelectedCustomModeId(nextMode.id);
-    setCustomModeDraft(
+    loadCustomModeDraft(
       createCustomModeDraft({
         name: nextMode.name,
         description: nextMode.description,
@@ -3338,7 +3379,7 @@ export function DictationView() {
     setDictationCustomModes(nextModes);
     setDictationModePreset("custom");
     setSelectedCustomModeId(nextMode.id);
-    setCustomModeDraft(
+    loadCustomModeDraft(
       createCustomModeDraft({
         name: nextMode.name,
         description: nextMode.description,
@@ -3390,7 +3431,7 @@ export function DictationView() {
     const shouldClearSelection = selectedCustomModeId === modeId;
     if (shouldClearSelection) {
       setSelectedCustomModeId(null);
-      setCustomModeDraft(
+      loadCustomModeDraft(
         createCustomModeDraft({
           livePreviewEnabled: dictationLivePreviewEnabled,
         }),
@@ -3404,7 +3445,7 @@ export function DictationView() {
 
   useEffect(() => {
     if (selectedCustomMode) {
-      setCustomModeDraft(
+      loadCustomModeDraft(
         createCustomModeDraft({
           name: selectedCustomMode.name,
           description: selectedCustomMode.description,
@@ -3431,7 +3472,7 @@ export function DictationView() {
         name: current.name || "Custom profile",
       }));
     }
-  }, [dictationLivePreviewEnabled, dictationModePreset, selectedCustomMode]);
+  }, [dictationLivePreviewEnabled, dictationModePreset, loadCustomModeDraft, selectedCustomMode]);
 
   // Updated at commit, so a press right after the missing-model banner
   // appears is judged by that banner. A listener re-registered by a passive
@@ -3990,9 +4031,7 @@ export function DictationView() {
 
   const openDictionaryImportDialog = () => {
     setDictionaryCsvMode("import");
-    setDictionaryCsvText(
-      "spoken_form,replacement,app_scope,case_sensitive,enabled\nopen ai,OpenAI,,false,true",
-    );
+    setDictionaryCsvText("");
     setDictionaryCsvStatus(null);
     setDictionaryCsvImportResult(null);
     setDictionaryCsvBusy(false);
@@ -4035,13 +4074,13 @@ export function DictationView() {
       setDictionaryCsvStatus(
         parts.length > 0
           ? `Import complete: ${parts.join(", ")}.`
-          : "Import complete.",
+          : result.errors.length > 0 ? "Nothing was imported." : "Import complete.",
       );
       const nextEntries = await listDictationDictionaryEntries();
       setDictationDictionaryEntries(nextEntries);
     } catch (error) {
       console.warn("Failed to import dictation dictionary CSV:", error);
-      setDictionaryCsvStatus("Dictionary import failed.");
+      setDictionaryCsvStatus(`Dictionary import failed. ${userFacingErrorMessage(error, "Try again.")}`);
       setDictionaryCsvImportResult(null);
     } finally {
       setDictionaryCsvBusy(false);
@@ -4061,6 +4100,7 @@ export function DictationView() {
   };
 
   const handleDeleteSnippet = async (snippetId: string) => {
+    setSnippetRemoveFailedId(null);
     try {
       await deleteDictationSnippet(snippetId);
       setDictationSnippets((prev) =>
@@ -4068,6 +4108,7 @@ export function DictationView() {
       );
     } catch (error) {
       console.warn("Failed to delete dictation snippet:", error);
+      setSnippetRemoveFailedId(snippetId);
     }
   };
 
@@ -4210,6 +4251,7 @@ export function DictationView() {
           }
         } catch {
           console.warn("Failed to update dictation snippet.");
+          wordWriteFailuresRef.current += 1;
           for (const field of Object.keys(request.updates) as SnippetField[]) unconfirmed.add(field);
         } finally {
           queue.shift();
@@ -4233,7 +4275,7 @@ export function DictationView() {
     setSnippetSaveStates((current) => ({ ...current,
       [snippetId]: { pending: true, failed: current[snippetId]?.failed ?? false },
     }));
-    void drainSnippetWrites(snippetId);
+    trackWordWrite(drainSnippetWrites(snippetId));
   };
 
   const updateDictionaryEntryDraft = <Field extends DictionaryEntryEditableField>(
@@ -4310,6 +4352,7 @@ export function DictationView() {
           }
         } catch (error) {
           console.warn("Failed to update dictation dictionary entry:", error);
+          wordWriteFailuresRef.current += 1;
           if (!deletedDictionaryEntryIdsRef.current.has(entryId)) {
             const unconfirmedFields =
               dictionaryEntryUnconfirmedFieldsRef.current.get(entryId) ?? {};
@@ -4364,7 +4407,7 @@ export function DictationView() {
       retry: options.retry === true,
     });
     dictionaryEntryWriteQueuesRef.current.set(entryId, queue);
-    void drainDictionaryEntryWrites(entryId);
+    trackWordWrite(drainDictionaryEntryWrites(entryId));
   };
 
   const retryDictionaryEntrySave = (entryId: string) => {
@@ -5078,22 +5121,36 @@ export function DictationView() {
   };
 
   const finishDraftsBeforeLeaving = useCallback(async () => {
+    // A navigation shortcut unmounts the view before a focused field can blur,
+    // and these fields save on blur.
+    const failuresBefore = wordWriteFailuresRef.current;
+    if (document.activeElement instanceof HTMLElement && document.activeElement.matches("input, textarea")) {
+      document.activeElement.blur();
+    }
+    await Promise.all(wordWritesRef.current);
+    if (wordWriteFailuresRef.current !== failuresBefore) {
+      toast("Your last edit couldn't be saved. It is still here, so try again before leaving.", "error");
+      return false;
+    }
+    if (isAskingAboutRetention()) return false;
     const historyEpoch = historyRequestEpochRef.current;
     if (isDialogOpen && !(await flushHistoryEdit())) return false;
     const saved = await unfinishedEdits.flush();
     if (historyRequestEpochRef.current !== historyEpoch) return false;
     if (!saved) toast("Your unfinished edits couldn't be stored. Keep this view open and retry saving them.", "error");
+    if (saved && profileDraftDirty) return askToDiscardProfileDraft();
     return saved;
-  }, [isDialogOpen, flushHistoryEdit, unfinishedEdits.flush, toast]);
+  }, [isDialogOpen, flushHistoryEdit, unfinishedEdits.flush, toast, isAskingAboutRetention,
+    profileDraftDirty, askToDiscardProfileDraft]);
   useEffect(() => registerViewLeaveGuard("dictation", finishDraftsBeforeLeaving), [finishDraftsBeforeLeaving]);
   useEffect(() => registerMainWindowIdleGuard(() =>
     !isDictationBusy && !isProcessingAgain && !isReprocessing && !isOpeningHistoryEntry &&
     !isDialogOpen && !dictionaryCsvDialogOpen && !latestEditSaving && !historyEditSaving &&
     !latestShortcutPreparing && !activeSpeechTarget && !latestResultDirty && !latestResultIsPreview &&
-    !processAgainOperationRef.current && !pendingDraftResumeRef.current),
+    !processAgainOperationRef.current && !pendingDraftResumeRef.current && !profileDraftDirty),
   [isDictationBusy, isProcessingAgain, isReprocessing, isOpeningHistoryEntry, isDialogOpen,
     dictionaryCsvDialogOpen, latestEditSaving, historyEditSaving, latestShortcutPreparing,
-    activeSpeechTarget, latestResultDirty, latestResultIsPreview]);
+    activeSpeechTarget, latestResultDirty, latestResultIsPreview, profileDraftDirty]);
 
   const handleReprocessSelectedDictation = async () => {
     if (reprocessRunRef.current || !selectedTranscript || !historyCorrectionText.trim()) {
@@ -6757,7 +6814,10 @@ export function DictationView() {
                               <Button
                                 variant={isActive ? "active" : "outline"}
                                 size="sm"
-                                onClick={() => applySavedCustomMode(mode)}
+                                onClick={() => void (async () => {
+                                  if (profileDraftDirty && !(await askToDiscardProfileDraft())) return;
+                                  applySavedCustomMode(mode);
+                                })()}
                               >
                                 {isActive ? "Using now" : "Use profile"}
                               </Button>
@@ -7211,9 +7271,7 @@ export function DictationView() {
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() =>
-                            void handleDeleteCustomMode(selectedCustomModeId)
-                          }
+                          onClick={() => setPendingProfileDeleteId(selectedCustomModeId)}
                         >
                           Delete profile
                         </Button>
@@ -7921,10 +7979,16 @@ export function DictationView() {
                           | "72h"
                           | "never"
                           | "custom";
-                        setDictationRetentionPreset(preset);
-                        void persistDictationPreferences({
-                          retentionPreset: preset,
-                        });
+                        requestRetentionChange(
+                          { preset: dictationRetentionPreset, customHours: dictationRetentionCustomHours },
+                          { preset, customHours: dictationRetentionCustomHours },
+                          () => {
+                            setDictationRetentionPreset(preset);
+                            void persistDictationPreferences({
+                              retentionPreset: preset,
+                            });
+                          },
+                        );
                       }}
                     >
                       <SelectTrigger
@@ -7950,16 +8014,21 @@ export function DictationView() {
                           Custom hours
                         </label>
                         <CommittedNumberInput
+                          key={retentionCancelledCount}
                           id="dictation-retention-hours"
                           min={1}
                           className="w-full rounded-md border bg-background p-2 text-sm"
                           value={dictationRetentionCustomHours}
-                          onCommit={(nextHours) => {
-                            setDictationRetentionCustomHours(nextHours);
-                            void persistDictationPreferences({
-                              retentionCustomHours: nextHours,
-                            });
-                          }}
+                          onCommit={(nextHours) => requestRetentionChange(
+                            { preset: "custom", customHours: dictationRetentionCustomHours },
+                            { preset: "custom", customHours: nextHours },
+                            () => {
+                              setDictationRetentionCustomHours(nextHours);
+                              void persistDictationPreferences({
+                                retentionCustomHours: nextHours,
+                              });
+                            },
+                          )}
                         />
                       </div>
                     )}
@@ -8525,6 +8594,7 @@ export function DictationView() {
                         key={snippet.id}
                         className="rounded-md border p-2 space-y-2"
                       >
+                        {snippetRemoveFailedId === snippet.id && <p role="alert" className="text-sm text-destructive">Couldn't remove this snippet. It is still saved. Try again.</p>}
                         {snippetSaveStates[snippet.id]?.pending && <p role="status" className="text-sm text-muted-foreground">Saving snippet...</p>}
                         {snippetSaveStates[snippet.id]?.failed && (
                           <div className="flex items-center gap-2">
@@ -8639,7 +8709,7 @@ export function DictationView() {
                           <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() => void handleDeleteSnippet(snippet.id)}
+                            onClick={() => setPendingSnippetRemoval(snippet)}
                           >
                             Remove
                           </Button>
@@ -9407,6 +9477,28 @@ export function DictationView() {
         </DialogContent>
       </Dialog>
 
+      {retentionConfirmDialog}
+      <ConfirmDialog
+        open={discardAskOpen}
+        title="Discard your unsaved profile changes?"
+        description={`Your edits to \u201c${customModeBaseline.name}\u201d have not been saved to a profile. They will be lost.`}
+        confirmLabel="Discard changes"
+        onCancel={() => answerDiscardAsk(false)}
+        onConfirm={() => answerDiscardAsk(true)}
+      />
+      <ConfirmDialog
+        open={pendingSnippetRemoval !== null}
+        title={`Remove the snippet \u201c${pendingSnippetRemoval?.trigger}\u201d?`}
+        description="Saying it will no longer type its text. This can't be undone."
+        confirmLabel="Remove snippet"
+        onCancel={() => setPendingSnippetRemoval(null)}
+        onConfirm={() => {
+          const snippet = pendingSnippetRemoval;
+          setPendingSnippetRemoval(null);
+          if (snippet) void handleDeleteSnippet(snippet.id);
+        }}
+      />
+
       <Dialog
         open={dictionaryCsvDialogOpen}
         onOpenChange={setDictionaryCsvDialogOpen}
@@ -9427,6 +9519,8 @@ export function DictationView() {
             </p>
             <textarea
               className="min-h-[320px] w-full resize-y rounded-md border bg-background p-3 text-sm font-mono outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              aria-label="Dictionary CSV"
+              placeholder={"spoken_form,replacement,app_scope,case_sensitive,enabled\nopen ai,OpenAI,,false,true"}
               value={dictionaryCsvText}
               onChange={(event) => setDictionaryCsvText(event.target.value)}
               readOnly={dictionaryCsvMode === "export"}
@@ -9458,7 +9552,7 @@ export function DictationView() {
                 <Button
                   type="button"
                   onClick={() => void handleImportDictionaryCsv()}
-                  disabled={dictionaryCsvBusy}
+                  disabled={dictionaryCsvBusy || !dictionaryCsvText.trim()}
                 >
                   <Upload className="mr-2 h-4 w-4" />
                   Import & Merge
