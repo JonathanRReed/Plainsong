@@ -13,7 +13,8 @@ import { requestMainView } from "@/lib/navigation";
 import { AlertCircle, ChevronRight, Folder, Loader2, Plus } from "lucide-react";
 
 export function ProjectsView() {
-  const { projects, isLoading, error, createProject, refetch } = useProjects();
+  const { projects, isLoading, hasLoaded, error, createProject, refetch } = useProjects();
+  const loadingFirstProjects = isLoading && !hasLoaded;
   const { recordings } = useRecordings();
   const [showNewProject, setShowNewProject] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
@@ -91,14 +92,14 @@ export function ProjectsView() {
             </div>
           ) : null}
 
-          {isLoading ? (
+          {loadingFirstProjects ? (
             <div className="flex flex-col items-center justify-center gap-2 py-20 text-center">
               <span className="neume" />
               <p className="font-serif text-sm text-muted-foreground">Loading projects…</p>
             </div>
           ) : null}
 
-          {!isLoading && !error && projects.length === 0 ? (
+          {!loadingFirstProjects && !error && projects.length === 0 ? (
             <EmptyState
               icon={<Folder className="h-8 w-8 text-muted-foreground" />}
               title="No projects yet"
@@ -110,7 +111,7 @@ export function ProjectsView() {
             />
           ) : null}
 
-          {!isLoading && !error && projects.length > 0 ? (
+          {!loadingFirstProjects && !error && projects.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {projects.map((project) => (
                 <Card key={project.id}>

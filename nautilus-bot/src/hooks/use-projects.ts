@@ -12,6 +12,7 @@ export function useProjects() {
     () => cache.peekProjects() ?? []
   );
   const [isLoading, setIsLoading] = useState(() => !cache.peekProjects());
+  const [hasLoaded, setHasLoaded] = useState(() => cache.peekProjects() !== null);
   const [error, setError] = useState<string | null>(null);
 
   const fetchProjects = useCallback(
@@ -21,6 +22,7 @@ export function useProjects() {
       try {
         const data = await cache.getProjects(() => getProjects(), forceRefresh);
         setProjects(data);
+        setHasLoaded(true);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to fetch projects");
       } finally {
@@ -54,6 +56,7 @@ export function useProjects() {
   return {
     projects,
     isLoading,
+    hasLoaded,
     error,
     refetch: () => fetchProjects(true),
     createProject,
