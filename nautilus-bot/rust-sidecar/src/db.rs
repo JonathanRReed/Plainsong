@@ -813,7 +813,7 @@ fn remove_database_file_set(db_path: &Path) {
 
 /// Whether the file at `db_path` opens as a plaintext SQLite database.
 #[cfg(feature = "sqlcipher")]
-fn database_reads_as_plaintext(db_path: &Path) -> bool {
+pub(crate) fn database_reads_as_plaintext(db_path: &Path) -> bool {
     Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .and_then(|conn| {
             conn.query_row("SELECT count(*) FROM sqlite_master;", [], |row| {
@@ -987,6 +987,18 @@ fn export_keyed_database(conn: &Connection, destination: &Path, key: &str) -> Re
     Ok(version)
 }
 
+/// Where encrypted copies of the database at `db_path` are kept before a
+/// schema migration. Reset removes it with the rest of the library.
+pub(crate) fn migration_snapshot_directory(db_path: &Path) -> Result<PathBuf> {
+    Ok(db_path.with_file_name(format!(
+        "{}.migration-snapshots",
+        db_path
+            .file_name()
+            .context("Database has no filename")?
+            .to_string_lossy()
+    )))
+}
+
 #[cfg(feature = "sqlcipher")]
 fn snapshot_before_schema_upgrade(
     conn: &Connection,
@@ -999,13 +1011,7 @@ fn snapshot_before_schema_upgrade(
     if version >= CURRENT_SCHEMA_VERSION || objects == 0 {
         return Ok(None);
     }
-    let directory = db_path.with_file_name(format!(
-        "{}.migration-snapshots",
-        db_path
-            .file_name()
-            .context("Database has no filename")?
-            .to_string_lossy()
-    ));
+    let directory = migration_snapshot_directory(db_path)?;
     fs::create_dir_all(&directory)?;
     #[cfg(unix)]
     {
@@ -1368,6 +1374,15 @@ impl Database {
             .execute_batch(&format!("VACUUM INTO '{}';", dest_str))
             .context("Failed to snapshot database via VACUUM INTO")?;
         Ok(())
+    }
+
+    /// The file this handle opened, or `None` for an in-memory database.
+    #[cfg(feature = "sqlcipher")]
+    pub(crate) fn file_path(&self) -> Option<PathBuf> {
+        self.conn
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
     }
 
     /// Return the encryption state established by the successful open/rekey path.
@@ -11848,6 +11863,21 @@ mod tests {
         assert!(!reopened.is_encrypted().unwrap());
         drop(reopened);
         std::fs::remove_dir(&staging).unwrap();
+    }
+
+    /// The vault decides whether it may forget a key from this probe, so it
+    /// must stop reporting plaintext the moment the encrypted file is in place.
+    #[cfg(feature = "sqlcipher")]
+    #[test]
+    fn plaintext_probe_follows_the_file_the_handle_opened() {
+        let dir = crate::test_fs::TempDir::new("vault-probe");
+        let path = dir.path().join("plainsong.db");
+        let mut db = Database::open_at_path(&path, None).unwrap();
+        let probed = db.file_path().expect("file-backed handle");
+        assert!(database_reads_as_plaintext(&probed));
+        db.change_key("0123456789abcdef0123456789abcdef").unwrap();
+        assert!(!database_reads_as_plaintext(&probed));
+        assert!(!database_reads_as_plaintext(&dir.path().join("missing.db")));
     }
 
     /// The staging file is cleaned up when the export itself fails partway,

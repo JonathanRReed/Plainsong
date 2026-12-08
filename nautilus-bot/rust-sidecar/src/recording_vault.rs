@@ -204,21 +204,31 @@ where
 }
 
 #[cfg(any(feature = "sqlcipher", test))]
-pub(crate) fn install_vault_database_key<SetSecret, GetSecret, ClearSecret, Rekey>(
+pub(crate) fn install_vault_database_key<SetSecret, GetSecret, ClearSecret, Rekey, StillPlaintext>(
     db_key: &str,
     set_secret: SetSecret,
     get_secret: GetSecret,
     mut clear_secret: ClearSecret,
     mut rekey: Rekey,
+    mut database_still_plaintext: StillPlaintext,
 ) -> Result<(), String>
 where
     SetSecret: FnMut(&str) -> Result<(), String>,
     GetSecret: FnMut() -> Result<Option<String>, String>,
     ClearSecret: FnMut() -> Result<(), String>,
     Rekey: FnMut() -> Result<(), String>,
+    StillPlaintext: FnMut() -> bool,
 {
     persist_and_verify_vault_db_key(db_key, set_secret, get_secret, &mut clear_secret)?;
     if let Err(error) = rekey() {
+        // Once the encrypted file has replaced the plaintext one, the stored
+        // key is the only way to read it. Clear it only on positive proof that
+        // the database is still plaintext.
+        if !database_still_plaintext() {
+            return Err(format!(
+                "Failed to finish encrypting the database: {error}; its key was kept in the Keychain"
+            ));
+        }
         let cleanup = clear_secret();
         let suffix = cleanup
             .err()
@@ -268,6 +278,7 @@ mod vault_key_migration_tests {
                 rekey_events.borrow_mut().push("rekey");
                 Ok(())
             },
+            || true,
         )
         .expect("install key");
 
@@ -293,11 +304,41 @@ mod vault_key_migration_tests {
                 Ok(())
             },
             || Err("simulated rekey failure".to_string()),
+            || true,
         )
         .expect_err("rekey failure must abort migration");
 
         assert!(error.contains("simulated rekey failure"));
         assert!(durable.borrow().is_none());
+    }
+
+    #[test]
+    fn failed_rekey_keeps_the_key_once_the_database_is_no_longer_plaintext() {
+        // The encrypted file has replaced the plaintext one and only the
+        // reopen afterwards failed. The key is now the only way in.
+        let durable = Rc::new(RefCell::new(None::<String>));
+        let write_store = Rc::clone(&durable);
+        let read_store = Rc::clone(&durable);
+        let clear_store = Rc::clone(&durable);
+
+        let error = install_vault_database_key(
+            "durable-key",
+            move |value| {
+                *write_store.borrow_mut() = Some(value.to_string());
+                Ok(())
+            },
+            move || Ok(read_store.borrow().clone()),
+            move || {
+                *clear_store.borrow_mut() = None;
+                Ok(())
+            },
+            || Err("simulated reopen failure after publish".to_string()),
+            || false,
+        )
+        .expect_err("the failure is still reported");
+
+        assert!(error.contains("simulated reopen failure after publish"));
+        assert_eq!(durable.borrow().as_deref(), Some("durable-key"));
     }
 }
 
@@ -373,6 +414,7 @@ pub(crate) async fn migrate_storage_encryption(
                 // remove the orphaned key so the next startup still opens the
                 // plaintext file.
                 let mut db = state.db.lock().await;
+                let db_path = db.file_path();
                 install_vault_database_key(
                     &db_key,
                     |value| {
@@ -388,6 +430,11 @@ pub(crate) async fn migrate_storage_encryption(
                             .map_err(|error| error.to_string())
                     },
                     || db.change_key(&db_key).map_err(|error| error.to_string()),
+                    || {
+                        db_path
+                            .as_deref()
+                            .is_some_and(crate::db::database_reads_as_plaintext)
+                    },
                 )?;
             }
             #[cfg(not(feature = "sqlcipher"))]

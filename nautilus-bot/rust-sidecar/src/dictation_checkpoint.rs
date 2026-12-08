@@ -34,7 +34,7 @@ use std::time::{Duration, SystemTime};
 /// How long an unrecovered checkpoint is kept before it is deleted unseen.
 pub(crate) const DICTATION_CHECKPOINT_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
-const CHECKPOINT_DIRECTORY: &str = "dictation-checkpoint";
+pub(crate) const CHECKPOINT_DIRECTORY: &str = "dictation-checkpoint";
 const IN_FLIGHT_PREFIX: &str = "in-flight.";
 const RECOVER_PREFIX: &str = "recover.";
 const CHECKPOINT_EXTENSION: &str = ".wav";
@@ -499,6 +499,48 @@ pub(crate) fn pending_dictation_recovery(
     })
 }
 
+/// Delete every recovery older than 24 hours and return how long until the
+/// next one expires. Live `in-flight` and `capture` files are left alone.
+pub(crate) fn expire_dictation_recoveries(dir: &Path, now: SystemTime) -> Option<Duration> {
+    let _ = pending_dictation_recovery(dir, now);
+    checkpoint_files(dir, RECOVER_PREFIX)
+        .into_iter()
+        .filter_map(|(path, _)| modified_at(&path))
+        .map(|modified| {
+            (modified + DICTATION_CHECKPOINT_MAX_AGE)
+                .duration_since(now)
+                .unwrap_or(Duration::ZERO)
+        })
+        .min()
+}
+
+/// Keep the 24-hour promise while the app stays open: wake when the oldest
+/// recovery expires, and at least hourly to notice new ones.
+pub(crate) fn spawn_dictation_recovery_expiry() {
+    const CHECK_AT_LEAST_EVERY: Duration = Duration::from_secs(60 * 60);
+    const RETRY_UNDELETABLE_AFTER: Duration = Duration::from_secs(60);
+    tokio::spawn(async move {
+        loop {
+            let next = match dictation_checkpoint_directory() {
+                Ok(dir) => tokio::task::spawn_blocking(move || {
+                    expire_dictation_recoveries(&dir, SystemTime::now())
+                })
+                .await
+                .ok()
+                .flatten(),
+                Err(_) => None,
+            };
+            let wait = match next {
+                Some(remaining) if remaining.is_zero() => RETRY_UNDELETABLE_AFTER,
+                // Expiry is strictly "older than", so wake just past it.
+                Some(remaining) => (remaining + Duration::from_secs(1)).min(CHECK_AT_LEAST_EVERY),
+                None => CHECK_AT_LEAST_EVERY,
+            };
+            tokio::time::sleep(wait).await;
+        }
+    });
+}
+
 /// Delete the in-flight checkpoint: the session was cancelled or discarded,
 /// which is an outcome, even if the process ends before the stop path sees it.
 pub(crate) fn discard_in_flight_checkpoint(dir: &Path) {
@@ -783,6 +825,38 @@ mod tests {
         assert!(pending_dictation_recovery(&dir, now).is_some());
         assert!(pending_dictation_recovery(&dir, later).is_none());
         assert!(only_file(&dir).is_empty());
+    }
+
+    #[test]
+    fn a_recovery_expires_while_the_app_keeps_running() {
+        let root = TempDir::new("checkpoint-running-expiry");
+        let dir = root.path().join(CHECKPOINT_DIRECTORY);
+        DictationCheckpoint::write(&dir, AUDIO)
+            .unwrap()
+            .keep_for_retry()
+            .unwrap();
+        let live = DictationCheckpoint::write(&dir, AUDIO).unwrap();
+        let capture = CaptureCheckpoint::begin(&dir, 7, 16_000).unwrap();
+        let now = SystemTime::now();
+
+        let wait = expire_dictation_recoveries(&dir, now + Duration::from_secs(60 * 60))
+            .expect("the recovery is still waiting");
+        assert!(
+            wait <= DICTATION_CHECKPOINT_MAX_AGE - Duration::from_secs(60 * 60)
+                + Duration::from_secs(2)
+        );
+        assert_eq!(only_file(&dir).len(), 3);
+
+        let later = now + DICTATION_CHECKPOINT_MAX_AGE + Duration::from_secs(60);
+        assert_eq!(expire_dictation_recoveries(&dir, later), None);
+        let left = only_file(&dir);
+        assert!(
+            left.iter().all(|name| !name.starts_with(RECOVER_PREFIX)),
+            "{left:?}"
+        );
+        assert_eq!(left.len(), 2, "live session files must stay: {left:?}");
+        drop(capture);
+        drop(live);
     }
 
     #[test]

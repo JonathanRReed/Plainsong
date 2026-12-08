@@ -464,6 +464,134 @@ pub(crate) fn remove_decrypted_runtime_audio_directory(data_dir: &Path) -> Resul
     Ok(true)
 }
 
+/// Reset: remove the dictation checkpoint folder and the encrypted
+/// pre-migration database snapshots. Each is one exact directory under
+/// `<data_dir>/Plainsong`; nothing outside them is removed.
+pub(crate) fn remove_reset_owned_data_directories(data_dir: &Path) -> Result<usize, String> {
+    let app_dir = data_dir.join("Plainsong");
+    let snapshots = db::migration_snapshot_directory(&app_dir.join("plainsong.db"))
+        .map_err(|error| error.to_string())?;
+    let snapshots_name = snapshots
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "The migration snapshot folder has no name".to_string())?
+        .to_string();
+    let mut removed = 0usize;
+    for (label, name) in [
+        (
+            "dictation checkpoint folder",
+            crate::dictation_checkpoint::CHECKPOINT_DIRECTORY,
+        ),
+        (
+            "database migration snapshot folder",
+            snapshots_name.as_str(),
+        ),
+    ] {
+        if remove_app_owned_directory(data_dir, name, label)? {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+/// Remove exactly `<data_dir>/Plainsong/<name>`. A symlink there is unlinked,
+/// never followed; a symlinked or non-directory ancestor stops the removal.
+fn remove_app_owned_directory(data_dir: &Path, name: &str, label: &str) -> Result<bool, String> {
+    let mut components = Path::new(name).components();
+    if !matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    ) {
+        return Err(format!(
+            "Refusing to reset {label}: '{name}' is not one folder name"
+        ));
+    }
+    let app_dir = data_dir.join("Plainsong");
+    let path = app_dir.join(name);
+
+    for (parent_label, parent) in [
+        ("application data directory", data_dir),
+        ("Plainsong application directory", app_dir.as_path()),
+    ] {
+        let metadata = match std::fs::symlink_metadata(parent) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => {
+                return Err(format!(
+                    "Failed to inspect {parent_label} '{}': {error}",
+                    parent.display()
+                ));
+            }
+        };
+        if metadata.file_type().is_symlink() {
+            return Err(format!(
+                "Refusing to reset the {label} because {parent_label} '{}' is a symlink",
+                parent.display()
+            ));
+        }
+        if !metadata.is_dir() {
+            return Err(format!(
+                "Refusing to reset the {label} because {parent_label} '{}' is not a directory",
+                parent.display()
+            ));
+        }
+    }
+
+    let metadata = match std::fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(format!(
+                "Failed to inspect the {label} '{}': {error}",
+                path.display()
+            ));
+        }
+    };
+    if metadata.file_type().is_symlink() {
+        std::fs::remove_file(&path).map_err(|error| {
+            format!(
+                "Failed to remove the {label} symlink '{}': {error}",
+                path.display()
+            )
+        })?;
+        return Ok(true);
+    }
+    if !metadata.is_dir() {
+        return Err(format!(
+            "Refusing to reset the {label} because '{}' is not a directory",
+            path.display()
+        ));
+    }
+
+    let expected = data_dir
+        .canonicalize()
+        .map_err(|error| {
+            format!(
+                "Failed to resolve application data directory '{}': {error}",
+                data_dir.display()
+            )
+        })?
+        .join("Plainsong")
+        .join(name);
+    let resolved = path.canonicalize().map_err(|error| {
+        format!(
+            "Failed to resolve the {label} '{}': {error}",
+            path.display()
+        )
+    })?;
+    if resolved != expected {
+        return Err(format!(
+            "Refusing to reset the {label} because '{}' resolves outside the exact app-owned directory",
+            path.display()
+        ));
+    }
+
+    // `remove_dir_all` unlinks symlinks inside the tree without following them.
+    std::fs::remove_dir_all(&path)
+        .map_err(|error| format!("Failed to remove the {label} '{}': {error}", path.display()))?;
+    Ok(true)
+}
+
 pub(crate) fn reset_settings_preserving_encrypted_database_state(
     settings: &mut settings::Settings,
     database_encrypted: bool,
@@ -518,6 +646,49 @@ pub(crate) fn dictation_retention_cleanup_candidate(
         && recording.created_at <= cutoff
 }
 
+/// Delete one expired dictation's owned audio, then its rows. Any file that
+/// cannot be removed keeps the row, so the next sweep retries instead of
+/// leaving audio no row points at.
+pub(crate) fn delete_expired_dictation_in_roots(
+    db: &mut db::Database,
+    recording: &models::Recording,
+    approved_roots: &[PathBuf],
+) -> Result<usize, String> {
+    const CONTEXT: &str = "dictation retention cleanup";
+    let bundle = db
+        .load_recording_audio_bundle(&recording.id)
+        .map_err(|error| error.to_string())?;
+    let (deleted, failures) = if bundle.assets().next().is_some() {
+        let deletion = remove_owned_recording_audio_in_roots(&bundle, CONTEXT, approved_roots);
+        (deletion.deleted_files, deletion.failures)
+    } else {
+        // Pre-backfill rows, as in reset: only the stored path and its companions.
+        remove_recording_audio_files_in_roots(&recording.audio_path, CONTEXT, approved_roots)
+    };
+    // A path outside the approved folders is not ours to delete, so it must not
+    // hold the transcript past its retention window.
+    let failures: Vec<String> = failures
+        .into_iter()
+        .filter(|failure| {
+            let outside = failure.contains("outside approved roots");
+            if outside {
+                tracing::warn!("Retention left a file it does not own: {failure}");
+            }
+            !outside
+        })
+        .collect();
+    if !failures.is_empty() {
+        return Err(format!(
+            "Kept dictation '{}' because its audio could not be removed: {}",
+            recording.id,
+            failures.join("; ")
+        ));
+    }
+    db.delete_recording(&recording.id)
+        .map_err(|error| error.to_string())?;
+    Ok(deleted)
+}
+
 pub(crate) async fn enforce_dictation_retention_policy(
     state: &AppState,
     app: Option<&impl crate::sidecar_handle::AppEmitter>,
@@ -552,8 +723,9 @@ pub(crate) async fn enforce_dictation_retention_policy(
         .get_recordings(None)
         .map_err(|error| format!("Failed to load recordings for retention cleanup: {}", error))?;
 
+    let roots = approved_path_roots()?;
     let mut deleted_recordings = 0usize;
-    let mut audio_paths: Vec<String> = Vec::new();
+    let mut deleted_audio_files = 0usize;
     let mut deleted_ids: Vec<String> = Vec::new();
     for recording in recordings
         .into_iter()
@@ -569,13 +741,11 @@ pub(crate) async fn enforce_dictation_retention_policy(
         {
             continue;
         }
-        match db.delete_recording(&recording.id) {
-            Ok(path) => {
+        match delete_expired_dictation_in_roots(&mut db, &recording, &roots) {
+            Ok(deleted) => {
                 deleted_recordings += 1;
+                deleted_audio_files += deleted;
                 deleted_ids.push(recording.id.clone());
-                if !path.trim().is_empty() {
-                    audio_paths.push(path);
-                }
             }
             Err(error) => {
                 tracing::warn!(
@@ -585,13 +755,6 @@ pub(crate) async fn enforce_dictation_retention_policy(
                 );
             }
         }
-    }
-
-    let mut deleted_audio_files = 0usize;
-    for audio_path in audio_paths {
-        let (deleted, _failed) =
-            remove_recording_audio_files(&audio_path, "dictation retention cleanup");
-        deleted_audio_files += deleted;
     }
 
     if deleted_recordings > 0 {
