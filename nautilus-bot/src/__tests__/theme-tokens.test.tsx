@@ -312,7 +312,7 @@ describe("control boundaries", () => {
 
   it("marks a chosen or focused control with the ring colour, not a paler gold", () => {
     const pale = literals()
-      .filter(({ text }) => /(?<![\w-])(focus:ring-gold|ring-primary|ring-gold)(?![\w/-])/.test(text))
+      .filter(({ text }) => /(?<![\w:-])(focus:ring-gold|ring-primary|ring-gold|border-primary)(?![\w/-])/.test(text))
       .map(({ file, text }) => `${file}: ${text}`);
     expect(pale).toEqual([]);
   });

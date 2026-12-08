@@ -955,7 +955,7 @@ export function DashboardView() {
                         >
                           <span className={cn(
                             "flex h-4 w-4 items-center justify-center rounded border transition-colors",
-                            isSelected ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/30"
+                            isSelected ? "border-ring bg-primary text-primary-foreground" : "border-muted-foreground/65"
                           )}>
                             {isSelected && <CheckCircle2 className="h-3 w-3" />}
                           </span>
