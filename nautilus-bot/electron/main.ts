@@ -4191,7 +4191,10 @@ async function flushRendererDraftsBeforeQuit(): Promise<boolean> {
 const updaterQuitHandoff = createUpdaterQuitHandoff();
 const meetingQuitDraftCoordinator = createMeetingQuitDraftCoordinator({
   flushRendererDrafts: flushRendererDraftsBeforeQuit,
-  onQuitCancelled: (error) => updaterQuitHandoff.cancelled(error),
+  onQuitCancelled: (error) => {
+    meetingTranscriptionQuitGuard.onQuitCancelled();
+    updaterQuitHandoff.cancelled(error);
+  },
   finalizeMeeting: finalizeActiveMeetingBeforeQuit,
   reissueQuit: () => app.quit(),
   setQuitPending: (pending) => ipcBridge?.setQuitPending(pending),
@@ -4251,8 +4254,8 @@ const dictationQuitGuard = createDictationQuitGuard({
 });
 
 const meetingTranscriptionQuitGuard = createMeetingTranscriptionQuitGuard({
-  ask: async () => {
-    const content = meetingTranscriptionQuitPromptContent();
+  ask: async (timedOut) => {
+    const content = meetingTranscriptionQuitPromptContent(timedOut);
     app.focus({ steal: true });
     const options = {
       type: "warning" as const,
@@ -4299,7 +4302,7 @@ app.on("before-quit", (event) => {
   const hasDraftWindows = [mainWindow, findWindowByLabel(OVERLAY_LABELS.recording)]
     .some((win) => !!win && !win.isDestroyed());
   const mayShutDown = meetingQuitDraftCoordinator.beforeQuit({
-    activeMeetingId: ipcBridge ? activeMeetingRecordingId : null,
+    activeMeetingId: ipcBridge && activeMeetingPhase !== "processing" ? activeMeetingRecordingId : null,
     needsRendererFlush: hasDraftWindows,
   });
   if (!mayShutDown) {

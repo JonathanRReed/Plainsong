@@ -14,17 +14,18 @@
  *   and offers to transcribe the saved audio again (startup reconciliation in
  *   the sidecar, `reconcile_interrupted_recordings_for_sidecar`).
  *
- * Like the dictation guard, a release is one pass for the very next quit
- * attempt, so a shutdown cancelled further down re-arms the guard.
+ * An explicit choice to quit applies through draft saving and finalization.
+ * If either cancels shutdown, the next quit asks again.
  */
 export type MeetingTranscriptionQuitChoice = "wait" | "quit";
 
 const TRANSCRIBING_PHASES = new Set(["stopping", "processing"]);
 const CAPTURING_PHASES = new Set(["preparing", "recording"]);
 const FINISHED_STATUSES = new Set(["completed", "pending", "error", "cancelled", "recording"]);
+const WAIT_TIMEOUT_MS = 5 * 60_000;
 
 export interface MeetingTranscriptionQuitGuardDeps {
-  ask: () => Promise<MeetingTranscriptionQuitChoice>;
+  ask: (timedOut: boolean) => Promise<MeetingTranscriptionQuitChoice>;
   quit: () => void;
   log?: (message: string, details?: Record<string, unknown>) => void;
 }
@@ -32,8 +33,8 @@ export interface MeetingTranscriptionQuitGuardDeps {
 export function createMeetingTranscriptionQuitGuard(deps: MeetingTranscriptionQuitGuardDeps) {
   let phase: string | null = null;
   let asking = false;
-  let waiting = false;
-  let passNext = false;
+  let waitTimer: ReturnType<typeof setTimeout> | undefined;
+  let quitApproved = false;
   // Meetings other than the active one report only through their status.
   const transcribing = new Set<string>();
 
@@ -43,15 +44,42 @@ export function createMeetingTranscriptionQuitGuard(deps: MeetingTranscriptionQu
     return transcribing.size > 0 && !(phase !== null && CAPTURING_PHASES.has(phase));
   };
 
+  const clearWait = () => {
+    clearTimeout(waitTimer);
+    waitTimer = undefined;
+  };
+
   const release = (reason: string) => {
-    waiting = false;
-    passNext = true;
+    clearWait();
     deps.log?.("meeting transcription quit guard releasing quit", { reason });
     deps.quit();
   };
 
   const releaseIfDone = (reason: string) => {
-    if (waiting && !holdsQuit()) release(reason);
+    if (waitTimer !== undefined && !holdsQuit()) release(reason);
+  };
+
+  const ask = (timedOut: boolean) => {
+    if (asking) return;
+    clearWait();
+    asking = true;
+    void deps
+      .ask(timedOut)
+      .catch((error: unknown) => {
+        deps.log?.("meeting transcription quit prompt failed; waiting", { error: String(error) });
+        return "wait" as const;
+      })
+      .then((choice) => {
+        asking = false;
+        if (choice === "quit") {
+          quitApproved = true;
+          release("transcribe later");
+        } else if (!holdsQuit()) {
+          release(`meeting ${phase ?? "ended"} while asking`);
+        } else {
+          waitTimer = setTimeout(() => ask(true), WAIT_TIMEOUT_MS);
+        }
+      });
   };
 
   return {
@@ -61,41 +89,23 @@ export function createMeetingTranscriptionQuitGuard(deps: MeetingTranscriptionQu
      */
     beforeQuit(meetingPhase: string | null): boolean {
       phase = meetingPhase;
-      if (passNext) {
-        passNext = false;
-        return true;
-      }
+      if (quitApproved) return true;
       if (!holdsQuit()) {
-        waiting = false;
+        clearWait();
         return true;
       }
       deps.log?.("meeting transcription quit guard holding quit", { phase: meetingPhase });
-      if (!asking) {
-        asking = true;
-        void deps
-          .ask()
-          .catch((error: unknown) => {
-            deps.log?.("meeting transcription quit prompt failed; waiting", { error: String(error) });
-            return "wait" as const;
-          })
-          .then((choice) => {
-            asking = false;
-            if (choice === "quit") {
-              release("transcribe later");
-            } else if (!holdsQuit()) {
-              release(`meeting ${phase ?? "ended"} while asking`);
-            } else {
-              waiting = true;
-            }
-          });
-      }
+      ask(false);
       return false;
     },
     /** Feed the active meeting's phase (`null` once no meeting is active). */
     onMeetingPhase(meetingPhase: string | null): void {
       phase = meetingPhase;
-      if (meetingPhase === "recording" && !waiting && !asking) passNext = false;
+      if (meetingPhase === "recording") quitApproved = false;
       releaseIfDone(`meeting ${meetingPhase ?? "ended"}`);
+    },
+    onQuitCancelled(): void {
+      quitApproved = false;
     },
     onRecordingStatus(recordingId: string, status: string): void {
       if (status === "processing") transcribing.add(recordingId);
@@ -110,16 +120,17 @@ export function createMeetingTranscriptionQuitGuard(deps: MeetingTranscriptionQu
   };
 }
 
-export function meetingTranscriptionQuitPromptContent(): {
+export function meetingTranscriptionQuitPromptContent(timedOut = false): {
   message: string;
   detail: string;
   buttons: string[];
   choices: MeetingTranscriptionQuitChoice[];
 } {
   return {
-    message: "Quit while a meeting is being transcribed?",
-    detail:
-      "Plainsong is still turning your meeting into a transcript.\n\nWait finishes the transcript, then quits. Quit and Transcribe Later stops now; the meeting's audio is already saved, and when you open Plainsong again the meeting is marked as interrupted and Retry transcription is offered.",
+    message: timedOut ? "Still waiting for meeting transcription" : "Quit while a meeting is being transcribed?",
+    detail: timedOut
+      ? "Plainsong could not confirm that transcription finished. Keep waiting, or quit and try again from saved audio when you reopen Plainsong."
+      : "Plainsong is still turning your meeting into a transcript.\n\nWait finishes the transcript, then quits. Quit and Transcribe Later stops now; the meeting's audio is already saved, and when you open Plainsong again the meeting is marked as interrupted and Retry transcription is offered.",
     buttons: ["Wait", "Quit and Transcribe Later"],
     choices: ["wait", "quit"],
   };

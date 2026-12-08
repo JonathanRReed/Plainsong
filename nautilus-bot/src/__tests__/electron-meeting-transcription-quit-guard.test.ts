@@ -12,13 +12,14 @@ async function settle() {
 }
 
 /** Electron's before-quit, in main.ts order: dictation, meeting transcript, drafts and meeting stop. */
-function app(choices: MeetingTranscriptionQuitChoice[]) {
+function app(choices: MeetingTranscriptionQuitChoice[], rendererFlushResults?: boolean[]) {
   const state = {
     meetingId: null as string | null,
     meetingPhase: null as string | null,
     shutdowns: 0,
     stops: 0,
     prompts: 0,
+    timedOutPrompts: 0,
   };
   let quit: () => void = () => undefined;
   const dictation = createDictationQuitGuard({
@@ -30,14 +31,16 @@ function app(choices: MeetingTranscriptionQuitChoice[]) {
     quit: () => quit(),
   });
   const transcription = createMeetingTranscriptionQuitGuard({
-    ask: async () => {
+    ask: async (timedOut?: boolean) => {
       state.prompts += 1;
+      if (timedOut) state.timedOutPrompts += 1;
       return choices.shift() ?? "wait";
     },
     quit: () => quit(),
   });
   const coordinator = createMeetingQuitDraftCoordinator({
-    flushRendererDrafts: async () => true,
+    flushRendererDrafts: async () => rendererFlushResults?.shift() ?? true,
+    onQuitCancelled: () => transcription.onQuitCancelled(),
     finalizeMeeting: async () => {
       // stop_recording: capture ends and transcription begins.
       state.stops += 1;
@@ -57,7 +60,10 @@ function app(choices: MeetingTranscriptionQuitChoice[]) {
   quit = () => {
     if (!dictation.beforeQuit("idle")) return;
     if (!transcription.beforeQuit(state.meetingId ? state.meetingPhase : null)) return;
-    if (!coordinator.beforeQuit({ activeMeetingId: state.meetingId, needsRendererFlush: false })) return;
+    if (!coordinator.beforeQuit({
+      activeMeetingId: state.meetingPhase === "processing" ? null : state.meetingId,
+      needsRendererFlush: rendererFlushResults !== undefined,
+    })) return;
     state.shutdowns += 1;
   };
   return {
@@ -109,6 +115,36 @@ describe("meeting transcription quit guard", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("offers an honest quit choice after waiting without a terminal status", async () => {
+    vi.useFakeTimers();
+    try {
+      const { state, quit, report } = app(["wait", "quit"], [true]);
+      report("old", "processing");
+      quit();
+      await settle();
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(state.timedOutPrompts).toBe(1);
+      expect(state.prompts).toBe(2);
+      expect(state.shutdowns).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks again when saving drafts cancelled an approved quit", async () => {
+    const { state, quit, report } = app(["quit", "wait"], [false]);
+    report("old", "processing");
+    quit();
+    await settle();
+    expect(state.shutdowns).toBe(0);
+    quit();
+    await settle();
+    expect(state.prompts).toBe(2);
+    expect(state.shutdowns).toBe(0);
+    report("old", "completed");
+    await settle();
   });
 
   it("holds a quit for a retried transcription that is not the active meeting", async () => {
@@ -163,5 +199,8 @@ describe("meeting transcription quit guard", () => {
     expect(content.choices).toEqual(["wait", "quit"]);
     expect(content.detail).toMatch(/audio is already saved/);
     expect(content.detail).toMatch(/Retry transcription/);
+    const timedOut = meetingTranscriptionQuitPromptContent(true);
+    expect(timedOut.buttons).toEqual(["Wait", "Quit and Transcribe Later"]);
+    expect(timedOut.detail).toMatch(/could not confirm that transcription finished/);
   });
 });

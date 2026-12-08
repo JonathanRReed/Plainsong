@@ -307,7 +307,7 @@ pub(crate) async fn run_meeting_transcription_pipeline(
     state_clone: Arc<AppState>,
     handle_clone: crate::sidecar_handle::SidecarHandle,
     recording_id_clone: String,
-    _audio_postprocessing_guard: MeetingAudioPostprocessingGuard,
+    audio_postprocessing_guard: MeetingAudioPostprocessingGuard,
 ) {
     let cleanup_state = Arc::clone(&state_clone);
     let cleanup_handle = handle_clone.clone();
@@ -315,61 +315,75 @@ pub(crate) async fn run_meeting_transcription_pipeline(
     let coordinator = Arc::clone(&state_clone.operation_coordinator);
     let was_queued = Arc::new(AtomicBool::new(false));
     let queued = Arc::clone(&was_queued);
-    coordinator
-        .run_post_call_reporting_queue(
-            "meeting transcription and speaker labelling",
-            |live_meeting| {
-                let message = if live_meeting {
-                    "Waiting for the current meeting to end before transcribing."
-                } else {
-                    "Waiting for another meeting to finish processing."
-                };
-                // Only the first report reopens the overlay: later ones must
-                // not undo a dismissal.
-                if !queued.swap(true, Ordering::SeqCst) {
-                    update_owned_meeting_overlay(
-                        cleanup_state.as_ref(),
-                        &cleanup_handle,
-                        &cleanup_id,
-                        "processing",
-                        message,
-                    );
-                }
-                cleanup_handle.emit_event(
-                    "recording-status-changed",
-                    serde_json::json!({
-                        "recordingId": &cleanup_id, "status": "processing", "queued": true,
-                        "message": message, "updatedAt": chrono::Utc::now().to_rfc3339(),
-                    }),
+    let report_queued = {
+        let state = Arc::clone(&state_clone);
+        let handle = handle_clone.clone();
+        let recording_id = recording_id_clone.clone();
+        move |live_meeting| {
+            let message = if live_meeting {
+                "Waiting for the current meeting to end before transcribing."
+            } else {
+                "Waiting for another meeting to finish processing."
+            };
+            // Only the first report reopens the overlay: later ones must
+            // not undo a dismissal.
+            if !queued.swap(true, Ordering::SeqCst) {
+                update_owned_meeting_overlay(
+                    state.as_ref(),
+                    &handle,
+                    &recording_id,
+                    "processing",
+                    message,
                 );
-            },
-            async move {
-                if was_queued.load(Ordering::SeqCst) {
-                    update_owned_meeting_overlay(
-                        state_clone.as_ref(),
-                        &handle_clone,
-                        &recording_id_clone,
-                        "processing",
-                        "Processing transcript",
-                    );
-                    emit_recording_status(
-                        &handle_clone,
-                        &recording_id_clone,
-                        "processing",
-                        Some("Processing transcript"),
-                        None,
-                    );
-                }
-                run_meeting_transcription_pipeline_inner(
-                    state_clone,
-                    handle_clone,
-                    recording_id_clone,
-                    _audio_postprocessing_guard,
-                )
-                .await;
-            },
-        )
-        .await;
+            }
+            handle.emit_event(
+                "recording-status-changed",
+                serde_json::json!({
+                    "recordingId": &recording_id, "status": "processing", "queued": true,
+                    "message": message, "updatedAt": chrono::Utc::now().to_rfc3339(),
+                }),
+            );
+        }
+    };
+    let work = async move {
+        if was_queued.load(Ordering::SeqCst) {
+            update_owned_meeting_overlay(
+                state_clone.as_ref(),
+                &handle_clone,
+                &recording_id_clone,
+                "processing",
+                "Processing transcript",
+            );
+            emit_recording_status(
+                &handle_clone,
+                &recording_id_clone,
+                "processing",
+                Some("Processing transcript"),
+                None,
+            );
+        }
+        run_meeting_transcription_pipeline_inner(state_clone, handle_clone, recording_id_clone)
+            .await;
+    };
+    let task = tokio::spawn(async move {
+        coordinator
+            .run_post_call_reporting_queue(
+                "meeting transcription and speaker labelling",
+                report_queued,
+                work,
+            )
+            .await;
+    });
+    finish_meeting_transcription_job(
+        task,
+        &cleanup_state.db,
+        &cleanup_state.recording_overlay_state,
+        &cleanup_handle,
+        &cleanup_id,
+        &cleanup_state.sidecar_shutting_down,
+    )
+    .await;
+    drop(audio_postprocessing_guard);
     // The audio and processing owners have dropped before their cleanup runs.
     if let Err(error) = apply_meeting_transcript_only_storage_policy(
         cleanup_state.as_ref(),
@@ -387,14 +401,13 @@ async fn run_meeting_transcription_pipeline_inner(
     state_clone: Arc<AppState>,
     handle_clone: crate::sidecar_handle::SidecarHandle,
     recording_id_clone: String,
-    _audio_postprocessing_guard: MeetingAudioPostprocessingGuard,
 ) {
-    if let Err(error) = state_clone
+    let protect_audio = state_clone
         .db
         .lock()
         .await
-        .set_meeting_audio_finalized(&recording_id_clone, false)
-    {
+        .set_meeting_audio_finalized(&recording_id_clone, false);
+    if let Err(error) = protect_audio {
         tracing::error!("Could not protect full-rate meeting audio: {error}");
         // Say it ended, or the quit guard waits for this meeting forever.
         let message = "Could not start transcription. Open Meetings to retry from saved audio.";
@@ -1319,6 +1332,122 @@ async fn run_meeting_transcription_pipeline_inner(
 
 pub(crate) fn meeting_pipeline_failure_should_be_persisted(sidecar_shutting_down: bool) -> bool {
     !sidecar_shutting_down
+}
+
+async fn finish_meeting_transcription_job(
+    task: tokio::task::JoinHandle<()>,
+    db: &tokio::sync::Mutex<db::Database>,
+    overlay: &StdMutex<RecordingOverlayState>,
+    handle: &crate::sidecar_handle::SidecarHandle,
+    recording_id: &str,
+    shutting_down: &AtomicBool,
+) {
+    let Err(error) = task.await else { return };
+    tracing::error!("Meeting transcription task for {recording_id} ended unexpectedly: {error}");
+    if !meeting_pipeline_failure_should_be_persisted(shutting_down.load(Ordering::SeqCst)) {
+        return;
+    }
+
+    let (status, phase, message) = {
+        let mut db = db.lock().await;
+        let status = match db.get_recording(recording_id) {
+            Ok(recording) => recording.map(|row| row.status),
+            Err(error) => {
+                tracing::error!("Could not read transcription status for {recording_id}: {error}");
+                None
+            }
+        };
+        match status.as_deref() {
+            Some("completed") => ("completed", "ready", "Meeting transcript is ready"),
+            Some("pending") => (
+                "pending",
+                "recoverable",
+                MEETING_TRANSCRIPTION_PENDING_NOTICE,
+            ),
+            _ => {
+                if status.as_deref() == Some("processing") {
+                    if let Err(error) = db.update_recording_status(recording_id, "error") {
+                        tracing::error!(
+                            "Could not mark transcription as failed for {recording_id}: {error}"
+                        );
+                    }
+                }
+                (
+                    "error",
+                    "error",
+                    "Transcription stopped unexpectedly. Open Meetings to retry from saved audio.",
+                )
+            }
+        }
+    };
+    {
+        let mut overlay = overlay
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if overlay.recording_id.as_deref() == Some(recording_id) {
+            overlay.phase = phase.to_string();
+            overlay.dismissed = false;
+            overlay.message = Some(message.to_string());
+        }
+    }
+    emit_recording_status(handle, recording_id, status, Some(message), None);
+    handle.emit_event(
+        "meeting-recording-state-changed",
+        serde_json::json!({ "phase": phase, "recordingId": recording_id, "message": message }),
+    );
+}
+
+#[cfg(test)]
+mod transcription_job_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn panicked_transcription_releases_the_queue_and_reports_terminal_status() {
+        let id = "interrupted";
+        let mut db = db::Database::new_in_memory_for_test().unwrap();
+        let recording = serde_json::from_value(serde_json::json!({
+            "id": id, "title": "Meeting", "projectId": "default", "duration": 1,
+            "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z",
+            "sourceType": "meeting", "audioPath": "saved.wav", "status": "processing",
+        }))
+        .unwrap();
+        db.create_recording(&recording).unwrap();
+        let db = tokio::sync::Mutex::new(db);
+        let overlay = StdMutex::new(RecordingOverlayState {
+            recording_id: Some(id.to_string()),
+            phase: "processing".to_string(),
+            ..RecordingOverlayState::default()
+        });
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let handle = crate::sidecar_handle::SidecarHandle::new(tx);
+        let coordinator = operation_coordinator::OperationCoordinator::new();
+        let queue = Arc::clone(&coordinator);
+        let task = tokio::spawn(async move {
+            queue
+                .run_post_call("test transcription", async {
+                    panic!("injected transcription panic");
+                })
+                .await;
+        });
+
+        finish_meeting_transcription_job(task, &db, &overlay, &handle, id, &AtomicBool::new(false))
+            .await;
+
+        assert!(!coordinator.is_active(operation_coordinator::OperationKind::HeavyPostCall));
+        let stored = db.lock().await.get_recording(id).unwrap().unwrap();
+        assert_eq!(stored.status, "error");
+        assert_eq!(stored.audio_path, "saved.wav");
+        assert_eq!(overlay.lock().unwrap().phase, "error");
+        let status: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(status["params"]["event"], "recording-status-changed");
+        assert_eq!(status["params"]["payload"]["status"], "error");
+        let lifecycle: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(
+            lifecycle["params"]["event"],
+            "meeting-recording-state-changed"
+        );
+        assert_eq!(lifecycle["params"]["payload"]["phase"], "error");
+    }
 }
 
 #[cfg(test)]
