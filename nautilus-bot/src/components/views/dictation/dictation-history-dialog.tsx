@@ -631,7 +631,7 @@ export function DictationHistoryDialog({
                 <div className="min-h-[180px] rounded-md bg-muted p-4">
                   <textarea
                     aria-label="Saved result"
-                    className="min-h-[180px] w-full resize-y bg-transparent text-sm outline-none"
+                    className="min-h-[180px] w-full resize-y rounded-sm bg-transparent text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     value={correctionText}
                     onChange={(event) =>
                       onCorrectionTextChange(event.target.value)

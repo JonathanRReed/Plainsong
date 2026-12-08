@@ -5770,7 +5770,7 @@ export function DictationView() {
                   ref={latestResultTextareaRef}
                   aria-label="Latest dictation result"
                   aria-keyshortcuts="Meta+Enter Control+Enter"
-                  className="manuscript min-h-[120px] w-full resize-y rounded-md bg-muted p-4 text-sm outline-none"
+                  className="manuscript min-h-[120px] w-full resize-y rounded-md bg-muted p-4 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   value={transcribedText}
                   onKeyDown={(event) => {
                     if (event.key !== "Enter" || (!event.metaKey && !event.ctrlKey) || event.nativeEvent.isComposing) return;
@@ -9425,7 +9425,7 @@ export function DictationView() {
                 : "Copy this CSV to keep a portable backup of your dictionary or move it to another device."}
             </p>
             <textarea
-              className="min-h-[320px] w-full resize-y rounded-md border bg-background p-3 text-sm font-mono outline-none"
+              className="min-h-[320px] w-full resize-y rounded-md border bg-background p-3 text-sm font-mono outline-none focus-visible:ring-2 focus-visible:ring-ring"
               value={dictionaryCsvText}
               onChange={(event) => setDictionaryCsvText(event.target.value)}
               readOnly={dictionaryCsvMode === "export"}

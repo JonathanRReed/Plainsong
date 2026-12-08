@@ -24,7 +24,19 @@ Gold is a **hierarchy, not a flood.** Most gold is the quiet bronze `--gold-ambi
 
 ## 1. Color (tokens live in [src/index.css](src/index.css))
 
-One coherent OKLCH system. **Dark (the candle-lit folio) is the default; light is vellum.** Both ship; there are no other themes.
+One coherent OKLCH system. **Dark (Bole) is the default; light is vellum.** Both ship; there are no other themes.
+
+### Bole, the dark values
+
+| Family | Steps (OKLCH) | Used for |
+|---|---|---|
+| black | ground `11.5% .011 50` · leaf `16.5% .015 55` · lift `21.5% .019 60` · edge `28.5% .025 65` | background · card, popover, sidebar · muted, secondary, accent · border, input |
+| ink | body `88.5% .030 85` · secondary `78.5% .035 78` | foreground · muted-foreground |
+| gold | g1 `44% .075 52` · g2 `63% .118 68` · g3 `80% .135 80` · g4 `89% .105 90` · g5 `96% .048 98` | bole · gold-ambient · primary, brand-warm, ring · brand-warm-strong · leaf highlight |
+| on gold | `19% .035 55` | primary-foreground |
+| vermilion | wash `23.5% .072 32` · mark `64.5% .195 31` · text `79% .118 42` | rust-wash · brand-rust, destructive (fills and glyphs only) · brand-rust-text, destructive-text |
+
+Depth comes from the lightness steps and a faint top edge, not extra hairlines. One metallic mark per view; plain counts and headings are ink.
 
 ### Brand tokens
 | Token | Role |
@@ -37,17 +49,20 @@ One coherent OKLCH system. **Dark (the candle-lit folio) is the default; light i
 | `--brand-warm` | **the gold accent** (decorative — fills, borders, glyphs) |
 | `--brand-warm-strong` | deeper gold / hover |
 | `--brand-warm-text` | **gold for TEXT** — AA-safe on light vellum (~5.6:1) |
-| `--brand-rust` / `--destructive` | the **rubric** — incipits, numerals, "not yet", errors |
+| `--brand-rust` / `--destructive` | the **rubric** colour for fills and glyphs |
+| `--brand-rust-text` / `--destructive-text` | **rust for WORDS** — `text-rust` and `text-destructive` resolve here on their own |
+| `--rust-wash` | dark error ground, e.g. the destructive button |
 | `--gold-ambient` | quieted bronze for *secondary* gold (staff rules, baseline neumes) |
-| `--gold-leaf` | 7-stop gradient with a hard value-break — reflective leaf, for gilded glyphs via `background-clip:text` |
+| `--gold-leaf` | gradient with a hard value-break — reflective leaf, for gilded glyphs via `background-clip:text` (never behind a button label) |
 | `--bole` | bronze under-edge so gilt sits *on* the vellum |
-| `--ring` | gold focus ring |
+| `--ring` | gold focus ring — always full opacity, 3:1 on every surface |
+| `--voice-glow-*` / `--waveform-glow` | hex/rgba mirrors of the golds for canvas effects that cannot read OKLCH |
 
 ### Tailwind utilities exposed
 `bg-gold` `text-gold` `border-gold` · `text-gold-text` (AA text) · `text-gold-strong` · `bg-gold-ambient` · `text-rust` `bg-rust` `border-rust` · `bg-paper-rule`. Opacity works (`bg-gold/10`, `border-rust/30`). Standard shadcn tokens (`bg-primary`, `text-destructive`, `bg-card`, …) all resolve onto this palette.
 
 ### The two gold rules that matter most
-1. **Text gold = `text-gold-text`; decorative gold = `text-gold`/`bg-gold`.** `--brand-warm` (70% L) fails WCAG AA as body text on light vellum; `--brand-warm-text` (48% L) clears it. On dark both are the bright gold. **Never set gold as TEXT on a light surface with `text-gold` — use `text-gold-text`.** Gold as fill/border/glyph/ring is fine.
+1. **Text gold = `text-gold-text`; decorative gold = `text-gold`/`bg-gold`.** `--brand-warm` (70% L) fails WCAG AA as body text on light vellum; `--brand-warm-text` (48% L) clears it. On dark both are g3. **Never set gold as TEXT on a light surface with `text-gold` — use `text-gold-text`.** Gold as fill/border/glyph/ring is fine.
 2. **Burnished gold is earned.** Moving/full-chroma `--gold-leaf` is only for: the active "setting down" moment, the versal-P, the primary CTA. Everything else uses the quieter `--gold-ambient`.
 
 ### Legacy semantic aliases (deleted)
@@ -111,7 +126,7 @@ App-only vs website-only: the app uses **neume, rubric, staff, gilt, versal, man
 
 ## 5. Component conventions
 
-- **Button** (`ui/button.tsx`) — `default` = the gilded gold CTA (`bg-primary`, ink text) — *one earned CTA per surface*. `destructive` = rust. `outline`/`secondary`/`ghost` = neutral. `active` = gold-tinted selected state.
+- **Button** (`ui/button.tsx`) — `default` = the gilded gold CTA (`bg-primary`, ink text; on dark a smooth g4 to g3 gradient) — *one earned CTA per surface*. `destructive` = rust (on dark, text vermilion on the wash). `outline`/`secondary`/`ghost` = neutral. `active` = gold-tinted selected state.
 - **Badge** (`ui/badge.tsx`) — the live variants are `default`, `secondary`, `outline`, `destructive` (rust). Prefer a leading neume for state over a coloured badge. (`success`/`warning`/`info` variants are still declared in `badge.tsx` but have **zero call sites** and are slated for deletion — do not reach for them.)
 - **Sidebar** (`sidebar.tsx`) — the **spine**: a clean neutral surface with section labels as `.rubric`. Do not use continuous staff lines or an active side stripe. Expanded active items use a quiet neutral tint and trailing gold neume; collapsed active items use a restrained full-border gold tint. Recording chip = rust pulse. Local/cloud status = `neume-lit` (local) / `neume-hollow` (cloud).
 - **Page header** (`ui/page-header.tsx`) — Newsreader title; a mono UPPERCASE rust eyebrow (`.rubric`) above it.
@@ -126,7 +141,7 @@ App-only vs website-only: the app uses **neume, rubric, staff, gilt, versal, man
 - Keyboard-first; real roles; visible **gold** focus rings; accessible labels on icon buttons; never hide the OS cursor over a control.
 - Versals keep the real letter in the DOM (AT reads the word).
 - **Forced-colors**: gold/gilt/neume/staff drop to system colors (handled in CSS; mirror it for canvas).
-- **Contrast**: all gold-on-vellum *text* clears AA — use `text-gold-text` on light. Rust passes as text on vellum; verify `text-rust` on `bg-rust/10` stays ≥4.5:1.
+- **Contrast**: all gold-on-vellum *text* clears AA — use `text-gold-text` on light. Rust passes as text on vellum; verify `text-rust` on `bg-rust/10` stays ≥4.5:1. On dark the floors are APCA Lc 75 for body and 60 for secondary and error text; focus rings and switches hold WCAG 3:1 in both themes (`src/__tests__/theme-tokens.test.tsx`). The edge step is for borders, not behind text.
 - **Honesty contract (from the brand):** local by default, cloud opt-in & named; no absolute privacy claims ("100% offline"); say plainly what the app does *not* do; UI copy describes what the app actually does. Status surfaces show state, cause, and next action.
 
 ---

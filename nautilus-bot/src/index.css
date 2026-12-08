@@ -4,7 +4,7 @@
 /* =========================================================================
    Plainsong — a scriptorium for software.
    One coherent OKLCH token system: vellum + ink grounds, one gold accent,
-   one rust rubric. No other hues. Dark (candle-lit folio) is the default;
+   one rust rubric. No other hues. Dark (Bole) is the default;
    light is vellum. Self-hosted manuscript faces — Newsreader (display),
    IBM Plex Mono (rubrics/apparatus), IBM Plex Sans (running body).
    See STYLE.md for the full brand contract.
@@ -115,6 +115,11 @@
   --color-gold-text: var(--brand-warm-text);
   --color-gold-ambient: var(--gold-ambient);
   --color-rust: var(--brand-rust);
+  --color-rust-wash: var(--rust-wash);
+  /* Words in vermilion take their own, lighter value; fills and glyphs keep
+     the mark. Text utilities read these before the --color-* ones. */
+  --text-color-rust: var(--brand-rust-text);
+  --text-color-destructive: var(--destructive-text);
   --color-paper-rule: var(--paper-rule);
 
   --color-sidebar: var(--sidebar);
@@ -169,17 +174,19 @@
   --accent: oklch(89% 0.03 82); /* faint gold wash for hover/selected */
   --accent-foreground: oklch(26% 0.03 72);
   --destructive: oklch(52% 0.16 33); /* rust */
+  --destructive-text: oklch(52% 0.16 33);
   --destructive-foreground: oklch(96% 0.02 86);
 
   --border: oklch(80% 0.024 82); /* paper hairline */
   --input: oklch(83% 0.022 82);
-  --ring: oklch(66% 0.13 74); /* gold focus */
+  --ring: oklch(58% 0.13 72); /* gold focus, 3:1 on every surface */
 
   /* Brand */
   --brand-warm: oklch(70% 0.122 78); /* the gold accent (decorative) */
   --brand-warm-strong: oklch(60% 0.132 73); /* deeper gold / hover */
   --brand-warm-text: oklch(48% 0.13 70); /* AA-safe gold for TEXT on vellum */
   --brand-rust: oklch(48% 0.16 33); /* rubric and small warning text */
+  --brand-rust-text: oklch(48% 0.16 33);
   --gold-ambient: oklch(64% 0.07 74); /* quieted bronze for secondary gold */
   --paper-rule: oklch(80% 0.024 82); /* chant-staff / hairline rules */
 
@@ -196,7 +203,7 @@
   --sidebar-accent: oklch(89% 0.03 82);
   --sidebar-accent-foreground: oklch(26% 0.03 72);
   --sidebar-border: oklch(80% 0.024 82);
-  --sidebar-ring: oklch(66% 0.13 74);
+  --sidebar-ring: oklch(58% 0.13 72);
 
   /* Gold-leaf: 7-stop with a hard light/dark value-break (~55%) so it reads
      as reflective leaf, not flat tan. Fill for gilded glyphs via clip-text. */
@@ -212,73 +219,93 @@
   );
   --bole: oklch(40% 0.07 58); /* bronze under-edge beneath gold leaf */
 
+  /* Voice glow, centre outward. Hex because the library cannot read OKLCH. */
+  --voice-glow-core: #f1dcaa;
+  --voice-glow-1: #dcb366;
+  --voice-glow-2: #c89543;
+  --voice-glow-3: #b5823a;
+  --voice-glow-4: #96692e;
+  --waveform-glow: rgba(200, 149, 67, 0.45);
+
   --radius: 0.375rem; /* small, restrained corners — paper, not a SaaS card */
   color-scheme: light;
 }
 
-/* Dark = candle-lit folio carved from shadow (default). */
+/* Dark = Bole (default): a warm black in four lightness steps (ground, leaf,
+   lift, edge), a gold ramp that shifts hue from shadow to highlight (g1-g5),
+   and vermilion kept for what went wrong. Depth comes from the steps. */
 .dark {
-  --background: oklch(14% 0.008 90); /* ink ground — deep, not muddy brown */
-  --foreground: oklch(91% 0.014 86); /* body ink (light) */
-  --card: oklch(18% 0.01 90); /* raised leaf */
-  --card-foreground: oklch(91% 0.014 86);
-  --popover: oklch(19.5% 0.011 90);
-  --popover-foreground: oklch(91% 0.014 86);
+  --background: oklch(11.5% 0.011 50); /* ground */
+  --foreground: oklch(88.5% 0.03 85); /* body ink */
+  --card: oklch(16.5% 0.015 55); /* leaf */
+  --card-foreground: oklch(88.5% 0.03 85);
+  --popover: oklch(16.5% 0.015 55); /* leaf, so lift reads as hover inside it */
+  --popover-foreground: oklch(88.5% 0.03 85);
 
-  --primary: oklch(80% 0.118 82); /* bright gilded button */
-  --primary-foreground: oklch(20% 0.025 78);
-  --secondary: oklch(23% 0.011 88);
-  --secondary-foreground: oklch(90% 0.014 86);
-  --muted: oklch(23% 0.011 88);
-  --muted-foreground: oklch(75% 0.02 84); /* clears comfortably at 13px */
-  --accent: oklch(26% 0.024 84);
-  --accent-foreground: oklch(90% 0.024 86);
-  --destructive: oklch(63% 0.15 34); /* rust, brighter on ink */
-  --destructive-foreground: oklch(96% 0.02 86);
+  --primary: oklch(80% 0.135 80); /* g3 */
+  --primary-foreground: oklch(19% 0.035 55); /* on gold */
+  --secondary: oklch(21.5% 0.019 60); /* lift */
+  --secondary-foreground: oklch(88.5% 0.03 85);
+  --muted: oklch(21.5% 0.019 60);
+  --muted-foreground: oklch(78.5% 0.035 78); /* secondary ink */
+  --accent: oklch(21.5% 0.019 60);
+  --accent-foreground: oklch(88.5% 0.03 85);
+  --destructive: oklch(64.5% 0.195 31); /* mark vermilion: glyphs and fills */
+  --destructive-text: oklch(79% 0.118 42); /* vermilion for words */
+  --destructive-foreground: oklch(11.5% 0.011 50);
 
-  --border: oklch(28% 0.012 86); /* recedes — hairline, not a glow */
-  --input: oklch(30% 0.014 86);
-  --ring: oklch(79% 0.115 80);
+  --border: oklch(28.5% 0.025 65); /* edge */
+  --input: oklch(28.5% 0.025 65);
+  --ring: oklch(80% 0.135 80);
 
-  --brand-warm: oklch(79% 0.115 80);
-  --brand-warm-strong: oklch(86% 0.1 82);
-  --brand-warm-text: oklch(79% 0.115 80);
-  --brand-rust: oklch(63% 0.15 34);
-  --gold-ambient: oklch(58% 0.085 76);
-  --paper-rule: oklch(34% 0.026 84);
+  --brand-warm: oklch(80% 0.135 80); /* g3 */
+  --brand-warm-strong: oklch(89% 0.105 90); /* g4 */
+  --brand-warm-text: oklch(80% 0.135 80);
+  --brand-rust: oklch(64.5% 0.195 31);
+  --brand-rust-text: oklch(79% 0.118 42);
+  --rust-wash: oklch(23.5% 0.072 32);
+  --gold-ambient: oklch(63% 0.118 68); /* g2 */
+  --paper-rule: oklch(28.5% 0.025 65);
 
-  --chart-1: oklch(79% 0.115 80);
-  --chart-2: oklch(86% 0.1 82);
-  --chart-3: oklch(58% 0.085 76);
-  --chart-4: oklch(63% 0.15 34);
-  --chart-5: oklch(70% 0.12 78);
+  --chart-1: oklch(80% 0.135 80);
+  --chart-2: oklch(89% 0.105 90);
+  --chart-3: oklch(63% 0.118 68);
+  --chart-4: oklch(64.5% 0.195 31);
+  --chart-5: oklch(96% 0.048 98);
 
-  --sidebar: oklch(16.5% 0.009 90);
-  --sidebar-foreground: oklch(91% 0.014 86);
-  --sidebar-primary: oklch(79% 0.115 80);
-  --sidebar-primary-foreground: oklch(20% 0.025 78);
-  --sidebar-accent: oklch(26% 0.018 84);
-  --sidebar-accent-foreground: oklch(90% 0.018 86);
-  --sidebar-border: oklch(28% 0.012 86);
-  --sidebar-ring: oklch(79% 0.115 80);
+  --sidebar: oklch(16.5% 0.015 55);
+  --sidebar-foreground: oklch(88.5% 0.03 85);
+  --sidebar-primary: oklch(80% 0.135 80);
+  --sidebar-primary-foreground: oklch(19% 0.035 55);
+  --sidebar-accent: oklch(21.5% 0.019 60);
+  --sidebar-accent-foreground: oklch(88.5% 0.03 85);
+  --sidebar-border: oklch(28.5% 0.025 65);
+  --sidebar-ring: oklch(80% 0.135 80);
 
+  /* Leaf with a sharp break, for glyphs only. */
   --gold-leaf: linear-gradient(
-    135deg,
-    oklch(90% 0.085 92) 0%,
-    oklch(82% 0.12 82) 22%,
-    oklch(70% 0.13 74) 46%,
-    oklch(94% 0.07 94) 55%,
-    oklch(80% 0.122 80) 70%,
-    oklch(66% 0.125 72) 86%,
-    oklch(86% 0.1 86) 100%
+    168deg,
+    oklch(96% 0.048 98) 0%,
+    oklch(89% 0.105 90) 26%,
+    oklch(80% 0.135 80) 50%,
+    oklch(63% 0.118 68) 51%,
+    oklch(80% 0.135 80) 78%,
+    oklch(89% 0.105 90) 100%
   );
-  --bole: oklch(48% 0.08 56);
+  --bole: oklch(44% 0.075 52); /* g1 */
+
+  --voice-glow-core: #faf3ce;
+  --voice-glow-1: #f6d888;
+  --voice-glow-2: #ebb34b;
+  --voice-glow-3: #b87a2e;
+  --voice-glow-4: #734629;
+  --waveform-glow: rgba(184, 122, 46, 0.45);
   color-scheme: dark;
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   body {
     @apply bg-background text-foreground font-sans;
@@ -411,7 +438,7 @@
     letter-spacing: 0.16em;
     font-size: 0.6875rem;
     font-weight: 500;
-    color: var(--brand-rust);
+    color: var(--brand-rust-text);
   }
   .rubric-muted {
     font-family: var(--font-mono);

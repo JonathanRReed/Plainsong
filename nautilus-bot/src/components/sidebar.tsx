@@ -211,7 +211,7 @@ export function Sidebar({
           the whole workspace on every frame. The labels fade in instead. */}
       <div
         className={cn(
-          "flex h-full shrink-0 flex-col overflow-hidden border-r border-border/70 bg-card/80 shadow-[1px_0_0_hsl(var(--foreground)/0.03)_inset]",
+          "flex h-full shrink-0 flex-col overflow-hidden border-r border-border/70 bg-card/80 dark:shadow-[1px_0_0_color-mix(in_oklab,var(--foreground)_3%,transparent)_inset]",
           !isCollapsed && "sidebar-labels-enter",
           isCollapsed ? "w-[72px]" : "w-72"
         )}
@@ -270,8 +270,8 @@ export function Sidebar({
                           "h-10 w-full justify-start rounded-xl border border-transparent px-3.5 text-muted-foreground transition-all duration-200 hover:border-border/70 hover:bg-muted/55 hover:text-foreground",
                           isActive &&
                             (isCollapsed
-                              ? "border-gold/30 bg-gold/10 text-foreground shadow-[0_1px_0_hsl(var(--foreground)/0.04)_inset]"
-                              : "border-border/70 bg-muted/50 text-foreground shadow-[0_1px_0_hsl(var(--foreground)/0.04)_inset]"),
+                              ? "border-gold/30 bg-gold/10 text-foreground dark:shadow-[0_1px_0_color-mix(in_oklab,var(--foreground)_4%,transparent)_inset]"
+                              : "border-border/70 bg-muted/50 text-foreground dark:shadow-[0_1px_0_color-mix(in_oklab,var(--foreground)_4%,transparent)_inset]"),
                           isCollapsed && "justify-center px-2"
                         )}
                         onClick={() => onViewChange(item.id as ViewId)}
@@ -322,8 +322,8 @@ export function Sidebar({
                           "h-10 w-full justify-start rounded-xl border border-transparent px-3.5 text-muted-foreground transition-all duration-200 hover:border-border/70 hover:bg-muted/55 hover:text-foreground",
                           isActive &&
                             (isCollapsed
-                              ? "border-gold/30 bg-gold/10 text-foreground shadow-[0_1px_0_hsl(var(--foreground)/0.04)_inset]"
-                              : "border-border/70 bg-muted/50 text-foreground shadow-[0_1px_0_hsl(var(--foreground)/0.04)_inset]"),
+                              ? "border-gold/30 bg-gold/10 text-foreground dark:shadow-[0_1px_0_color-mix(in_oklab,var(--foreground)_4%,transparent)_inset]"
+                              : "border-border/70 bg-muted/50 text-foreground dark:shadow-[0_1px_0_color-mix(in_oklab,var(--foreground)_4%,transparent)_inset]"),
                           isCollapsed && "justify-center px-2"
                         )}
                         onClick={() => onViewChange(item.id as ViewId)}
@@ -389,7 +389,7 @@ export function Sidebar({
                         className={cn(
                           "h-10 w-full justify-start rounded-xl border border-transparent px-3.5 text-muted-foreground transition-all duration-200 hover:border-border/70 hover:bg-muted/55 hover:text-foreground",
                           isActive &&
-                            "border-border/70 bg-muted/50 text-foreground shadow-[0_1px_0_hsl(var(--foreground)/0.04)_inset]"
+                            "border-border/70 bg-muted/50 text-foreground dark:shadow-[0_1px_0_color-mix(in_oklab,var(--foreground)_4%,transparent)_inset]"
                         )}
                         onClick={() => onViewChange(item.id as ViewId)}
                         aria-current={isActive ? "page" : undefined}
@@ -416,7 +416,7 @@ export function Sidebar({
                           className={cn(
                             "h-10 w-full justify-center rounded-xl border border-transparent px-2 text-muted-foreground transition-all duration-200 hover:border-border/70 hover:bg-muted/55 hover:text-foreground",
                             isActive &&
-                              "border-gold/30 bg-gold/10 text-foreground shadow-[0_1px_0_hsl(var(--foreground)/0.04)_inset]",
+                              "border-gold/30 bg-gold/10 text-foreground dark:shadow-[0_1px_0_color-mix(in_oklab,var(--foreground)_4%,transparent)_inset]",
                           )}
                           onClick={() => onViewChange(item.id as ViewId)}
                           aria-label={item.label}
