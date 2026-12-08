@@ -8,6 +8,7 @@ import {
   type AsrRouteCatalogEntry,
 } from "@/lib/asr-route-catalog";
 import { formatModelSize } from "@/lib/asr-capabilities";
+import { scrollBehavior } from "@/lib/scroll-behavior";
 import {
   recommendedSpeechRoute,
   speechChoicesForLane,
@@ -1086,7 +1087,7 @@ export function ModelsScreen({
                         variant="outline"
                         onClick={() => {
                           const lane = meetingLaneRef.current;
-                          lane?.scrollIntoView({ block: "start", behavior: "smooth" });
+                          lane?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
                           (
                             lane?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') ??
                             lane?.querySelector<HTMLElement>('[role="radio"]')

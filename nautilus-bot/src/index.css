@@ -647,8 +647,10 @@
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
   }
   .gilt-text {
     text-shadow: 0 1px 0 color-mix(in oklab, var(--bole) 70%, transparent);

@@ -1,6 +1,7 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { scrollBehavior } from "@/lib/scroll-behavior";
 import { userFacingErrorMessage } from "@/lib/user-facing-error";
 import { isDictationMemoryAdmissionRefusal, sanitizeUserFacingDictationMessage } from "@/lib/dictation-ui-message";
 import { Radio } from "@base-ui/react/radio";
@@ -1251,7 +1252,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
     if (!card) {
       return;
     }
-    card.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    card.scrollIntoView({ block: "nearest", behavior: scrollBehavior() });
     card.focus();
   }, []);
 
@@ -3016,12 +3017,9 @@ function TryDictationStep({
     if (scratchState !== "complete") {
       return;
     }
-    const reduceMotion =
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     resultRef.current?.scrollIntoView?.({
       block: "nearest",
-      behavior: reduceMotion ? "auto" : "smooth",
+      behavior: scrollBehavior(),
     });
   }, [scratchState]);
   useEffect(() => {

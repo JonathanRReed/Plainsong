@@ -48,6 +48,7 @@ import {
   describeMeetingDiarizerDetail,
 } from "@/lib/meeting-diarizer";
 import { cn } from "@/lib/utils";
+import { scrollBehavior } from "@/lib/scroll-behavior";
 import { userFacingErrorMessage } from "@/lib/user-facing-error";
 import { RecordingWaveform, WaveformVisualizer } from "@/components/waveform-visualizer";
 import { AiAnalysisPanel } from "@/components/ai-analysis-panel";
@@ -3247,7 +3248,7 @@ export function RecordingsView() {
           if (typeof scrollContainer.scrollTo === "function") {
             scrollContainer.scrollTo({
               top: scrollContainer.scrollHeight,
-              behavior: "smooth",
+              behavior: scrollBehavior(),
             });
           } else {
             scrollContainer.scrollTop = scrollContainer.scrollHeight;
