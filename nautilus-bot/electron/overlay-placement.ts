@@ -20,6 +20,8 @@ export type OverlayKind = "dictation" | "recording";
 export type OverlayPlacement = {
   bottom?: number;
   left?: number;
+  /** The window's width when it was dragged, so `left` keeps its centre. */
+  width?: number;
   displayMode?: string;
 };
 
@@ -158,6 +160,45 @@ export function resolveOverlayBounds(options: {
     workArea.x + workArea.width - width,
   );
   return { x, y, width, height };
+}
+
+/** The centre a resize aimed for, and where clamping left the window. */
+export type OverlayCentre = { centre: number; x: number; width: number };
+
+/**
+ * Resize the dictation HUD about its horizontal centre, bottom edge pinned and
+ * fully inside `workArea`. A window still where the last call put it reuses
+ * that call's centre, so a pill pushed in from the side of the screen goes
+ * back when it narrows.
+ */
+export function resolveCentredOverlayResize(options: {
+  workArea: OverlayWorkArea;
+  size: OverlaySize;
+  current: OverlayBounds;
+  remembered?: OverlayCentre | null;
+}): { bounds: OverlayBounds; remembered: OverlayCentre } {
+  const { workArea, size, current, remembered } = options;
+  const centre =
+    remembered && remembered.x === current.x && remembered.width === current.width
+      ? remembered.centre
+      : current.x + current.width / 2;
+  const bounds = resolveOverlayBounds({
+    workArea,
+    size,
+    anchor: { bottom: current.y + current.height, left: centre - size.width / 2 },
+  });
+  return { bounds, remembered: { centre, x: bounds.x, width: bounds.width } };
+}
+
+/** A dragged anchor, shifted so a window of `width` keeps the dropped centre. */
+export function recentreSavedOverlayAnchor(
+  anchor: { bottom: number; left: number },
+  savedWidth: number | undefined,
+  width: number,
+): { bottom: number; left: number } {
+  return typeof savedWidth === "number" && Number.isFinite(savedWidth)
+    ? { bottom: anchor.bottom, left: anchor.left + (savedWidth - width) / 2 }
+    : anchor;
 }
 
 /**

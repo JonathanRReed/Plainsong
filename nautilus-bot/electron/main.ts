@@ -136,12 +136,15 @@ import {
 } from "./shortcut-registration";
 import {
   clampOverlaySize,
+  recentreSavedOverlayAnchor,
+  resolveCentredOverlayResize,
   resolveDockedOverlayBounds,
   resolveInitialOverlayAnchor,
   resolveOverlayBounds,
   resolveOverlayDockOnRelease,
   resolveSavedOverlayAnchor,
   withOverlayDisplayMode,
+  type OverlayCentre,
   type OverlayDock,
   type OverlayKind,
   type OverlayPlacement,
@@ -1473,7 +1476,7 @@ function loadOverlayPlacements(): void {
       if (!entry || typeof entry !== "object") {
         continue;
       }
-      const { bottom, left, displayMode } = entry as Record<string, unknown>;
+      const { bottom, left, width, displayMode } = entry as Record<string, unknown>;
       // A dragged anchor and a chosen display mode are saved independently:
       // an entry may legitimately carry only one of them.
       const hasAnchor = typeof bottom === "number" && typeof left === "number";
@@ -1483,6 +1486,7 @@ function loadOverlayPlacements(): void {
       }
       overlayPlacements.set(kind, {
         ...(hasAnchor ? { bottom, left } : {}),
+        ...(hasAnchor && typeof width === "number" ? { width } : {}),
         ...(hasDisplayMode ? { displayMode } : {}),
       });
     }
@@ -1537,13 +1541,11 @@ function resolveOverlayAnchor(
   kind: OverlayKind,
   size: { width: number; height: number },
 ): { anchor: { bottom: number; left: number }; workArea: OverlayWorkArea } {
-  const savedAnchor = resolveSavedOverlayAnchor(
-    overlayPlacements.get(kind),
-    getWorkAreas(),
-  );
+  const placement = overlayPlacements.get(kind);
+  const savedAnchor = resolveSavedOverlayAnchor(placement, getWorkAreas());
   if (savedAnchor) {
     return {
-      anchor: savedAnchor,
+      anchor: recentreSavedOverlayAnchor(savedAnchor, placement?.width, size.width),
       workArea: screen.getDisplayNearestPoint({
         x: Math.round(savedAnchor.left),
         y: Math.round(savedAnchor.bottom),
@@ -1581,6 +1583,8 @@ let dictationPillDock: OverlayDock = "bottom";
 // "bottom") moves it to its bottom placement instead of growing in place
 // against the side.
 let dictationOverlayPlacedDocked = false;
+// Where the bottom HUD was last centred; see resolveCentredOverlayResize.
+let dictationOverlayCentre: OverlayCentre | null = null;
 let dictationDragSettleTimer: NodeJS.Timeout | null = null;
 // Overlays the user has started dragging since they were last placed. Set by
 // `will-move`, which Electron emits only for a move the user makes: setBounds
@@ -1633,11 +1637,11 @@ function positionOverlayOnActiveDisplay(win: BrowserWindow): void {
       dictationOverlayPlacedDocked = false;
     }
     const { anchor, workArea } = resolveOverlayAnchor(kind, { width, height });
-    applyOverlayBounds(
-      win,
-      kind,
-      resolveOverlayBounds({ workArea, size: { width, height }, anchor }),
-    );
+    const bounds = resolveOverlayBounds({ workArea, size: { width, height }, anchor });
+    if (kind === "dictation") {
+      dictationOverlayCentre = { centre: anchor.left + width / 2, x: bounds.x, width: bounds.width };
+    }
+    applyOverlayBounds(win, kind, bounds);
   } catch (error) {
     console.error("[main] Failed to position overlay on active display:", error);
   }
@@ -1685,6 +1689,17 @@ function resizeOverlayKeepingBottomEdge(
         kind,
         resolveOverlayBounds({ ...placement, size: clamped }),
       );
+      return;
+    }
+    if (kind === "dictation") {
+      const resized = resolveCentredOverlayResize({
+        workArea,
+        size: clampOverlaySize(kind, size),
+        current,
+        remembered: dictationOverlayCentre,
+      });
+      dictationOverlayCentre = resized.remembered;
+      applyOverlayBounds(win, kind, resized.bounds);
       return;
     }
     applyOverlayBounds(
@@ -1966,6 +1981,7 @@ function createOverlayWindow(kind: OverlayKind): BrowserWindow {
       ...overlayPlacements.get(kind),
       bottom: bounds.y + bounds.height,
       left: bounds.x,
+      ...(kind === "dictation" ? { width: bounds.width } : {}),
     });
     scheduleOverlayPlacementSave();
     if (kind === "dictation") {
