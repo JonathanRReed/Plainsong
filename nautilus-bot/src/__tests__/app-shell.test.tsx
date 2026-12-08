@@ -578,6 +578,20 @@ describe("App shell", () => {
     expect(screen.queryByText("Mock dictation workspace")).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["true", "w-[72px]"],
+    ["false", "w-72"],
+  ])("sizes the loading frame to the saved sidebar (collapsed: %s)", async (saved, width) => {
+    localStorage.setItem("plainsong.sidebarCollapsed", saved);
+    setReadiness({ settings: null, providers: [], permissions: null, loading: true });
+    electronMocks.invoke.mockImplementation(() => new Promise(() => {}));
+
+    render(<App />);
+
+    const frame = await screen.findByRole("status", { name: "Checking first-run setup" });
+    expect(frame.firstElementChild).toHaveClass(width);
+  });
+
   it("opens fresh setup while readiness is pending and leaves the hidden workspace unloaded", async () => {
     setReadiness({ settings: null, providers: [], permissions: null, loading: true });
     render(<App />);
