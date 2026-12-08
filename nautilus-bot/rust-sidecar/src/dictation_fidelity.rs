@@ -3879,6 +3879,11 @@ pub(crate) fn resolve_spoken_repairs(text: &str) -> String {
         if word_start > 0 && !text[..word_start].ends_with(char::is_whitespace) {
             continue;
         }
+        // Swapping a negation in or out reverses the instruction, which is
+        // worse than leaving the repair visible.
+        if is_negation_word(&text[word_start..at]) || is_negation_word(&right[..word_end]) {
+            continue;
+        }
         let repair_end = replacement_start + word_end;
         if literal_ranges
             .iter()
@@ -3891,6 +3896,28 @@ pub(crate) fn resolve_spoken_repairs(text: &str) -> String {
     }
     output.push_str(&text[copied_until..]);
     output
+}
+
+fn is_negation_word(word: &str) -> bool {
+    let word = word.to_lowercase();
+    matches!(
+        word.as_str(),
+        "no" | "not"
+            | "never"
+            | "nor"
+            | "neither"
+            | "none"
+            | "nobody"
+            | "nothing"
+            | "nowhere"
+            | "cannot"
+            | "without"
+    ) || word.strip_suffix("nt").is_some_and(|stem| {
+        // The recognizer sometimes drops the apostrophe: "dont", "cant".
+        content_tokens(&format!("{stem}n't"))
+            .iter()
+            .any(|token| token == "not")
+    })
 }
 
 #[cfg(test)]
@@ -5037,6 +5064,23 @@ mod tests {
             "say orange, err, yellow again",
         ] {
             assert_eq!(resolve_spoken_repairs(text), text);
+        }
+    }
+
+    #[test]
+    fn spoken_repairs_never_remove_or_introduce_a_negation() {
+        for text in [
+            "Please do not, er, send.",
+            "We will never, err, ship.",
+            "I cannot, erm, go.",
+            "Say no, er, yes.",
+            "Please don't, er, send.",
+            "Please dont, er, send.",
+            "There is nothing, er, left.",
+            "Please do send, er, not.",
+            "Ship it now, er, never.",
+        ] {
+            assert_eq!(resolve_spoken_repairs(text), text, "{text}");
         }
     }
 

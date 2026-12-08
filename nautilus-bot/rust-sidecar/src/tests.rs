@@ -1168,6 +1168,147 @@ fn reset_does_not_follow_symlinks_inside_the_runtime_audio_directory() {
     let _ = std::fs::remove_dir_all(&outside);
 }
 
+fn reset_owned_directory_fixture(
+    label: &str,
+) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!(
+        "plainsong-reset-owned-{label}-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let app_dir = root.join("Plainsong");
+    let checkpoints = app_dir.join(crate::dictation_checkpoint::CHECKPOINT_DIRECTORY);
+    let snapshots = crate::db::migration_snapshot_directory(&app_dir.join("plainsong.db")).unwrap();
+    (root, checkpoints, snapshots)
+}
+
+#[test]
+fn reset_removes_dictation_checkpoints_and_migration_snapshots_and_nothing_else() {
+    let (root, checkpoints, snapshots) = reset_owned_directory_fixture("exact");
+    let app_dir = root.join("Plainsong");
+    let recovery = checkpoints.join("recover.stopped.abc.wav");
+    let capture = checkpoints.join("capture.abc.wav");
+    let snapshot = snapshots.join("20260101T000000Z-schema-v1-before-v2-x.db");
+    let partial = snapshots.join("20260101T000000Z-schema-v1-before-v2-y.partial");
+    let database = app_dir.join("plainsong.db");
+    let recording = app_dir.join("recordings").join("keep.flac");
+    let backup = app_dir.join("backups").join("keep.zip");
+    let outside_app = root.join("keep.txt");
+    for path in [
+        &recovery,
+        &capture,
+        &snapshot,
+        &partial,
+        &database,
+        &recording,
+        &backup,
+        &outside_app,
+    ] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"fixture").unwrap();
+    }
+
+    assert_eq!(remove_reset_owned_data_directories(&root).unwrap(), 2);
+    assert!(!checkpoints.exists());
+    assert!(!snapshots.exists());
+    for kept in [&database, &recording, &backup, &outside_app] {
+        assert!(
+            kept.exists(),
+            "{} must survive reset cleanup",
+            kept.display()
+        );
+    }
+    assert_eq!(remove_reset_owned_data_directories(&root).unwrap(), 0);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn reset_unlinks_symlinked_owned_directories_without_following_them() {
+    use std::os::unix::fs::symlink;
+
+    let (root, checkpoints, snapshots) = reset_owned_directory_fixture("link");
+    let outside = root.join("outside-user-data");
+    let outside_file = outside.join("must-stay.wav");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(&outside_file, b"keep").unwrap();
+    std::fs::create_dir_all(checkpoints.parent().unwrap()).unwrap();
+    symlink(&outside, &checkpoints).unwrap();
+    symlink(&outside, &snapshots).unwrap();
+
+    assert_eq!(remove_reset_owned_data_directories(&root).unwrap(), 2);
+    assert!(std::fs::symlink_metadata(&checkpoints).is_err());
+    assert!(std::fs::symlink_metadata(&snapshots).is_err());
+    assert!(outside_file.exists());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn reset_does_not_follow_symlinks_inside_owned_directories() {
+    use std::os::unix::fs::symlink;
+
+    let (root, checkpoints, snapshots) = reset_owned_directory_fixture("child");
+    let outside = std::env::temp_dir().join(format!(
+        "plainsong-reset-owned-child-outside-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let outside_file = outside.join("must-stay.db");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(&outside_file, b"keep").unwrap();
+    for dir in [&checkpoints, &snapshots] {
+        std::fs::create_dir_all(dir).unwrap();
+        symlink(&outside, dir.join("outside-dir-link")).unwrap();
+        symlink(&outside_file, dir.join("outside-file-link")).unwrap();
+    }
+
+    assert_eq!(remove_reset_owned_data_directories(&root).unwrap(), 2);
+    assert!(outside_file.exists());
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&outside);
+}
+
+#[cfg(unix)]
+#[test]
+fn reset_refuses_owned_directory_cleanup_under_a_symlinked_app_directory() {
+    use std::os::unix::fs::symlink;
+
+    let (root, _, _) = reset_owned_directory_fixture("parent");
+    let outside = std::env::temp_dir().join(format!(
+        "plainsong-reset-owned-parent-outside-{}",
+        uuid::Uuid::new_v4()
+    ));
+    let outside_file = outside
+        .join(crate::dictation_checkpoint::CHECKPOINT_DIRECTORY)
+        .join("must-stay.wav");
+    std::fs::create_dir_all(outside_file.parent().unwrap()).unwrap();
+    std::fs::write(&outside_file, b"keep").unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    symlink(&outside, root.join("Plainsong")).unwrap();
+
+    let error = remove_reset_owned_data_directories(&root).unwrap_err();
+    assert!(error.contains("is a symlink"), "{error}");
+    assert!(outside_file.exists());
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&outside);
+}
+
+#[test]
+fn reset_refuses_an_owned_directory_name_that_is_a_file() {
+    let (root, checkpoints, _) = reset_owned_directory_fixture("file");
+    std::fs::create_dir_all(checkpoints.parent().unwrap()).unwrap();
+    std::fs::write(&checkpoints, b"unexpected file").unwrap();
+
+    let error = remove_reset_owned_data_directories(&root).unwrap_err();
+    assert!(error.contains("is not a directory"), "{error}");
+    assert!(checkpoints.exists());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn reset_reports_an_unexpected_non_directory_runtime_audio_path() {
     let root = std::env::temp_dir().join(format!(
@@ -2789,7 +2930,7 @@ fn meeting_dictionary_correction_precedes_transcript_persistence() {
         .find("enrich_meeting_transcript(&mut transcript, &meeting_dictionary_entries)")
         .expect("meeting post-processing must enrich with the dictionary");
     let save = window
-        .find("db.save_meeting_transcript(&transcript)")
+        .find("save_meeting_transcription_run(")
         .expect("meeting post-processing must persist the transcript");
     assert!(
         enrich < save,
@@ -4300,6 +4441,63 @@ fn dismiss_or_new_capture_clears_overlay_review_hold() {
     overlay.clear_warnings();
     assert!(!overlay.review_held);
     assert!(overlay.warnings.is_empty());
+}
+
+#[test]
+fn releasing_a_held_overlay_starts_a_fresh_countdown() {
+    let mut overlay = DictationOverlayState {
+        phase: "done".to_string(),
+        session_id: Some(7),
+        preview: Some("Words under the pointer".to_string()),
+        hold_ms: Some(9_000),
+        ..Default::default()
+    };
+    let first_timer = overlay.idle_reset_epoch;
+    assert!(hold_dictation_overlay_review(&mut overlay, 7));
+    assert!(!try_reset_scheduled_dictation_overlay(
+        &mut overlay,
+        7,
+        first_timer
+    ));
+
+    // Another session, or an overlay that is not held, has nothing to release.
+    assert_eq!(release_dictation_overlay_review(&mut overlay, 8), None);
+    assert_eq!(
+        release_dictation_overlay_review(&mut overlay, 7),
+        Some(9_000)
+    );
+    assert!(!overlay.review_held);
+    assert_eq!(release_dictation_overlay_review(&mut overlay, 7), None);
+
+    // The timer from before the hold no longer closes the result early.
+    assert!(!try_reset_scheduled_dictation_overlay(
+        &mut overlay,
+        7,
+        first_timer
+    ));
+    assert_eq!(overlay.preview.as_deref(), Some("Words under the pointer"));
+    // The countdown started by the release does.
+    let fresh_timer = overlay.idle_reset_epoch;
+    assert!(try_reset_scheduled_dictation_overlay(
+        &mut overlay,
+        7,
+        fresh_timer
+    ));
+    assert_eq!(overlay.phase, "idle");
+}
+
+#[test]
+fn a_released_overlay_without_a_hold_time_gets_the_readable_window() {
+    let mut overlay = DictationOverlayState {
+        phase: "error".to_string(),
+        session_id: Some(9),
+        ..Default::default()
+    };
+    assert!(hold_dictation_overlay_review(&mut overlay, 9));
+    assert_eq!(
+        release_dictation_overlay_review(&mut overlay, 9),
+        Some(DICTATION_IDLE_RESET_ERROR_MS)
+    );
 }
 
 #[test]
@@ -10403,6 +10601,117 @@ fn pending_meeting_transcription_keeps_audio_and_partial_text_out_of_cleanup() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+fn completed_meeting_being_retranscribed(reason: Option<&str>) -> db::Database {
+    let mut db = db::Database::new_in_memory_for_test().unwrap();
+    let recording = sample_recording("kept", "QA meeting", chrono::Utc::now(), None, None);
+    db.create_recording(&recording).unwrap();
+    db.save_meeting_transcript(&sample_transcript(
+        "kept",
+        chrono::Utc::now(),
+        "The whole earlier meeting.",
+    ))
+    .unwrap();
+    db.complete_recording_with_transcript_state("kept", "completed", reason.is_none(), reason)
+        .unwrap();
+    db.update_recording_status("kept", "processing").unwrap();
+    db
+}
+
+#[test]
+fn unfinished_retranscription_keeps_the_earlier_transcript() {
+    let rerun = sample_transcript("kept", chrono::Utc::now(), "Only half.");
+    let text = |db: &db::Database| db.get_transcript("kept").unwrap().unwrap().full_text;
+    for (asr_failed, memory_deferred) in [(true, false), (false, true), (true, true)] {
+        let mut db = completed_meeting_being_retranscribed(None);
+        let kept =
+            save_meeting_transcription_run(&mut db, &rerun, &[], asr_failed, memory_deferred)
+                .unwrap();
+        assert_eq!(kept, Some("completed"));
+        assert_eq!(text(&db), "The whole earlier meeting.");
+        let recording = db.get_recording("kept").unwrap().unwrap();
+        assert_eq!(recording.status, "completed");
+        assert!(recording.transcript_complete);
+        assert_eq!(recording.transcript_degraded_reason, None);
+    }
+
+    // A run that finished replaces it, even when the capture itself had gaps.
+    let mut db = completed_meeting_being_retranscribed(Some("Part of this was not saved."));
+    assert_eq!(
+        save_meeting_transcription_run(&mut db, &rerun, &[], false, false).unwrap(),
+        None
+    );
+    assert_eq!(text(&db), "Only half.");
+
+    // What a memory deferral left behind is not a finished transcript: it is
+    // kept while memory is short, and replaced once a run gets through.
+    let mut db = completed_meeting_being_retranscribed(Some(MEETING_TRANSCRIPTION_PENDING_NOTICE));
+    assert_eq!(
+        save_meeting_transcription_run(&mut db, &rerun, &[], true, true).unwrap(),
+        Some("pending")
+    );
+    assert_eq!(text(&db), "The whole earlier meeting.");
+    assert_eq!(
+        save_meeting_transcription_run(&mut db, &rerun, &[], true, false).unwrap(),
+        None
+    );
+    assert_eq!(text(&db), "Only half.");
+
+    // A deferred run that got further than the stored partial is real progress.
+    let mut db = completed_meeting_being_retranscribed(Some(MEETING_TRANSCRIPTION_PENDING_NOTICE));
+    let mut further = sample_transcript("kept", chrono::Utc::now(), "Much more.");
+    for segment in &mut further.segments {
+        segment.end_time += 600.0;
+    }
+    let mut skipped = further.clone();
+    for segment in &mut skipped.segments {
+        segment.start_time = segment.end_time - 1.0;
+    }
+    assert_eq!(
+        save_meeting_transcription_run(&mut db, &skipped, &[], true, true).unwrap(),
+        Some("pending"),
+        "a run that lost earlier words is not progress"
+    );
+    assert_eq!(
+        save_meeting_transcription_run(&mut db, &further, &[], false, true).unwrap(),
+        None
+    );
+    assert_eq!(text(&db), "Much more.");
+}
+
+#[test]
+fn only_lost_words_count_as_a_failed_transcription_run() {
+    let clean = Ok(source_result(&[(0.0, 1.0, "system side")]));
+    let lost_side = describe_dual_source_transcription_degradation(&Err("boom".into()), &clean);
+    assert!(meeting_asr_had_failures(lost_side.as_deref()));
+    assert!(meeting_asr_had_failures(Some(
+        "2 of 10 transcription chunk(s) failed; transcript may be incomplete"
+    )));
+    assert!(!meeting_asr_had_failures(Some("Used the CPU instead.")));
+    assert!(!meeting_asr_had_failures(None));
+}
+
+#[test]
+fn failed_retry_restores_the_status_of_a_meeting_that_has_a_transcript() {
+    let mut db = completed_meeting_being_retranscribed(None);
+    assert_eq!(
+        keep_existing_meeting_transcript(&mut db, "kept").unwrap(),
+        Some("completed")
+    );
+    assert_eq!(
+        db.get_recording("kept").unwrap().unwrap().status,
+        "completed"
+    );
+
+    let mut db = db::Database::new_in_memory_for_test().unwrap();
+    let mut recording = sample_recording("empty", "QA meeting", chrono::Utc::now(), None, None);
+    recording.status = "processing".to_string();
+    db.create_recording(&recording).unwrap();
+    assert_eq!(
+        keep_existing_meeting_transcript(&mut db, "empty").unwrap(),
+        None
+    );
+}
+
 #[test]
 fn audio_retention_preserves_recovery_and_bounds_custom_cutoffs() {
     let now = chrono::Utc::now();
@@ -10447,6 +10756,103 @@ fn audio_retention_preserves_recovery_and_bounds_custom_cutoffs() {
     assert_eq!(defaults.meeting_retention_preset, "3m");
     assert_eq!(defaults.meeting_retention_delete_mode, "audio_only");
     assert!(!defaults.meeting_retention_confirmed);
+}
+
+fn expired_dictation_fixture(label: &str) -> (db::Database, std::path::PathBuf, models::Recording) {
+    let root = std::env::temp_dir().join(format!(
+        "plainsong-dictation-retention-{label}-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    let mut recording = sample_recording(
+        &format!("dictation-{label}"),
+        "Dictation",
+        chrono::Utc::now() - chrono::Duration::days(30),
+        None,
+        None,
+    );
+    recording.source_type = "dictation".into();
+    (
+        db::Database::new_in_memory_for_test().unwrap(),
+        root,
+        recording,
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn dictation_retention_keeps_the_row_when_its_audio_cannot_be_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let (mut db, root, mut recording) = expired_dictation_fixture("kept");
+    let locked = root.join("locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    let audio = locked.join("dictation.wav");
+    std::fs::write(&audio, b"spoken words").unwrap();
+    recording.audio_path = audio.to_string_lossy().to_string();
+    db.create_recording(&recording).unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+    let result =
+        delete_expired_dictation_in_roots(&mut db, &recording, std::slice::from_ref(&root));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    result.expect_err("an audio file that cannot be removed must stop the row delete");
+    assert!(audio.exists());
+    assert!(
+        db.get_recording(&recording.id).unwrap().is_some(),
+        "the row must stay so the next sweep retries"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn dictation_retention_expires_the_row_but_leaves_a_file_it_does_not_own() {
+    let (mut db, root, mut recording) = expired_dictation_fixture("outside");
+    let outside = std::env::temp_dir().join(format!(
+        "plainsong-dictation-retention-outside-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&outside).unwrap();
+    let audio = outside.join("dictation.wav");
+    std::fs::write(&audio, b"spoken words").unwrap();
+    recording.audio_path = audio.to_string_lossy().to_string();
+    db.create_recording(&recording).unwrap();
+
+    delete_expired_dictation_in_roots(&mut db, &recording, std::slice::from_ref(&root)).unwrap();
+
+    assert!(
+        audio.exists(),
+        "a file outside the app's folders is never touched"
+    );
+    assert!(db.get_recording(&recording.id).unwrap().is_none());
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&outside);
+}
+
+#[test]
+fn dictation_retention_removes_owned_bundle_audio_before_the_row() {
+    let (mut db, root, mut recording) = expired_dictation_fixture("bundle");
+    let audio = root.join("dictation.wav");
+    std::fs::write(&audio, b"spoken words").unwrap();
+    recording.audio_path = audio.to_string_lossy().to_string();
+    db.create_recording(&recording).unwrap();
+    db.backfill_legacy_recording_audio(std::slice::from_ref(&root))
+        .unwrap();
+    assert!(db
+        .load_recording_audio_bundle(&recording.id)
+        .unwrap()
+        .assets()
+        .next()
+        .is_some());
+
+    let deleted =
+        delete_expired_dictation_in_roots(&mut db, &recording, std::slice::from_ref(&root))
+            .unwrap();
+    assert_eq!(deleted, 1);
+    assert!(!audio.exists());
+    assert!(db.get_recording(&recording.id).unwrap().is_none());
+
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -10496,4 +10902,17 @@ fn retention_rechecks_pending_and_incomplete_meetings_after_a_stale_snapshot() {
     current.transcript_incomplete_acknowledged_at = Some(now);
     assert!(meeting_audio_can_be_pruned(&current, &active, true));
     assert!(!meeting_audio_can_be_pruned(&current, &active, false));
+}
+
+#[test]
+fn hands_free_reopens_back_off_while_the_microphone_keeps_failing() {
+    let start = std::time::Instant::now();
+    let at = |seconds| start + std::time::Duration::from_secs(seconds);
+    let mut retry = HandsFreeRetry::new();
+    // Polled every 2 s for ten minutes by an input that never holds.
+    let opened = (0..300).filter(|tick| retry.allow(at(tick * 2))).count();
+    assert!(opened <= 16, "opened the microphone {opened} times");
+    // Long after the last attempt, a new failure is retried at once.
+    assert!(retry.allow(at(2_000)));
+    assert!(retry.allow(at(2_002)));
 }

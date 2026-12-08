@@ -2588,6 +2588,45 @@ mod attributed_text_tests {
     }
 }
 
+/// A rejected Accessibility write. "Attribute unsupported" means nothing was
+/// written, so a native paste cannot duplicate the text. Any other error
+/// leaves the write uncertain, and delivery stops as unverified.
+#[cfg(target_os = "macos")]
+fn rejected_accessibility_write(error: String) -> Result<bool, AccessibilityInsertFailure> {
+    if error.ends_with(&format!("AXError {}).", AX_ERROR_ATTRIBUTE_UNSUPPORTED)) {
+        Err(AccessibilityInsertFailure::Other(error))
+    } else {
+        Ok(false)
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod rejected_accessibility_write_tests {
+    use super::*;
+
+    #[test]
+    fn only_an_unsupported_attribute_lets_native_paste_run() {
+        let unsupported = format!(
+            "Accessibility set for 'AXSelectedText' failed (attribute unsupported, AXError {}).",
+            AX_ERROR_ATTRIBUTE_UNSUPPORTED
+        );
+        assert!(matches!(
+            rejected_accessibility_write(unsupported),
+            Err(AccessibilityInsertFailure::Other(_))
+        ));
+        for code in [AX_ERROR_CANNOT_COMPLETE, AX_ERROR_NO_VALUE, -25200, -25201] {
+            let error = format!(
+                "Accessibility set for 'AXValue' failed ({}, AXError {code}).",
+                ax_error_description(code)
+            );
+            assert!(
+                matches!(rejected_accessibility_write(error), Ok(false)),
+                "{code}"
+            );
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn insert_text_via_accessibility_owned(
     text: &str,
@@ -2735,16 +2774,16 @@ fn insert_text_via_accessibility_owned(
         let mut history = history;
         let eligible = history.is_some();
         if eligible {
-            if ax_set_string_attribute(focused_element, "AXSelectedText", text).is_err() {
-                return Ok(false);
+            if let Err(error) = ax_set_string_attribute(focused_element, "AXSelectedText", text) {
+                return rejected_accessibility_write(error);
             }
         } else if value_settable {
-            if ax_set_string_attribute(focused_element, "AXValue", &next_value).is_err() {
-                return Ok(false);
+            if let Err(error) = ax_set_string_attribute(focused_element, "AXValue", &next_value) {
+                return rejected_accessibility_write(error);
             }
         } else if selected_text_settable {
-            if ax_set_string_attribute(focused_element, "AXSelectedText", text).is_err() {
-                return Ok(false);
+            if let Err(error) = ax_set_string_attribute(focused_element, "AXSelectedText", text) {
+                return rejected_accessibility_write(error);
             }
         } else {
             return Err(format!(
@@ -5639,6 +5678,9 @@ fn stage_macos_clipboard_text(
 ) -> Result<(isize, Option<Arc<AtomicBool>>), String> {
     let requested = main_run_loop_responds().then(|| Arc::new(AtomicBool::new(false)));
     let item = staged_dictation_item(text, requested.as_ref());
+    // Held so a pending restore cannot write between this check, our write and
+    // our reading of the change count.
+    let writing = clipboard_write_lock();
     if snapshot
         .is_some_and(|snapshot| macos_clipboard_change_count() != snapshot.source_change_count)
     {
@@ -5649,6 +5691,7 @@ fn stage_macos_clipboard_text(
     };
     let (cleared_change_count, written) = write_staged_dictation_item(&item);
     if !written {
+        drop(writing);
         let staging_error = "The macOS pasteboard rejected the staged text.".to_string();
         return Err(match snapshot {
             Some(snapshot) => recover_after_failed_stage(
@@ -5695,6 +5738,14 @@ where
             staging_error, error
         ),
     }
+}
+
+#[cfg(target_os = "macos")]
+fn clipboard_write_lock() -> std::sync::MutexGuard<'static, ()> {
+    static CLIPBOARD_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    CLIPBOARD_WRITE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(target_os = "macos")]
@@ -5751,6 +5802,7 @@ fn restore_macos_clipboard_if_owned(
     use objc2_foundation::{NSArray, NSData, NSString};
 
     let pasteboard = NSPasteboard::generalPasteboard();
+    let _writing = clipboard_write_lock();
     prepare_and_restore_snapshot_if_owned(
         snapshot,
         owned_change_count,
@@ -5799,6 +5851,47 @@ fn restore_macos_clipboard_if_owned(
     )
 }
 
+#[cfg(test)]
+mod pending_clipboard_restore_tests {
+    use super::*;
+
+    fn snapshot(source_change_count: isize, text: &str) -> ClipboardSnapshot {
+        ClipboardSnapshot {
+            source_change_count,
+            items: vec![vec![ClipboardEntry {
+                type_name: "public.utf8-plain-text".to_string(),
+                data: text.as_bytes().to_vec(),
+            }]],
+        }
+    }
+
+    #[test]
+    fn an_overlapping_paste_preserves_the_users_clipboard_not_the_earlier_dictation() {
+        let original = snapshot(4, "user's clipboard");
+        // The first paste staged its dictation at change count 5 and its
+        // restore has not run yet, so the clipboard still holds that dictation.
+        let next = snapshot_preserving_pending_restore(Some((original.clone(), 5)), 5, || {
+            Ok(snapshot(5, "first dictation"))
+        })
+        .expect("snapshot");
+        assert!(next.items == original.items);
+        assert_eq!(next.source_change_count, 5);
+    }
+
+    #[test]
+    fn a_clipboard_changed_since_the_earlier_paste_is_snapshotted_fresh() {
+        let original = snapshot(4, "user's clipboard");
+        let next = snapshot_preserving_pending_restore(Some((original, 5)), 6, || {
+            Ok(snapshot(6, "copied by the user"))
+        })
+        .expect("snapshot");
+        assert!(next == snapshot(6, "copied by the user"));
+        let fresh = snapshot_preserving_pending_restore(None, 6, || Ok(snapshot(6, "fresh")))
+            .expect("snapshot");
+        assert!(fresh == snapshot(6, "fresh"));
+    }
+}
+
 /// Where and when Plainsong last put a preserved clipboard back. A delivery
 /// that staged the words, was refused, and restored the user's clipboard moves
 /// the change count; this tells that apart from the user copying something
@@ -5823,8 +5916,51 @@ fn last_clipboard_restore() -> Option<ClipboardRestoreMark> {
     }
 }
 
+/// The snapshot for a new paste. While an earlier paste's restore is still
+/// waiting and the clipboard still holds that paste's dictation, the clipboard
+/// to preserve is the one the earlier paste saved, not its dictation.
+#[cfg(any(test, target_os = "macos"))]
+fn snapshot_preserving_pending_restore(
+    pending: Option<(ClipboardSnapshot, isize)>,
+    change_count: isize,
+    snapshot: impl FnOnce() -> Result<ClipboardSnapshot, String>,
+) -> Result<ClipboardSnapshot, String> {
+    match pending {
+        Some((original, owned)) if owned == change_count => Ok(ClipboardSnapshot {
+            source_change_count: change_count,
+            ..original
+        }),
+        _ => snapshot(),
+    }
+}
+
+/// The clipboard a scheduled restore will put back, and the change count of
+/// the dictation it is waiting to replace.
+#[cfg(target_os = "macos")]
+static PENDING_CLIPBOARD_RESTORE: std::sync::Mutex<Option<(ClipboardSnapshot, isize)>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(target_os = "macos")]
+fn pending_clipboard_restore() -> std::sync::MutexGuard<'static, Option<(ClipboardSnapshot, isize)>>
+{
+    PENDING_CLIPBOARD_RESTORE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(target_os = "macos")]
+fn snapshot_macos_clipboard_for_paste() -> Result<ClipboardSnapshot, String> {
+    let pending = pending_clipboard_restore().clone();
+    snapshot_preserving_pending_restore(
+        pending,
+        macos_clipboard_change_count(),
+        snapshot_macos_clipboard,
+    )
+}
+
 #[cfg(target_os = "macos")]
 fn schedule_macos_clipboard_restore(snapshot: ClipboardSnapshot, owned_change_count: isize) {
+    *pending_clipboard_restore() = Some((snapshot.clone(), owned_change_count));
     std::thread::spawn(move || {
         let _ = crate::qos::WorkClass::Interactive.apply_to_current_thread();
         std::thread::sleep(std::time::Duration::from_millis(
@@ -5832,6 +5968,13 @@ fn schedule_macos_clipboard_restore(snapshot: ClipboardSnapshot, owned_change_co
         ));
         if let Err(error) = restore_macos_clipboard_if_owned(&snapshot, owned_change_count) {
             tracing::warn!("Failed to restore preserved clipboard contents: {}", error);
+        }
+        let mut pending = pending_clipboard_restore();
+        if pending
+            .as_ref()
+            .is_some_and(|(_, owned)| *owned == owned_change_count)
+        {
+            *pending = None;
         }
     });
 }
@@ -6256,7 +6399,7 @@ fn dispatch_paste_from_clipboard_owned(
                 probe_focused_secure_field,
             )
         },
-        snapshot_macos_clipboard,
+        snapshot_macos_clipboard_for_paste,
         |snapshot, text| {
             let (owned, requested) = stage_macos_clipboard_text(snapshot, text)?;
             paste_requested.set(requested);
