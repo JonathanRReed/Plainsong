@@ -154,6 +154,7 @@ const backendMocks = vi.hoisted(() => ({
   refetchDictationHistory: vi.fn(),
   recordings: [] as Recording[],
   recordingsError: null as string | null,
+  recordingsLoading: false,
   deleteRecording: vi.fn(async () => {}),
   startDictation: vi.fn(async () => {}),
   stopDictation: vi.fn(async () => ""),
@@ -397,7 +398,8 @@ vi.mock("@/hooks/use-projects", () => ({
 vi.mock("@/hooks/use-recordings", () => ({
   useRecordings: () => ({
     recordings: backendMocks.recordings,
-    isLoading: false,
+    isLoading: backendMocks.recordingsLoading,
+    hasLoaded: true,
     error: backendMocks.recordingsError,
     refetch: backendMocks.refetchDictationHistory,
   }),
@@ -693,6 +695,7 @@ describe("DictationView modes", () => {
     );
     backendMocks.recordings = [];
     backendMocks.recordingsError = null;
+    backendMocks.recordingsLoading = false;
     recordingSessionState.isRecording = false;
     recordingSessionState.recordingMode = null;
     recordingSessionState.meetingPhase = "idle";
@@ -3267,6 +3270,18 @@ describe("DictationView modes", () => {
     // A finished dictation says nothing about its status; a failed one does.
     expect(screen.queryByText(/completed/)).not.toBeInTheDocument();
     expect(screen.getByText("Failed")).toBeInTheDocument();
+  });
+
+  it("keeps history rows on screen while a refetch is pending", async () => {
+    backendMocks.recordings = [createSavedDictation()];
+    backendMocks.recordingsLoading = true;
+    const { container } = render(<DictationView />);
+
+    expect(
+      await screen.findByRole("button", { name: "Open saved dictation: Project update" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Loading dictation history…")).not.toBeInTheDocument();
+    expect(container.querySelector(".animate-pulse-subtle")).toBeNull();
   });
 
   it("pages history with Show more instead of stopping at 25", async () => {

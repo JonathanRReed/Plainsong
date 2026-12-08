@@ -934,6 +934,7 @@ export function DictationView() {
   const {
     recordings,
     isLoading: dictationHistoryLoading,
+    hasLoaded: dictationHistoryHasLoaded,
     error: dictationHistoryError,
     refetch: refetchDictationHistory,
   } = useRecordings();
@@ -6327,7 +6328,7 @@ export function DictationView() {
               ) : null}
               {(!dictationHistoryError || dictationHistory.length > 0) ? <DictationHistoryList
                 recordings={dictationHistory}
-                isLoading={dictationHistoryLoading}
+                isLoading={dictationHistoryLoading && !dictationHistoryHasLoaded}
                 formatDuration={formatRecordingDuration}
                 onOpen={openHistoryEntry}
                 onCopy={(recording) => handleCopyHistoryTranscript(recording.id)}
