@@ -16,6 +16,7 @@ import {
   Square,
   StickyNote,
   TextCursorInput,
+  Trash2,
   TriangleAlert,
   Volume2,
   Wand2,
@@ -32,6 +33,7 @@ import {
   type DictationContextSource,
   type DictationInsertionMode,
   type DictationModePreset,
+  type DictationOutcomeAction,
   type DictationPhase,
   type DictationStateChangedEvent,
 } from "@/features/dictation/runtime";
@@ -48,6 +50,7 @@ import {
 import { playDictationEarcon } from "@/lib/dictation-earcons";
 import {
   DICTATION_PILL_SIZE,
+  dictationPillShape,
   getPopupSize,
   resolveDictationPillDock,
   resolveDictationPillScale,
@@ -345,6 +348,20 @@ const HUD_STATE_NEUME: Record<HudState, string> = {
 
 const LEVEL_HISTORY_LENGTH = 20;
 
+// Pill text and buttons have floors as rendered. The size preset zooms the
+// whole pill, so the small preset needs larger CSS values to land on them.
+const PILL_MIN_TEXT_PX = 12;
+const PILL_MIN_BUTTON_PX = 32;
+
+function pillCssPx(base: number, renderedFloor: number, scale: number): number {
+  return Math.max(base, Math.ceil((renderedFloor / scale) * 100) / 100);
+}
+
+function normalizeOutcomeActions(actions: unknown): DictationOutcomeAction[] {
+  if (!Array.isArray(actions)) return [];
+  return (["paste", "copy"] as const).filter((action) => actions.includes(action));
+}
+
 /** True when the message only restates the title ("Inserted at cursor."). */
 function repeatsTitle(title: string | null | undefined, message: string | null | undefined): boolean {
   const normalize = (value: string | null | undefined) =>
@@ -370,6 +387,9 @@ function normalizeFinalWarnings(warnings: unknown): string[] {
 // read one short name, short enough that a second press reads as a second
 // step rather than the same notice lingering.
 const MODE_CYCLE_NOTICE_MS = 1200;
+// A muted or wrong microphone reads as near zero. Both need hardware tuning.
+const SILENT_INPUT_LEVEL = 0.01;
+const SILENT_INPUT_NOTICE_MS = 3000;
 
 function resolveHudState(phase: DictationPhase): HudState {
   switch (phase) {
@@ -544,10 +564,13 @@ export function DictationPopup() {
   const [dictationShortcut, setDictationShortcut] = useState<string | null>(
     null,
   );
+  const [repasteShortcut, setRepasteShortcut] = useState<string | null>(null);
   const [resolvedModeLabel, setResolvedModeLabel] = useState<string | null>(
     null,
   );
   const [runtimeAppTarget, setRuntimeAppTarget] = useState<string | null>(null);
+  const [inputDevice, setInputDevice] = useState<string | null>(null);
+  const [cantHear, setCantHear] = useState(false);
   const [activationMatcher, setActivationMatcher] = useState<string | null>(
     null,
   );
@@ -558,6 +581,14 @@ export function DictationPopup() {
   const [finalSnippetAppliedCount, setFinalSnippetAppliedCount] = useState(0);
   const [finalLeftOnClipboard, setFinalLeftOnClipboard] = useState(false);
   const [finalWarnings, setFinalWarnings] = useState<string[]>([]);
+  const [outcomeActions, setOutcomeActions] = useState<DictationOutcomeAction[]>([]);
+  const [historySaved, setHistorySaved] = useState<boolean | null>(null);
+  const [pillActionFeedback, setPillActionFeedback] = useState<string | null>(null);
+  const [pillPasteUsed, setPillPasteUsed] = useState(false);
+  const pillActionPendingRef = useRef(false);
+  // The pointer over a finished pill holds it; the sidecar owns the timer.
+  const pillPointerInsideRef = useRef(false);
+  const pillHoverHeldSessionRef = useRef<number | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
   const [isCopyingResult, setIsCopyingResult] = useState(false);
   const finalTextRef = useRef<string | null>(null);
@@ -647,6 +678,7 @@ export function DictationPopup() {
       settings.transcription.dictationSilenceTimeoutSeconds ?? 0,
     );
     setDictationShortcut(settings.shortcuts?.toggleDictation ?? null);
+    setRepasteShortcut(settings.shortcuts?.repasteLastDictation?.trim() || null);
   };
 
   const [savedResult, setSavedResult] = useState<{ recordingId: string; sessionId: number } | null>(null);
@@ -666,6 +698,10 @@ export function DictationPopup() {
     setFinalSnippetAppliedCount(0);
     setFinalLeftOnClipboard(false);
     setFinalWarnings([]);
+    setOutcomeActions([]);
+    setHistorySaved(null);
+    setPillActionFeedback(null);
+    setPillPasteUsed(false);
     setActionFeedback(null);
     setRestartError(null);
     setIsSpeakingAloud(false);
@@ -676,7 +712,14 @@ export function DictationPopup() {
 
   const applyRuntimeMetadata = (payload: DictationStateChangedEvent) => {
     setResolvedModeLabel(payload.resolvedModeLabel ?? null);
-    setRuntimeAppTarget(payload.targetApp ?? payload.appTarget ?? null);
+    // Live-text events name no target; they must not clear the one on screen.
+    if (payload.targetApp !== undefined || payload.appTarget !== undefined) {
+      setRuntimeAppTarget(payload.targetApp ?? payload.appTarget ?? null);
+    }
+    // Live-text events carry no device, so only an event that names one changes it.
+    if (payload.inputDevice !== undefined) {
+      setInputDevice(payload.inputDevice);
+    }
     if (payload.resolvedModePreset) {
       setModePreset(payload.resolvedModePreset);
     }
@@ -748,6 +791,8 @@ export function DictationPopup() {
         reviewHoldPendingRef.current = false;
         setIsHoldingReview(false);
         setReviewHoldError(null);
+        setPillActionFeedback(null);
+        setPillPasteUsed(false);
       }
       currentReviewSessionIdRef.current = nextReviewSessionId;
     } else if (
@@ -826,6 +871,12 @@ export function DictationPopup() {
       if (typeof payload.warnings !== "undefined") {
         setFinalWarnings(normalizeFinalWarnings(payload.warnings));
       }
+      setOutcomeActions(
+        payload.phase === "done" ? normalizeOutcomeActions(payload.actions) : [],
+      );
+      setHistorySaved(
+        typeof payload.historySaved === "boolean" ? payload.historySaved : null,
+      );
       if (
         !finalTextRef.current &&
         typeof payload.preview === "string" &&
@@ -1218,18 +1269,26 @@ export function DictationPopup() {
   }, [displayAudioLevel, phase]);
 
   useEffect(() => {
+    setCantHear(false);
     if (phase !== "recording") {
       setDisplayAudioLevel(0);
       return;
     }
 
     let mounted = true;
+    // Judged on the raw level, before the waveform's gate and smoothing. A
+    // failed read says nothing about the microphone, so it never counts.
+    const listeningSince = Date.now();
+    let heard = false;
     const sampleLevel = () => {
       void getDictationAudioLevel()
         .then((level) => {
           if (!mounted) {
             return;
           }
+
+          heard ||= level >= SILENT_INPUT_LEVEL;
+          setCantHear(!heard && Date.now() - listeningSince >= SILENT_INPUT_NOTICE_MS);
 
           const scaled = Math.min(
             1,
@@ -1421,13 +1480,28 @@ export function DictationPopup() {
     }
   };
 
+  // The sidecar picks the recovery buttons. Paste here is withheld from a
+  // secure field as a courtesy (the paste itself re-checks the field) and
+  // after one paste from this pill, so the words never go in twice.
+  const pillHasWords = Boolean(finalText?.trim());
+  const pillPasteAvailable =
+    phase === "done" &&
+    pillHasWords &&
+    outcomeActions.includes("paste") &&
+    outcome !== "secure_field" &&
+    !pillPasteUsed;
+  const pillCopyAvailable =
+    phase === "done" && pillHasWords && outcomeActions.includes("copy");
+  const pillShowsActions =
+    phase === "done" && pillHasWords && outcomeActions.length > 0;
+
   useEffect(() => {
     const { width, height } = getPopupSize(
       effectiveDisplayMode,
       phase,
       message,
       preview,
-      { dock: pillDock, scale: pillScale },
+      { dock: pillDock, scale: pillScale, actions: pillShowsActions },
     );
     const actionHeight =
       effectiveDisplayMode !== "minimal" && canCancelProcessing ? 40 : 0;
@@ -1460,6 +1534,7 @@ export function DictationPopup() {
     preview,
     pillDock,
     pillScale,
+    pillShowsActions,
     restartError,
     reviewHoldError,
     window,
@@ -1558,6 +1633,54 @@ export function DictationPopup() {
     }
   };
 
+  const handlePillPointer = async (inside: boolean) => {
+    pillPointerInsideRef.current = inside;
+    const sessionId = currentReviewSessionIdRef.current;
+    if (!inside) {
+      const held = pillHoverHeldSessionRef.current;
+      if (held !== null) {
+        pillHoverHeldSessionRef.current = null;
+        await invoke("release_dictation_overlay_review", { sessionId: held }).catch(() => {
+          // The result is already gone or replaced; nothing is held.
+        });
+      }
+      return;
+    }
+    if (
+      (currentPhaseRef.current !== "done" && currentPhaseRef.current !== "error") ||
+      typeof sessionId !== "number" ||
+      !Number.isSafeInteger(sessionId) ||
+      sessionId <= 0 ||
+      pillHoverHeldSessionRef.current === sessionId
+    ) {
+      return;
+    }
+    try {
+      const result = await invoke<{ held?: boolean; sessionId?: number }>(
+        "hold_dictation_overlay_review",
+        { sessionId },
+      );
+      if (result?.held !== true || result.sessionId !== sessionId) return;
+      pillHoverHeldSessionRef.current = sessionId;
+      if (!pillPointerInsideRef.current) {
+        await handlePillPointer(false);
+      }
+    } catch {
+      // Not held: the sidecar's own countdown still closes the pill.
+    }
+  };
+
+  // A pointer already resting on the pill sends no second "enter" when the
+  // result arrives, so take the hold then.
+  useEffect(() => {
+    if (phase === "idle") {
+      pillPointerInsideRef.current = false;
+      pillHoverHeldSessionRef.current = null;
+    } else if ((phase === "done" || phase === "error") && pillPointerInsideRef.current) {
+      void handlePillPointer(true);
+    }
+  }, [phase]);
+
   const handleCancelProcessing = async () => {
     const sessionId = displayedSessionId;
     if (
@@ -1648,6 +1771,55 @@ export function DictationPopup() {
     } finally {
       copyResultPendingRef.current = false;
       setIsCopyingResult(false);
+    }
+  };
+
+  // Paste here and Copy name this session and its exact words; the sidecar
+  // refuses either if its recent result has moved on.
+  const handlePillAction = async (action: DictationOutcomeAction) => {
+    const sessionId = currentReviewSessionIdRef.current;
+    const text = finalTextRef.current;
+    if (
+      pillActionPendingRef.current ||
+      currentPhaseRef.current !== "done" ||
+      !text?.trim() ||
+      typeof sessionId !== "number" ||
+      !Number.isSafeInteger(sessionId) ||
+      sessionId <= 0
+    ) {
+      return;
+    }
+    pillActionPendingRef.current = true;
+    if (action === "paste") {
+      // Never re-armed: a paste that errored late may still have landed.
+      setPillPasteUsed(true);
+    }
+    setPillActionFeedback(null);
+    try {
+      const result = await invoke<{ pasted?: boolean; confirmed?: boolean; copied?: boolean }>(
+        action === "paste" ? "repaste_dictation_result" : "recopy_dictation_result",
+        { sessionId, expectedText: text },
+      );
+      if (currentReviewSessionIdRef.current === sessionId) {
+        setPillActionFeedback(
+          action === "copy"
+            ? "Copied"
+            : result?.pasted
+              ? result.confirmed === false
+                ? "Check the app"
+                : "Pasted"
+              : result?.copied
+                ? "Copied"
+                : "Not inserted",
+        );
+      }
+    } catch (error) {
+      console.error(`Failed to ${action} the dictation from the pill:`, error);
+      if (currentReviewSessionIdRef.current === sessionId) {
+        setPillActionFeedback(action === "paste" ? "Couldn't paste" : "Couldn't copy");
+      }
+    } finally {
+      pillActionPendingRef.current = false;
     }
   };
 
@@ -1818,7 +1990,33 @@ export function DictationPopup() {
               ? "neume neume-hollow"
               : "neume";
     const vertical = pillDock !== "bottom";
-    const pillSize = DICTATION_PILL_SIZE[vertical ? "vertical" : "horizontal"];
+    const pillSize = DICTATION_PILL_SIZE[dictationPillShape(pillDock, pillShowsActions)];
+    const pillButtonPx = pillCssPx(32, PILL_MIN_BUTTON_PX, pillScale);
+    const pillButtonTextPx = pillCssPx(13, PILL_MIN_TEXT_PX, pillScale);
+    const statusFontPx =
+      pillShowsActions || (!vertical && !asideLabel)
+        ? pillCssPx(vertical ? 12 : 14, PILL_MIN_TEXT_PX, pillScale)
+        : undefined;
+    const pasteLaterHint =
+      pillShowsActions && repasteShortcut
+        ? `${formatShortcutForDisplay(repasteShortcut)} to paste later`
+        : null;
+    const listening = phase === "recording" && !meetingAside;
+    const silent = listening && cantHear;
+    const listeningLine = !listening || vertical
+      ? null
+      : silent
+        ? inputDevice
+        : runtimeAppTarget
+          ? `for ${runtimeAppTarget}`
+          : null;
+    const listeningLabel = silent ? "Can't hear you" : pill.label;
+    const listeningName = silent
+      ? [listeningLabel, inputDevice].filter(Boolean).join(". ")
+      : listening && runtimeAppTarget
+        ? `${pill.label} for ${runtimeAppTarget}`
+        : null;
+    const secondLine = pasteLaterHint ?? listeningLine;
     const trace = pill.showBar ? (
       <DictationFinishBar
         stage={finishStage}
@@ -1841,8 +2039,10 @@ export function DictationPopup() {
         aria-live={pill.tone === "alert" ? "assertive" : "polite"}
         aria-label={
           displayedCancelError ??
+          listeningName ??
           (pill.detail ? `${pill.label}. ${pill.detail}` : undefined)
         }
+        style={statusFontPx ? { fontSize: statusFontPx } : undefined}
         className={cn(
           "font-medium",
           vertical
@@ -1858,14 +2058,54 @@ export function DictationPopup() {
         )}
         data-testid="dictation-hud-status"
       >
-        {displayedCancelError ?? sourceNotice ?? pill.label}
+        {displayedCancelError ?? sourceNotice ?? pillActionFeedback ?? listeningLabel}
       </span>
     );
-    const detailsButton = minimalDetailsAvailable ? (
+    const statusBlock = secondLine ? (
+      <div className={cn("flex min-w-0 flex-col", vertical ? "w-full items-center" : "flex-1")}>
+        {statusLabel}
+        <span
+          style={{ fontSize: pillCssPx(12, PILL_MIN_TEXT_PX, pillScale) }}
+          className={cn(
+            "leading-tight text-muted-foreground",
+            vertical ? "line-clamp-2 text-center" : "truncate",
+          )}
+        >
+          {secondLine}
+        </span>
+      </div>
+    ) : statusLabel;
+    const pillActionButton = (action: DictationOutcomeAction, label: string) => (
+      <button
+        type="button"
+        aria-label={label}
+        style={{ minHeight: pillButtonPx, fontSize: pillButtonTextPx }}
+        className={cn(
+          "shrink-0 rounded-full border border-foreground/15 bg-foreground/8 px-3 font-medium leading-none text-foreground transition-colors hover:bg-foreground/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          vertical && "w-full",
+        )}
+        onMouseDown={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          void handlePillAction(action);
+        }}
+      >
+        {label}
+      </button>
+    );
+    const pillActions = pillShowsActions ? (
+      <>
+        {pillPasteAvailable && pillActionButton("paste", "Paste here")}
+        {pillCopyAvailable && pillActionButton("copy", "Copy")}
+      </>
+    ) : null;
+    const detailsButton = minimalDetailsAvailable && !pillShowsActions ? (
       <button
         type="button"
         disabled={isHoldingReview}
-        className="shrink-0 rounded-full border border-foreground/10 bg-foreground/5 px-2 py-1 text-[10px] font-medium text-foreground transition-colors hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        style={{ minHeight: pillButtonPx, fontSize: pillButtonTextPx }}
+        className="shrink-0 rounded-full border border-foreground/10 bg-foreground/5 px-2 font-medium leading-none text-foreground transition-colors hover:bg-foreground/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onMouseDown={(event) => event.stopPropagation()}
         onDoubleClick={(event) => event.stopPropagation()}
         onClick={(event) => {
@@ -1884,6 +2124,8 @@ export function DictationPopup() {
           data-hud-card
           data-tone={pill.tone}
           data-dock={pillDock}
+          onMouseEnter={() => void handlePillPointer(true)}
+          onMouseLeave={() => void handlePillPointer(false)}
           onDoubleClick={() =>
             void (phase === "done" || phase === "error"
               ? handleShowDetails()
@@ -1893,12 +2135,15 @@ export function DictationPopup() {
           style={{ width: pillSize.width, height: pillSize.height, zoom: pillScale }}
           className={cn(
             "flex shrink-0 items-center rounded-full border bg-popover shadow-[0_4px_14px_hsl(34_26%_4%/0.3)] transition-smooth",
-            vertical ? "flex-col gap-2.5 px-1 pb-1.5 pt-4" : "gap-2.5 pl-3.5 pr-1.5",
+            vertical
+              ? cn("flex-col px-1 pb-1.5 pt-4", pillShowsActions ? "gap-2 px-2" : "gap-2.5")
+              : "gap-2.5 pl-3.5 pr-1",
             pill.tone === "alert" ? "border-rust/35" : "border-foreground/10",
           )}
         >
           <span aria-hidden="true" data-drag-region title="Drag to move" className={cn(pillNeume, "shrink-0")} />
           {vertical && detailsButton ? detailsButton : !detailsButton &&
+            !pillShowsActions &&
             pill.tone !== "alert" &&
             (vertical ? (
               // The horizontal trace turned a quarter so it reads bottom to
@@ -1921,18 +2166,21 @@ export function DictationPopup() {
             ))}
           {vertical ? (
             <div className="flex min-h-0 w-full flex-1 items-center justify-center">
-              {statusLabel}
+              {statusBlock}
             </div>
           ) : (
-            statusLabel
+            statusBlock
           )}
           {!vertical && detailsButton}
+          {pillActions}
           {canCancelCapture && (
             <button type="button" aria-label="Cancel (discard)" disabled={isCancelling}
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/8 hover:text-foreground"
+              style={{ width: pillButtonPx, height: pillButtonPx }}
+              className="inline-flex shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/8 hover:text-foreground"
               onMouseDown={(event) => event.stopPropagation()}
+              title="Discard dictation"
               onClick={() => void handleCancelProcessing()}>
-              <X className="h-3.5 w-3.5" />
+              <Trash2 className="h-3.5 w-3.5" />
             </button>
           )}
           {/* The pill has no room for a separate Stop, so while capture is
@@ -1941,7 +2189,8 @@ export function DictationPopup() {
               indicator anywhere on screen. */}
           <button
             type="button"
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-smooth hover:bg-foreground/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            style={{ width: pillButtonPx, height: pillButtonPx }}
+            className="inline-flex shrink-0 items-center justify-center rounded-full text-muted-foreground transition-smooth hover:bg-foreground/8 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onMouseDown={(event) => event.stopPropagation()}
             onClick={() =>
               void (isCapturePhase
@@ -1956,14 +2205,14 @@ export function DictationPopup() {
                 : canCancelProcessing
                   ? isCancelling
                     ? "Cancelling…"
-                    : "Cancel dictation"
+                    : "Discard dictation"
                   : "Hide popup"
             }
             title={
               canCancelProcessing
                 ? isCancelling
                   ? "Cancelling…"
-                  : "Cancel dictation"
+                  : "Discard dictation"
                 : undefined
             }
             disabled={canCancelProcessing && isCancelling}
@@ -1972,6 +2221,8 @@ export function DictationPopup() {
               <Square className="h-2.5 w-2.5 fill-current" />
             ) : canCancelProcessing && isCancelling ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : canCancelProcessing ? (
+              <Trash2 className="h-3.5 w-3.5" />
             ) : (
               <X className="h-3.5 w-3.5" />
             )}
@@ -1991,7 +2242,9 @@ export function DictationPopup() {
       : phase === "recording"
         ? meetingAside
           ? MEETING_ASIDE_LABEL
-          : "Listening"
+          : cantHear
+            ? ["Can't hear you", inputDevice].filter(Boolean).join(" · ")
+            : "Listening"
         : phase === "stopping" || phase === "transcribing"
           ? finishStageLabel
           : phase === "delivering"
@@ -2319,7 +2572,9 @@ export function DictationPopup() {
                     title={`Say: ${spokenEditHints.join(", ")}`}
                   >
                     {deliveryRefusal || outcome === "error"
-                      ? "Kept in history"
+                      ? historySaved === true
+                        ? "Kept in history"
+                        : "In Recent dictations"
                       : outcome === "copied" || outcome === "copied_instead"
                         ? "Clipboard ready"
                         : "Edit commands available"}

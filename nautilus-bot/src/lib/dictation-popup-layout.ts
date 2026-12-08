@@ -34,19 +34,34 @@ export function resolveDictationPillDock(value: unknown): DictationPillDock {
 export const DICTATION_PILL_SIZE = {
   horizontal: { width: 252, height: 40 },
   vertical: { width: 72, height: 164 },
+  // Wider while a finished pill shows Paste here and Copy.
+  horizontalActions: { width: 380, height: 40 },
+  verticalActions: { width: 112, height: 260 },
 } as const;
 const DICTATION_PILL_WINDOW_SIZE = {
   horizontal: { width: 284, height: 64 },
   vertical: { width: 96, height: 196 },
+  horizontalActions: { width: 412, height: 64 },
+  verticalActions: { width: 136, height: 292 },
 } as const;
+
+export function dictationPillShape(
+  dock: DictationPillDock,
+  actions: boolean,
+): keyof typeof DICTATION_PILL_SIZE {
+  const upright = dock !== "bottom";
+  return actions
+    ? upright ? "verticalActions" : "horizontalActions"
+    : upright ? "vertical" : "horizontal";
+}
 
 /** The window the pill asks for at `scale`, upright when docked to a side. */
 function getPillWindowSize(
   dock: DictationPillDock,
   scale: number,
+  actions = false,
 ): { width: number; height: number } {
-  const base =
-    DICTATION_PILL_WINDOW_SIZE[dock === "bottom" ? "horizontal" : "vertical"];
+  const base = DICTATION_PILL_WINDOW_SIZE[dictationPillShape(dock, actions)];
   return {
     width: Math.round(base.width * scale),
     height: Math.round(base.height * scale),
@@ -179,14 +194,14 @@ export function getPopupSize(
   phase: DictationPhase,
   message: string | null,
   preview: string | null,
-  pill: { dock: DictationPillDock; scale: number } = { dock: "bottom", scale: 1 },
+  pill: { dock: DictationPillDock; scale: number; actions?: boolean } = { dock: "bottom", scale: 1 },
 ) {
   if (displayMode === "minimal") {
     // The pill is a fixed size per preset and dock (see the minimal branch of
-    // DictationPopup), so the window is the same size in every state and
-    // never resizes mid session. The compact and full cards below ignore both
-    // settings: they stay horizontal at 1x.
-    return getPillWindowSize(pill.dock, pill.scale);
+    // DictationPopup), so the window is the same size in every state until a
+    // finished pill shows recovery actions and widens. The compact and full
+    // cards below ignore both settings: they stay horizontal at 1x.
+    return getPillWindowSize(pill.dock, pill.scale, pill.actions === true);
   }
 
   const mode: CardMode = displayMode === "compact" ? "compact" : "full";

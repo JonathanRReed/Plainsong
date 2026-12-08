@@ -1,6 +1,7 @@
 import { createDictationShortcutSignalRuntime } from "../../electron/dictation-shortcut-controller";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -710,7 +711,7 @@ describe("DictationPopup", () => {
     await act(async () => {
       handler?.({ payload: { phase: "done", sessionId: 13, outcome: "secure_field" } });
     });
-    expect(await screen.findByTestId("dictation-hud-status")).toHaveTextContent("Secure field");
+    expect(await screen.findByTestId("dictation-hud-status")).toHaveTextContent("Not inserted, secure field");
     expect(screen.queryByTestId("dictation-finish-bar")).toBeNull();
   });
 
@@ -1000,7 +1001,7 @@ describe("DictationPopup", () => {
         message: "Paste sent without insertion confirmation.", appTarget: "TextEdit",
       } });
     });
-    expect(await screen.findByRole("status", { name: /Check text.*Paste sent without insertion confirmation/ })).toBeInTheDocument();
+    expect(await screen.findByRole("status", { name: /Check the app.*Paste sent without insertion confirmation/ })).toBeInTheDocument();
     expect(screen.queryByText("Inserted")).not.toBeInTheDocument();
     expect(container.querySelector(".neume-hollow")).toBeInTheDocument();
   });
@@ -1177,6 +1178,7 @@ describe("DictationPopup", () => {
           sessionId: 9,
           outcome: "secure_field",
           appTarget: "Safari",
+          historySaved: true,
         },
       });
     });
@@ -1701,7 +1703,7 @@ describe("DictationPopup", () => {
       render(<DictationPopup />);
     });
 
-    const cancel = await screen.findByRole("button", { name: "Cancel dictation" });
+    const cancel = await screen.findByRole("button", { name: "Discard dictation" });
     fireEvent.click(cancel);
     fireEvent.click(cancel);
 
@@ -1715,7 +1717,7 @@ describe("DictationPopup", () => {
       await cancellation.promise;
     });
 
-    expect(await screen.findByRole("button", { name: "Cancel dictation" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Discard dictation" })).toBeEnabled();
     expect(screen.getByTestId("dictation-hud-status")).toHaveTextContent("Polishing");
   });
 
@@ -2377,6 +2379,265 @@ describe("DictationPopup", () => {
       // A new session's fields start empty: nothing carries the aside over.
       await send({ phase: "recording", sessionId: 52, startedAtMs: startedAtMs + 5_000, captureReady: true });
       expect(screen.getByTestId("dictation-hud-status")).toHaveTextContent("Listening");
+    });
+  });
+
+  describe("pill recovery", () => {
+    const send = async (payload: Record<string, unknown>) => {
+      await act(async () => {
+        popupMocks.listeners.get("dictation-state-changed")?.({ payload });
+      });
+    };
+    const asMinimalPill = (extra?: (command: string, args?: Record<string, unknown>) => unknown) => {
+      const originalInvoke = popupMocks.invoke.getMockImplementation()!;
+      popupMocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+        if (command === "__overlay_placement__") return { displayMode: "minimal" };
+        const handled = extra?.(command, args);
+        return handled === undefined ? originalInvoke(command, args) : handled;
+      });
+      onTestFinished(() => { popupMocks.invoke.mockImplementation(originalInvoke); });
+    };
+    const finished = async (payload: Record<string, unknown>) => {
+      const sessionId = (payload.sessionId as number | undefined) ?? 61;
+      await send({ phase: "preparing", sessionId });
+      await send({ phase: "done", sessionId, preview: "Ship the update tomorrow.", ...payload });
+    };
+    const pillButtons = () =>
+      within(document.querySelector("[data-hud-card]") as HTMLElement)
+        .queryAllByRole("button")
+        .map((button) => button.getAttribute("aria-label") ?? button.textContent);
+
+    it.each([
+      ["error", ["paste", "copy"], "Not inserted", ["Paste here", "Copy"]],
+      ["copied_instead", ["paste"], "Copied", ["Paste here"]],
+      ["paste_dispatched", ["copy"], "Check the app", ["Copy"]],
+      ["secure_field", ["copy"], "Not inserted, secure field", ["Copy"]],
+      ["pasted", [], "Inserted", []],
+      ["empty", [], "No speech", []],
+    ])("shows %s with the sidecar's actions", async (outcome, actions, label, buttons) => {
+      asMinimalPill();
+      await act(async () => { render(<DictationPopup />); });
+      await finished({ outcome, actions });
+      expect(await screen.findByTestId("dictation-hud-status")).toHaveTextContent(label);
+      for (const name of ["Paste here", "Copy"]) {
+        expect(pillButtons().includes(name), name).toBe(buttons.includes(name));
+      }
+      if (buttons.length > 0) {
+        expect(pillButtons()).not.toContain("Details");
+      }
+    });
+
+    it("says which app it is listening for, and warns when the microphone hears nothing", async () => {
+      popupMocks.getDictationAudioLevel.mockResolvedValue(0);
+      onTestFinished(() => { popupMocks.getDictationAudioLevel.mockResolvedValue(0.2); });
+      asMinimalPill();
+      await act(async () => { render(<DictationPopup />); });
+      await screen.findByTestId("dictation-hud-status");
+      await send({ phase: "preparing", sessionId: 71 });
+      vi.useFakeTimers();
+      onTestFinished(() => { vi.useRealTimers(); });
+      await send({ phase: "recording", sessionId: 71, targetApp: "Slack", appTarget: "Slack", inputDevice: "MacBook mic" });
+      const status = () => screen.getByTestId("dictation-hud-status");
+      expect(status()).toHaveAccessibleName("Listening for Slack");
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(3200); });
+      expect(status()).toHaveTextContent("Can't hear you");
+      expect(status()).toHaveAccessibleName("Can't hear you. MacBook mic");
+
+      popupMocks.getDictationAudioLevel.mockResolvedValue(0.2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(240); });
+      expect(status()).toHaveTextContent("Listening");
+    });
+
+    it("does not call a microphone silent when its level cannot be read", async () => {
+      popupMocks.getDictationAudioLevel.mockRejectedValue(new Error("busy"));
+      onTestFinished(() => { popupMocks.getDictationAudioLevel.mockResolvedValue(0.2); });
+      asMinimalPill();
+      await act(async () => { render(<DictationPopup />); });
+      await screen.findByTestId("dictation-hud-status");
+      await send({ phase: "preparing", sessionId: 72 });
+      vi.useFakeTimers();
+      onTestFinished(() => { vi.useRealTimers(); });
+      await send({ phase: "recording", sessionId: 72 });
+      await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+      expect(screen.getByTestId("dictation-hud-status")).toHaveTextContent("Listening");
+    });
+
+    it("keeps the target on screen when live text arrives", async () => {
+      asMinimalPill();
+      await act(async () => { render(<DictationPopup />); });
+      await screen.findByTestId("dictation-hud-status");
+      await send({ phase: "preparing", sessionId: 73 });
+      await send({ phase: "recording", sessionId: 73, targetApp: "Safari", appTarget: "Safari" });
+      await send({ phase: "recording", sessionId: 73, partialText: "ship the" });
+      expect(screen.getByTestId("dictation-hud-status")).toHaveAccessibleName("Listening for Safari");
+    });
+
+    it("holds a result that arrives under a resting pointer", async () => {
+      asMinimalPill((command, args) =>
+        command === "hold_dictation_overlay_review" ? { held: true, sessionId: args?.sessionId } : undefined);
+      await act(async () => { render(<DictationPopup />); });
+      await screen.findByTestId("dictation-hud-status");
+      await send({ phase: "preparing", sessionId: 74 });
+      await send({ phase: "transcribing", sessionId: 74 });
+      await act(async () => {
+        fireEvent.mouseEnter(document.querySelector("[data-hud-card]") as HTMLElement);
+      });
+      expect(popupMocks.invoke).not.toHaveBeenCalledWith("hold_dictation_overlay_review", expect.anything());
+      await send({ phase: "done", sessionId: 74, outcome: "error", actions: ["paste", "copy"] });
+      expect(popupMocks.invoke).toHaveBeenCalledWith("hold_dictation_overlay_review", { sessionId: 74 });
+    });
+
+    it("takes its buttons from the sidecar, not from the outcome string", async () => {
+      asMinimalPill();
+      await act(async () => { render(<DictationPopup />); });
+      await finished({ outcome: "error", actions: [] });
+      expect(await screen.findByTestId("dictation-hud-status")).toHaveTextContent("Not inserted");
+      expect(pillButtons()).not.toContain("Paste here");
+      expect(pillButtons()).not.toContain("Copy");
+    });
+
+    it("never offers Paste here in a secure field, even if asked to", async () => {
+      asMinimalPill();
+      await act(async () => { render(<DictationPopup />); });
+      await finished({ outcome: "secure_field", actions: ["paste", "copy"] });
+      expect(await screen.findByTestId("dictation-hud-status")).toHaveTextContent("secure field");
+      expect(pillButtons()).not.toContain("Paste here");
+      expect(pillButtons()).toContain("Copy");
+    });
+
+    it("names the user's paste-last shortcut, and nothing when it is unbound", async () => {
+      asMinimalPill();
+      popupMocks.getSettings.mockResolvedValueOnce({
+        transcription: {},
+        shortcuts: { repasteLastDictation: "Ctrl+Alt+V" },
+      } as never);
+      await act(async () => { render(<DictationPopup />); });
+      await finished({ outcome: "error", actions: ["paste", "copy"] });
+      const card = document.querySelector("[data-hud-card]") as HTMLElement;
+      expect(await within(card).findByText(/V to paste later/)).toBeInTheDocument();
+      cleanup();
+
+      asMinimalPill();
+      popupMocks.getSettings.mockResolvedValueOnce({ transcription: {}, shortcuts: {} } as never);
+      await act(async () => { render(<DictationPopup />); });
+      await finished({ outcome: "error", actions: ["paste", "copy"] });
+      await screen.findByTestId("dictation-hud-status");
+      expect(screen.queryByText(/to paste later/)).toBeNull();
+    });
+
+    it("keeps actions on the edge-docked pill and widens it to fit", async () => {
+      asMinimalPill();
+      popupMocks.getSettings.mockResolvedValueOnce({
+        transcription: {},
+        ui: { dictationPillDock: "right" },
+      } as never);
+      await act(async () => { render(<DictationPopup />); });
+      await send({ phase: "preparing", sessionId: 61 });
+      await waitFor(() => expect(popupMocks.windowHandle.setSize).toHaveBeenLastCalledWith(
+        expect.objectContaining({ width: 96 }),
+      ));
+      await finished({ outcome: "error", actions: ["paste", "copy"] });
+      expect(pillButtons()).toEqual(expect.arrayContaining(["Paste here", "Copy"]));
+      const widened = (popupMocks.windowHandle.setSize.mock.calls.at(-1) as unknown[] | undefined)?.[0] as { width: number };
+      expect(widened.width).toBeGreaterThan(96);
+    });
+
+    it("keeps pill text at 12px and buttons 32px tall on the small pill", async () => {
+      asMinimalPill();
+      popupMocks.getSettings.mockResolvedValueOnce({
+        transcription: {},
+        ui: { dictationPillSize: "small" },
+      } as never);
+      await act(async () => { render(<DictationPopup />); });
+      await finished({ outcome: "error", actions: ["paste", "copy"] });
+      const card = document.querySelector("[data-hud-card]") as HTMLElement;
+      await waitFor(() => expect(card.style.zoom).toBe("0.85"));
+      const zoom = Number(card.style.zoom);
+      const status = screen.getByTestId("dictation-hud-status");
+      expect(parseFloat(status.style.fontSize) * zoom).toBeGreaterThanOrEqual(12);
+      for (const name of ["Paste here", "Copy"]) {
+        const button = within(card).getByRole("button", { name });
+        expect(parseFloat(button.style.minHeight) * zoom).toBeGreaterThanOrEqual(32);
+        expect(parseFloat(button.style.fontSize) * zoom).toBeGreaterThanOrEqual(12);
+      }
+    });
+
+    it("sends Paste here and Copy for this session's exact words, and pastes once", async () => {
+      const calls: Array<[string, Record<string, unknown> | undefined]> = [];
+      asMinimalPill((command, args) => {
+        if (command === "repaste_dictation_result" || command === "recopy_dictation_result") {
+          calls.push([command, args]);
+          return command === "repaste_dictation_result"
+            ? { pasted: true, confirmed: true, copied: false }
+            : { pasted: false, copied: true };
+        }
+        return undefined;
+      });
+      await act(async () => { render(<DictationPopup />); });
+      await finished({ outcome: "error", actions: ["paste", "copy"] });
+      const card = document.querySelector("[data-hud-card]") as HTMLElement;
+
+      await act(async () => {
+        fireEvent.click(within(card).getByRole("button", { name: "Copy" }));
+      });
+      await act(async () => {
+        fireEvent.click(within(card).getByRole("button", { name: "Paste here" }));
+      });
+      expect(calls).toEqual([
+        ["recopy_dictation_result", { sessionId: 61, expectedText: "Ship the update tomorrow." }],
+        ["repaste_dictation_result", { sessionId: 61, expectedText: "Ship the update tomorrow." }],
+      ]);
+      expect(screen.getByTestId("dictation-hud-status")).toHaveTextContent("Pasted");
+      expect(within(card).queryByRole("button", { name: "Paste here" })).toBeNull();
+      expect(within(card).getByRole("button", { name: "Copy" })).toBeInTheDocument();
+      expect(popupMocks.invoke).not.toHaveBeenCalledWith("open_main_window", expect.anything());
+      expect(popupMocks.invoke.mock.calls.map(([command]) => command)).not.toContain("open_main_window_to");
+    });
+
+    it("holds a finished pill while the pointer is over it and releases it on leave", async () => {
+      const calls: Array<[string, unknown]> = [];
+      let finishHold: ((value: unknown) => void) | null = null;
+      asMinimalPill((command, args) => {
+        if (command === "hold_dictation_overlay_review") {
+          calls.push([command, args]);
+          return new Promise((resolve) => { finishHold = resolve; });
+        }
+        if (command === "release_dictation_overlay_review") {
+          calls.push([command, args]);
+          return { released: true };
+        }
+        return undefined;
+      });
+      await act(async () => { render(<DictationPopup />); });
+      await send({ phase: "preparing", sessionId: 61 });
+      const card = () => document.querySelector("[data-hud-card]") as HTMLElement;
+      // Nothing to hold while the session is still running.
+      await act(async () => { fireEvent.mouseEnter(card()); fireEvent.mouseLeave(card()); });
+      expect(calls).toEqual([]);
+
+      await finished({ outcome: "error", actions: ["paste", "copy"] });
+      await act(async () => { fireEvent.mouseEnter(card()); });
+      expect(calls).toEqual([["hold_dictation_overlay_review", { sessionId: 61 }]]);
+      // Leaving before the hold lands still releases it once it does.
+      await act(async () => { fireEvent.mouseLeave(card()); });
+      await act(async () => { finishHold?.({ held: true, sessionId: 61 }); });
+      expect(calls).toEqual([
+        ["hold_dictation_overlay_review", { sessionId: 61 }],
+        ["release_dictation_overlay_review", { sessionId: 61 }],
+      ]);
+      // The pill stays a pill: holding it is not opening details.
+      expect(screen.getByTestId("dictation-hud-status")).toBeInTheDocument();
+    });
+
+    it("says Kept in history only when a history entry was saved", async () => {
+      await act(async () => { render(<DictationPopup />); });
+      await finished({ outcome: "error", actions: ["paste", "copy"], historySaved: false, recoveryLocation: "recent_dictations" });
+      expect(await screen.findByText("In Recent dictations")).toBeInTheDocument();
+      expect(screen.queryByText("Kept in history")).toBeNull();
+
+      await finished({ sessionId: 62, outcome: "secure_field", historySaved: true, recoveryLocation: "history" });
+      expect(await screen.findByText("Kept in history")).toBeInTheDocument();
     });
   });
 

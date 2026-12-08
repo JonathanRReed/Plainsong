@@ -1,17 +1,21 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { DICTATION_DELIVERY_FEEDBACK, dictationDeliveryFeedback } from "../../electron/dictation-feedback";
+import {
+  DICTATION_DELIVERY_FEEDBACK,
+  dictationDeliveryFeedback,
+  electronClosesDictationError,
+} from "../../electron/dictation-feedback";
 import { dictationSoundForTransition } from "../../electron/dictation-sounds";
 import { describePillStatus } from "@/lib/dictation-hud-status";
 
 const outcomes = [
   ["pasted", "Inserted", "success", "done"],
   ["replaced", "Replaced", "success", "done"],
-  ["paste_dispatched", "Check text", "quiet", "attention"],
+  ["paste_dispatched", "Check the app", "quiet", "attention"],
   ["copied", "Copied", "quiet", "attention"],
   ["copied_replacement", "Copied", "quiet", "attention"],
-  ["copied_instead", "Copied, press ⌘V", "quiet", "attention"],
-  ["secure_field", "Secure field", "alert", "error"],
+  ["copied_instead", "Copied", "quiet", "attention"],
+  ["secure_field", "Not inserted, secure field", "alert", "error"],
   ["clipboard_kept", "Clipboard kept", "alert", "error"],
   ["error", "Not inserted", "alert", "error"],
   ["aborted", "Cancelled", "quiet", null],
@@ -62,5 +66,19 @@ describe("dictation delivery feedback", () => {
 
   it.each([null, undefined, "future_outcome", "toString", "__proto__"])("never claims success for %s", outcome => {
     expect(dictationDeliveryFeedback(outcome).tone).toBe("alert");
+  });
+
+  it("leaves a session's error for the sidecar to close, so a held result stays up", () => {
+    expect(electronClosesDictationError({ phase: "error", sessionId: 7, message: "Didn't finish" })).toBe(false);
+    // A shortcut or start failure has no sidecar timer behind it.
+    expect(electronClosesDictationError({ phase: "error", message: "Shortcut failed" })).toBe(true);
+    expect(electronClosesDictationError({ phase: "error", sessionId: null })).toBe(true);
+    expect(electronClosesDictationError({ phase: "done", sessionId: 7 })).toBe(false);
+  });
+
+  it("is what the main process uses to close a dictation error", () => {
+    const main = readFileSync("electron/main.ts", "utf8");
+    const handler = main.split('eventName === "dictation-state-changed" &&')[1] ?? "";
+    expect(handler).toMatch(/electronClosesDictationError\(payload\)\)\s*\{\s*scheduleDictationErrorReset\(\)/);
   });
 });
