@@ -454,10 +454,9 @@ export function Sidebar({
             </div>
           )}
 
-          <div className={cn("flex h-9 items-center gap-2 rounded-xl border border-border/60 bg-muted/30 px-2", isCollapsed && "h-10 w-10 justify-center px-0")}>
-            <ThemeToggle />
+          <ThemeToggle className={cn("flex h-9 items-center gap-2 rounded-xl border border-border/60 bg-muted/30 px-2", isCollapsed && "h-10 w-10 justify-center px-0")}>
             {!isCollapsed && <span className="text-[13px] text-muted-foreground">Theme</span>}
-          </div>
+          </ThemeToggle>
 
           <div className={cn("flex flex-col gap-2", isCollapsed && "items-center gap-2")}>
             {/* Still checking is not a setup problem, so it raises no badge. */}
