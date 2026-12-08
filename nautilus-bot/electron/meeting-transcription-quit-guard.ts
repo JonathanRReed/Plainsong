@@ -4,8 +4,8 @@
  * A quit during a meeting's recording already stops it cleanly
  * (`meeting-quit-drafts.ts`), but the transcription that follows ran in the
  * sidecar and a quit simply ended it, with nothing said. Now the quit stays
- * cancelled while the active meeting is stopping or transcribing, and the
- * person quitting chooses:
+ * cancelled while the active meeting is stopping or transcribing, or any other
+ * meeting is queued or being re-transcribed, and the person quitting chooses:
  *
  * - Wait: Plainsong quits when the transcript is finished (or the meeting
  *   otherwise ends).
@@ -20,6 +20,8 @@
 export type MeetingTranscriptionQuitChoice = "wait" | "quit";
 
 const TRANSCRIBING_PHASES = new Set(["stopping", "processing"]);
+const CAPTURING_PHASES = new Set(["preparing", "recording"]);
+const FINISHED_STATUSES = new Set(["completed", "pending", "error", "cancelled", "recording"]);
 
 export interface MeetingTranscriptionQuitGuardDeps {
   ask: () => Promise<MeetingTranscriptionQuitChoice>;
@@ -27,21 +29,29 @@ export interface MeetingTranscriptionQuitGuardDeps {
   log?: (message: string, details?: Record<string, unknown>) => void;
 }
 
-function isTranscribing(phase: string | null): boolean {
-  return phase !== null && TRANSCRIBING_PHASES.has(phase);
-}
-
 export function createMeetingTranscriptionQuitGuard(deps: MeetingTranscriptionQuitGuardDeps) {
   let phase: string | null = null;
   let asking = false;
   let waiting = false;
   let passNext = false;
+  // Meetings other than the active one report only through their status.
+  const transcribing = new Set<string>();
+
+  const holdsQuit = (): boolean => {
+    if (phase !== null && TRANSCRIBING_PHASES.has(phase)) return true;
+    // A live capture is stopped first; queued meetings cannot finish before it.
+    return transcribing.size > 0 && !(phase !== null && CAPTURING_PHASES.has(phase));
+  };
 
   const release = (reason: string) => {
     waiting = false;
     passNext = true;
     deps.log?.("meeting transcription quit guard releasing quit", { reason });
     deps.quit();
+  };
+
+  const releaseIfDone = (reason: string) => {
+    if (waiting && !holdsQuit()) release(reason);
   };
 
   return {
@@ -55,7 +65,7 @@ export function createMeetingTranscriptionQuitGuard(deps: MeetingTranscriptionQu
         passNext = false;
         return true;
       }
-      if (!isTranscribing(meetingPhase)) {
+      if (!holdsQuit()) {
         waiting = false;
         return true;
       }
@@ -72,7 +82,7 @@ export function createMeetingTranscriptionQuitGuard(deps: MeetingTranscriptionQu
             asking = false;
             if (choice === "quit") {
               release("transcribe later");
-            } else if (!isTranscribing(phase)) {
+            } else if (!holdsQuit()) {
               release(`meeting ${phase ?? "ended"} while asking`);
             } else {
               waiting = true;
@@ -85,7 +95,17 @@ export function createMeetingTranscriptionQuitGuard(deps: MeetingTranscriptionQu
     onMeetingPhase(meetingPhase: string | null): void {
       phase = meetingPhase;
       if (meetingPhase === "recording" && !waiting && !asking) passNext = false;
-      if (waiting && !isTranscribing(meetingPhase)) release(`meeting ${meetingPhase ?? "ended"}`);
+      releaseIfDone(`meeting ${meetingPhase ?? "ended"}`);
+    },
+    onRecordingStatus(recordingId: string, status: string): void {
+      if (status === "processing") transcribing.add(recordingId);
+      else if (FINISHED_STATUSES.has(status)) transcribing.delete(recordingId);
+      releaseIfDone(`meeting ${status}`);
+    },
+    /** The audio service took every transcription with it. */
+    onSidecarLost(): void {
+      transcribing.clear();
+      releaseIfDone("audio service ended");
     },
   };
 }

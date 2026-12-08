@@ -17,6 +17,11 @@ pub(crate) const DIARIZATION_SKIPPED_FOR_EDIT_NOTICE: &str = "Speakers were not 
 pub(crate) const MEETING_TRANSCRIPTION_PENDING_NOTICE: &str =
     "Transcription is pending. The recording is saved. Free some memory, then retry transcription.";
 
+const RETRANSCRIPTION_KEPT_NOTICE: &str =
+    "Re-transcription did not finish, so your earlier transcript was kept. Retry from saved audio.";
+
+const RETRANSCRIPTION_KEPT_FOR_MEMORY_NOTICE: &str = "There was not enough free memory to finish re-transcribing, so your earlier transcript was kept. Free some memory, then retry.";
+
 pub(crate) fn persist_pending_meeting_transcription(
     db: &mut db::Database,
     recording_id: &str,
@@ -27,6 +32,208 @@ pub(crate) fn persist_pending_meeting_transcription(
         false,
         Some(MEETING_TRANSCRIPTION_PENDING_NOTICE),
     )
+}
+
+/// What a memory deferral left behind: part of a meeting, not a transcript.
+fn holds_deferred_partial(db: &db::Database, recording_id: &str) -> Result<bool> {
+    Ok(db
+        .get_recording(recording_id)?
+        .and_then(|recording| recording.transcript_degraded_reason)
+        .is_some_and(|reason| reason.contains(MEETING_TRANSCRIPTION_PENDING_NOTICE)))
+}
+
+/// Put a meeting that already has a transcript back as it was before a run
+/// that did not finish, and return that status. Completeness is left alone: it
+/// describes the stored transcript. `None` means there is nothing to keep.
+pub(crate) fn keep_existing_meeting_transcript(
+    db: &mut db::Database,
+    recording_id: &str,
+) -> Result<Option<&'static str>> {
+    if !db.has_transcript_content(recording_id)? {
+        return Ok(None);
+    }
+    let status = if holds_deferred_partial(db, recording_id)? {
+        "pending"
+    } else {
+        "completed"
+    };
+    db.update_recording_status(recording_id, status)?;
+    Ok(Some(status))
+}
+
+/// Whether `segments` together cover all of `old`, allowing for boundaries that
+/// move a little between two decodes of the same audio.
+fn spans(segments: &[models::TranscriptSegment], old: &models::TranscriptSegment) -> bool {
+    const SLACK_SECONDS: f64 = 1.0;
+    let mut overlaps: Vec<_> = segments
+        .iter()
+        .filter(|new| new.start_time < old.end_time && new.end_time > old.start_time)
+        .map(|new| (new.start_time, new.end_time))
+        .collect();
+    overlaps.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut reached = old.start_time;
+    for (start, end) in overlaps {
+        if start > reached + SLACK_SECONDS {
+            return false;
+        }
+        reached = reached.max(end);
+    }
+    reached + SLACK_SECONDS >= old.end_time
+}
+
+fn reaches_further(db: &db::Database, transcript: &models::Transcript) -> Result<bool> {
+    let end = |segments: &[models::TranscriptSegment]| {
+        segments.iter().map(|s| s.end_time).fold(0.0, f64::max)
+    };
+    Ok(db
+        .get_transcript(&transcript.recording_id)?
+        .is_none_or(|stored| {
+            end(&transcript.segments) > end(&stored.segments)
+                && stored
+                    .segments
+                    .iter()
+                    .all(|old| spans(&transcript.segments, old))
+        }))
+}
+
+/// Save one run's transcript. `Some(status)` means the run did not finish and
+/// the earlier transcript was kept.
+pub(crate) fn save_meeting_transcription_run(
+    db: &mut db::Database,
+    transcript: &models::Transcript,
+    asides: &[meeting_asides::MeetingAside],
+    asr_failed: bool,
+    memory_deferred: bool,
+) -> Result<Option<&'static str>> {
+    let recording_id = &transcript.recording_id;
+    let partial = holds_deferred_partial(db, recording_id)?;
+    let further = memory_deferred && partial && reaches_further(db, transcript)?;
+    if !further && (memory_deferred || (asr_failed && !partial)) {
+        if let Some(status) = keep_existing_meeting_transcript(db, recording_id)? {
+            return Ok(Some(status));
+        }
+    }
+    db.set_aside_rows(recording_id, asides)?;
+    db.save_meeting_transcript(transcript)?;
+    Ok(None)
+}
+
+fn update_owned_meeting_overlay(
+    state: &AppState,
+    handle: &crate::sidecar_handle::SidecarHandle,
+    recording_id: &str,
+    phase: &str,
+    message: &str,
+) {
+    // A retry can finish after a newer capture opened its own overlay.
+    let updated_overlay = state
+        .recording_overlay_state
+        .lock()
+        .ok()
+        .is_some_and(|mut overlay| {
+            if overlay.recording_id.as_deref() != Some(recording_id) {
+                return false;
+            }
+            overlay.phase = phase.to_string();
+            overlay.dismissed = false;
+            overlay.message = Some(message.to_string());
+            true
+        });
+    if updated_overlay {
+        handle.emit_event(
+            "meeting-recording-state-changed",
+            serde_json::json!({
+                "phase": phase, "recordingId": recording_id, "message": message,
+            }),
+        );
+    }
+}
+
+async fn announce_kept_transcript(
+    state: &AppState,
+    handle: &crate::sidecar_handle::SidecarHandle,
+    recording_id: &str,
+    status: &str,
+    memory_deferred: bool,
+    cause: Option<&str>,
+) {
+    // Transcript-only storage deletes a completed meeting's audio. This run did
+    // not finish, so stay "error" to hold the audio for another try.
+    let transcript_only = normalize_meeting_audio_storage_mode(
+        &state
+            .settings_manager
+            .lock()
+            .await
+            .settings()
+            .transcription
+            .meeting_audio_storage_mode,
+    ) == "transcript_only";
+    let status = match status {
+        "completed" if transcript_only => {
+            match state
+                .db
+                .lock()
+                .await
+                .update_recording_status(recording_id, "error")
+            {
+                Ok(()) => "error",
+                Err(error) => {
+                    tracing::error!("Could not hold the audio of {recording_id}: {error:#}");
+                    status
+                }
+            }
+        }
+        _ => status,
+    };
+    let notice = if memory_deferred {
+        RETRANSCRIPTION_KEPT_FOR_MEMORY_NOTICE
+    } else {
+        RETRANSCRIPTION_KEPT_NOTICE
+    };
+    let message = match cause {
+        Some(cause) => format!("{notice} {cause}"),
+        None => notice.to_string(),
+    };
+    if let Err(error) = state.db.lock().await.log_audit_event(
+        "retranscription_kept_earlier_transcript",
+        Some(serde_json::json!({"recording_id": recording_id, "error": cause})),
+        "warning",
+    ) {
+        tracing::warn!("Failed to log the kept transcript of {recording_id}: {error}");
+    }
+    emit_recording_status(handle, recording_id, status, Some(&message), None);
+    let phase = match status {
+        "pending" => "recoverable",
+        "error" => "error",
+        _ => "ready",
+    };
+    update_owned_meeting_overlay(state, handle, recording_id, phase, &message);
+}
+
+/// True when this failed run is over because an earlier transcript was kept.
+async fn finish_by_keeping_transcript(
+    state: &AppState,
+    handle: &crate::sidecar_handle::SidecarHandle,
+    recording_id: &str,
+    memory_deferred: bool,
+    cause: Option<&str>,
+) -> bool {
+    let kept = {
+        let mut db = state.db.lock().await;
+        keep_existing_meeting_transcript(&mut db, recording_id)
+    };
+    match kept {
+        Ok(Some(status)) => {
+            announce_kept_transcript(state, handle, recording_id, status, memory_deferred, cause)
+                .await;
+            true
+        }
+        Ok(None) => false,
+        Err(error) => {
+            tracing::error!("Could not keep the transcript of {recording_id}: {error:#}");
+            false
+        }
+    }
 }
 
 async fn defer_meeting_transcription(
@@ -55,28 +262,7 @@ async fn defer_meeting_transcription(
         }
     };
     emit_recording_status(handle, recording_id, status, Some(&message), None);
-    // A retry can finish after a newer capture opened its own overlay.
-    let updated_overlay = state
-        .recording_overlay_state
-        .lock()
-        .ok()
-        .is_some_and(|mut overlay| {
-            if overlay.recording_id.as_deref() != Some(recording_id) {
-                return false;
-            }
-            overlay.phase = phase.to_string();
-            overlay.dismissed = false;
-            overlay.message = Some(message.clone());
-            true
-        });
-    if updated_overlay {
-        handle.emit_event(
-            "meeting-recording-state-changed",
-            serde_json::json!({
-                "phase": phase, "recordingId": recording_id, "message": message,
-            }),
-        );
-    }
+    update_owned_meeting_overlay(state, handle, recording_id, phase, &message);
 }
 
 pub(crate) fn emit_completed_after_persistence(
@@ -123,16 +309,62 @@ pub(crate) async fn run_meeting_transcription_pipeline(
     let cleanup_handle = handle_clone.clone();
     let cleanup_id = recording_id_clone.clone();
     let coordinator = Arc::clone(&state_clone.operation_coordinator);
+    let was_queued = Arc::new(AtomicBool::new(false));
+    let queued = Arc::clone(&was_queued);
     coordinator
-        .run_post_call("meeting transcription and speaker labelling", async move {
-            run_meeting_transcription_pipeline_inner(
-                state_clone,
-                handle_clone,
-                recording_id_clone,
-                _audio_postprocessing_guard,
-            )
-            .await;
-        })
+        .run_post_call_reporting_queue(
+            "meeting transcription and speaker labelling",
+            |live_meeting| {
+                let message = if live_meeting {
+                    "Waiting for the current meeting to end before transcribing."
+                } else {
+                    "Waiting for another meeting to finish processing."
+                };
+                // Only the first report reopens the overlay: later ones must
+                // not undo a dismissal.
+                if !queued.swap(true, Ordering::SeqCst) {
+                    update_owned_meeting_overlay(
+                        cleanup_state.as_ref(),
+                        &cleanup_handle,
+                        &cleanup_id,
+                        "processing",
+                        message,
+                    );
+                }
+                cleanup_handle.emit_event(
+                    "recording-status-changed",
+                    serde_json::json!({
+                        "recordingId": &cleanup_id, "status": "processing", "queued": true,
+                        "message": message, "updatedAt": chrono::Utc::now().to_rfc3339(),
+                    }),
+                );
+            },
+            async move {
+                if was_queued.load(Ordering::SeqCst) {
+                    update_owned_meeting_overlay(
+                        state_clone.as_ref(),
+                        &handle_clone,
+                        &recording_id_clone,
+                        "processing",
+                        "Processing transcript",
+                    );
+                    emit_recording_status(
+                        &handle_clone,
+                        &recording_id_clone,
+                        "processing",
+                        Some("Processing transcript"),
+                        None,
+                    );
+                }
+                run_meeting_transcription_pipeline_inner(
+                    state_clone,
+                    handle_clone,
+                    recording_id_clone,
+                    _audio_postprocessing_guard,
+                )
+                .await;
+            },
+        )
         .await;
     // The audio and processing owners have dropped before their cleanup runs.
     if let Err(error) = apply_meeting_transcript_only_storage_policy(
@@ -160,6 +392,30 @@ async fn run_meeting_transcription_pipeline_inner(
         .set_meeting_audio_finalized(&recording_id_clone, false)
     {
         tracing::error!("Could not protect full-rate meeting audio: {error}");
+        // Say it ended, or the quit guard waits for this meeting forever.
+        let message = "Could not start transcription. Open Meetings to retry from saved audio.";
+        if let Err(error) = state_clone
+            .db
+            .lock()
+            .await
+            .update_recording_status(&recording_id_clone, "error")
+        {
+            tracing::error!("Could not mark the transcription as failed: {error}");
+        }
+        emit_recording_status(
+            &handle_clone,
+            &recording_id_clone,
+            "error",
+            Some(message),
+            None,
+        );
+        emit_meeting_lifecycle_phase(
+            state_clone.as_ref(),
+            &handle_clone,
+            "error",
+            &recording_id_clone,
+            Some(message),
+        );
         return;
     }
     let resolved_audio =
@@ -173,6 +429,17 @@ async fn run_meeting_transcription_pipeline_inner(
                     recording_id_clone,
                     error
                 );
+                if finish_by_keeping_transcript(
+                    state_clone.as_ref(),
+                    &handle_clone,
+                    &recording_id_clone,
+                    false,
+                    Some(&error),
+                )
+                .await
+                {
+                    return;
+                }
                 let mut db = state_clone.db.lock().await;
                 if let Err(status_error) = db.update_recording_status(&recording_id_clone, "error")
                 {
@@ -221,6 +488,17 @@ async fn run_meeting_transcription_pipeline_inner(
                 recording_id_clone,
                 error
             );
+            if finish_by_keeping_transcript(
+                state_clone.as_ref(),
+                &handle_clone,
+                &recording_id_clone,
+                false,
+                Some(&error),
+            )
+            .await
+            {
+                return;
+            }
             {
                 let mut db = state_clone.db.lock().await;
                 if let Err(status_error) = db.update_recording_status(&recording_id_clone, "error")
@@ -281,8 +559,22 @@ async fn run_meeting_transcription_pipeline_inner(
         Ok(spans) => spans,
         Err(error) => {
             tracing::error!("Could not read aside masks for {recording_id_clone}: {error}");
-            defer_meeting_transcription(state_clone.as_ref(), &handle_clone, &recording_id_clone)
+            if !finish_by_keeping_transcript(
+                state_clone.as_ref(),
+                &handle_clone,
+                &recording_id_clone,
+                false,
+                None,
+            )
+            .await
+            {
+                defer_meeting_transcription(
+                    state_clone.as_ref(),
+                    &handle_clone,
+                    &recording_id_clone,
+                )
                 .await;
+            }
             return;
         }
     };
@@ -324,6 +616,8 @@ async fn run_meeting_transcription_pipeline_inner(
                 output.fallback_reason.as_deref(),
             );
             let mut transcript_complete = degraded_reason.is_none();
+            // Capture gaps are not counted: a rerun cannot recover them.
+            let asr_failed = meeting_asr_had_failures(output.fallback_reason.as_deref());
             let provider_speaker_turns = output.speaker_turns;
             let transcribed_by_provider = output.actual_provider;
             let mut transcript = output.transcript;
@@ -352,11 +646,14 @@ async fn run_meeting_transcription_pipeline_inner(
 
             let persistence_result = {
                 let mut db = state_clone.db.lock().await;
-                match db
-                    .set_aside_rows(&recording_id_clone, &output.asides)
-                    .and_then(|_| db.save_meeting_transcript(&transcript))
-                {
-                    Ok(()) => Ok(()),
+                match save_meeting_transcription_run(
+                    &mut db,
+                    &transcript,
+                    &output.asides,
+                    asr_failed,
+                    wait_budget.memory_deferred(),
+                ) {
+                    Ok(kept) => Ok(kept),
                     Err(error) => {
                         if let Err(status_error) =
                             db.update_recording_status(&recording_id_clone, "error")
@@ -386,6 +683,24 @@ async fn run_meeting_transcription_pipeline_inner(
                 }
             };
 
+            if let Ok(Some(status)) = persistence_result {
+                announce_kept_transcript(
+                    state_clone.as_ref(),
+                    &handle_clone,
+                    &recording_id_clone,
+                    status,
+                    wait_budget.memory_deferred(),
+                    None,
+                )
+                .await;
+                report_provider_cleanup_warnings(
+                    state_clone.as_ref(),
+                    Some((&handle_clone, recording_id_clone.as_str())),
+                )
+                .await;
+                return;
+            }
+
             let transcript_persisted = persistence_result.is_ok();
             if transcript_persisted && wait_budget.memory_deferred() {
                 defer_meeting_transcription(
@@ -398,7 +713,7 @@ async fn run_meeting_transcription_pipeline_inner(
             }
 
             let completion_result = match persistence_result {
-                Ok(()) => {
+                Ok(_) => {
                     // Status and completeness are written together on purpose.
                     // Any window where this reads as a plain "completed" is a
                     // window in which the transcript-only storage sweep can
@@ -889,7 +1204,19 @@ async fn run_meeting_transcription_pipeline_inner(
                 );
                 return;
             }
-            if wait_budget.memory_deferred() {
+            let memory_deferred = wait_budget.memory_deferred();
+            if finish_by_keeping_transcript(
+                state_clone.as_ref(),
+                &handle_clone,
+                &recording_id_clone,
+                memory_deferred,
+                (!memory_deferred).then_some(e.as_str()),
+            )
+            .await
+            {
+                return;
+            }
+            if memory_deferred {
                 tracing::info!(
                     "Final transcription for {} is pending memory: {}",
                     recording_id_clone,

@@ -11,6 +11,17 @@
 
 use super::*;
 
+const FAILED_CHUNKS_NOTE: &str = "transcription chunk(s) failed; transcript may be incomplete";
+const FAILED_SOURCE_NOTE: &str = "audio failed to transcribe";
+
+/// Whether this run lost words to a failed chunk or audio source. Other
+/// fallback reasons describe how the words were produced, not missing ones.
+pub(crate) fn meeting_asr_had_failures(fallback_reason: Option<&str>) -> bool {
+    fallback_reason.is_some_and(|reason| {
+        reason.contains(FAILED_CHUNKS_NOTE) || reason.contains(FAILED_SOURCE_NOTE)
+    })
+}
+
 pub(crate) fn meeting_transcription_chunk_seconds(provider: asr::AsrProviderType) -> usize {
     match provider {
         // Candle Whisper flattens every mel tensor into the architecture's
@@ -557,10 +568,7 @@ pub(crate) async fn transcribe_recording_in_chunks(
                 last_chunk_error.unwrap_or_else(|| "unknown".to_string())
             ));
         }
-        let note = format!(
-            "{} of {} transcription chunk(s) failed; transcript may be incomplete",
-            failed_chunks, chunk_count
-        );
+        let note = format!("{} of {} {FAILED_CHUNKS_NOTE}", failed_chunks, chunk_count);
         tracing::warn!("Recording {}: {}", recording_id, note);
         fallback_reason = Some(match fallback_reason {
             Some(existing) => format!("{}; {}", existing, note),
@@ -1647,7 +1655,7 @@ pub(crate) fn describe_dual_source_transcription_degradation(
                     notes.push(format!("{} audio: {}", label, reason));
                 }
             }
-            Err(error) => notes.push(format!("{} audio failed to transcribe: {}", label, error)),
+            Err(error) => notes.push(format!("{label} {FAILED_SOURCE_NOTE}: {error}")),
         }
     }
     if notes.is_empty() {

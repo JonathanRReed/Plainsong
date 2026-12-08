@@ -881,6 +881,20 @@ pub(crate) fn emit_meeting_lifecycle_phase(
     message: Option<&str>,
 ) {
     if let Ok(mut overlay) = state.recording_overlay_state.lock() {
+        // Background work for another meeting (an import finishing) must not
+        // take over the overlay of a capture that is still live.
+        if matches!(phase, "processing" | "ready" | "error" | "recoverable")
+            && matches!(
+                overlay.phase.as_str(),
+                "preparing" | "recording" | "stopping"
+            )
+            && overlay
+                .recording_id
+                .as_deref()
+                .is_some_and(|live| live != recording_id)
+        {
+            return;
+        }
         overlay.phase = phase.to_string();
         overlay.dismissed = false;
         overlay.recording_id = Some(recording_id.to_string());

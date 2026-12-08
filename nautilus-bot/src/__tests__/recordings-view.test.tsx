@@ -1430,6 +1430,27 @@ describe("RecordingsView", () => {
     expect(screen.queryByText(/Last update/)).not.toBeInTheDocument();
   });
 
+  it("says a queued meeting is waiting, not transcribing, until its turn", async () => {
+    recordings[0] = { ...recordings[0], status: "processing" };
+    backend.getRecording.mockResolvedValue({ ...recordings[0] });
+    backend.getTranscript.mockResolvedValue(null);
+    render(<RecordingsView />);
+    fireEvent.click(screen.getByText("Weekly sync"));
+    expect((await screen.findAllByText("Transcribing")).length).toBeGreaterThan(0);
+    const report = (extra: Record<string, unknown>) =>
+      act(async () => eventListeners.get("recording-status-changed")?.({
+        payload: { recordingId: "r1", status: "processing", ...extra },
+      }));
+
+    await report({ queued: true, message: "Waiting for the current meeting to end before transcribing." });
+    expect(screen.queryByText("Transcribing")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Waiting to transcribe").length).toBeGreaterThan(0);
+
+    await report({ message: "Processing transcript" });
+    expect(screen.queryByText("Waiting to transcribe")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Transcribing").length).toBeGreaterThan(0);
+  });
+
   it("updates meeting filters immediately when a recording enters processing", async () => {
     render(<RecordingsView />);
 
@@ -10349,6 +10370,33 @@ describe("RecordingsView", () => {
       expect(
         screen.getByRole("button", { name: /accept losing the audio/i })
       ).toBeInTheDocument();
+    });
+
+    it("asks before the incomplete-transcript banner replaces the transcript", async () => {
+      backend.retranscribeRecording.mockResolvedValue(undefined);
+      await openDegradedMeeting({
+        transcriptComplete: false,
+        transcriptDegradedReason: "2 of 10 chunk(s) failed.",
+      });
+
+      fireEvent.click(await screen.findByRole("button", { name: /^Re-transcribe$/ }));
+
+      expect(await screen.findByRole("dialog")).toHaveTextContent(
+        "Re-transcribe from the saved audio?"
+      );
+      expect(backend.retranscribeRecording).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Replace and re-transcribe" }));
+      await waitFor(() => expect(backend.retranscribeRecording).toHaveBeenCalledWith("r1"));
+    });
+
+    it("does not say a failed meeting has no transcript when one is saved", async () => {
+      await openDegradedMeeting({ status: "error" });
+      await waitFor(() =>
+        expect(transcriptViewerProps.current?.segments[0]?.text).toBe("Transcript")
+      );
+
+      expect(screen.getByText(/The earlier transcript is still saved/)).toBeInTheDocument();
+      expect(screen.queryByText(/This meeting has no transcript/)).not.toBeInTheDocument();
     });
 
     it("asks before acknowledging, and says what acknowledging costs", async () => {

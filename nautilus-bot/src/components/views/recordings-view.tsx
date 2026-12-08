@@ -1036,6 +1036,7 @@ function buildMeetingReadyState(args: {
   notes: string;
   transcriptSegments: number;
   status: Recording["status"] | undefined;
+  queuedMessage?: string;
   isLive: boolean;
   summaryGrounded?: boolean;
   actionItemsGrounded?: boolean;
@@ -1048,7 +1049,9 @@ function buildMeetingReadyState(args: {
       label: "Transcription failed",
       tone: "warn",
       detail:
-        "This meeting has no transcript. Retry transcription from the meeting menu before you rely on a summary.",
+        args.transcriptSegments > 0
+          ? "The earlier transcript is still saved. Retry transcription from the meeting menu to try again."
+          : "This meeting has no transcript. Retry transcription from the meeting menu before you rely on a summary.",
     };
   }
   if (args.status === "pending") {
@@ -1059,6 +1062,9 @@ function buildMeetingReadyState(args: {
     };
   }
   if (args.status === "processing") {
+    if (args.queuedMessage) {
+      return { label: "Waiting to transcribe", tone: "muted", detail: args.queuedMessage };
+    }
     return {
       label: "Transcribing",
       tone: "muted",
@@ -1319,6 +1325,7 @@ export function RecordingsView() {
   const [recordingStatusOverrides, setRecordingStatusOverrides] = useState<
     Record<string, Recording["status"]>
   >({});
+  const [queuedMessages, setQueuedMessages] = useState<Record<string, string>>({});
   const [showConsent, setShowConsent] = useState(false);
   const meetingStartRevisionRef = useRef(0);
   const pendingMeetingStartRef = useRef<{
@@ -2922,6 +2929,7 @@ export function RecordingsView() {
     transcriptFirstAvailableAt?: string | null;
     consentPromptShown?: boolean | null;
     degraded?: boolean | null;
+    queued?: boolean | null;
   };
 
   useEffect(() => {
@@ -3340,6 +3348,12 @@ export function RecordingsView() {
         ...current,
         [payload.recordingId]: payload.status,
       }));
+      setQueuedMessages((current) => {
+        const message = payload.queued ? payload.message ?? undefined : undefined;
+        if (current[payload.recordingId] === message) return current;
+        const { [payload.recordingId]: _previous, ...rest } = current;
+        return message ? { ...rest, [payload.recordingId]: message } : rest;
+      });
 
       if (payload.status === "completed" || payload.status === "pending" || payload.status === "error") {
         void refetch();
@@ -5937,6 +5951,7 @@ export function RecordingsView() {
         notes: meetingNotes,
         transcriptSegments: selectedTranscript?.segments?.length ?? 0,
         status: selectedRecording?.status,
+        queuedMessage: selectedRecording ? queuedMessages[selectedRecording.id] : undefined,
         isLive: selectedRecording?.id === recordingId && isRecording,
         summaryGrounded: summaryProvenance ? !summaryNeedsShareReview : undefined,
         actionItemsGrounded: actionsNeedShareReview ? false : actionItemProvenance.length > 0 && actionItemProvenance.every(
@@ -5952,6 +5967,7 @@ export function RecordingsView() {
       recordingId,
       selectedMeetingActionItems,
       selectedRecording,
+      queuedMessages,
       selectedTranscript?.segments?.length,
       summaryNeedsShareReview,
       actionsNeedShareReview,
@@ -6727,9 +6743,7 @@ export function RecordingsView() {
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() =>
-                          void handleRetranscribeRecording(selectedRecording.id)
-                        }
+                        onClick={() => requestRetranscribeRecording(selectedRecording)}
                       >
                         <RefreshCw className="mr-2 h-4 w-4" />
                         Re-transcribe
@@ -8576,11 +8590,13 @@ export function RecordingsView() {
                     <div className="max-w-md text-sm text-muted-foreground">
                       <div className="flex items-center gap-2 text-foreground">
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        <span className="font-medium">Transcribing</span>
+                        <span className="font-medium">
+                          {queuedMessages[selectedRecording.id] ? "Waiting to transcribe" : "Transcribing"}
+                        </span>
                       </div>
                       <p className="mt-2 leading-relaxed">
-                        No lines have arrived yet. Plainsong keeps checking on its own; refresh if
-                        this pane looks stuck.
+                        {queuedMessages[selectedRecording.id] ??
+                          "No lines have arrived yet. Plainsong keeps checking on its own; refresh if this pane looks stuck."}
                       </p>
                       <div className="mt-3 flex flex-wrap items-center gap-2">
                         <Button

@@ -60,7 +60,14 @@ function app(choices: MeetingTranscriptionQuitChoice[]) {
     if (!coordinator.beforeQuit({ activeMeetingId: state.meetingId, needsRendererFlush: false })) return;
     state.shutdowns += 1;
   };
-  return { state, quit: () => quit(), setMeeting };
+  return {
+    state,
+    quit: () => quit(),
+    setMeeting,
+    report: (recordingId: string, status: string) =>
+      transcription.onRecordingStatus(recordingId, status),
+    sidecarLost: () => transcription.onSidecarLost(),
+  };
 }
 
 describe("meeting transcription quit guard", () => {
@@ -102,6 +109,45 @@ describe("meeting transcription quit guard", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("holds a quit for a retried transcription that is not the active meeting", async () => {
+    const { state, quit, report } = app(["wait"]);
+    report("old", "processing");
+    quit();
+    await settle();
+    expect(state.prompts).toBe(1);
+    expect(state.shutdowns).toBe(0);
+    report("old", "completed");
+    await settle();
+    expect(state.shutdowns).toBe(1);
+  });
+
+  it("keeps waiting for a queued meeting after the live one is transcribed", async () => {
+    const { state, quit, setMeeting, report } = app(["wait"]);
+    report("queued", "processing");
+    state.meetingId = "live";
+    state.meetingPhase = "recording";
+    // The live meeting is stopped first: the queued one waits for it.
+    quit();
+    await settle();
+    expect(state.stops).toBe(1);
+    expect(state.prompts).toBe(1);
+    setMeeting("ready");
+    await settle();
+    expect(state.shutdowns).toBe(0);
+    report("queued", "pending");
+    await settle();
+    expect(state.shutdowns).toBe(1);
+  });
+
+  it("forgets transcriptions that ended with the audio service", () => {
+    const { state, quit, report, sidecarLost } = app([]);
+    report("old", "processing");
+    sidecarLost();
+    quit();
+    expect(state.prompts).toBe(0);
+    expect(state.shutdowns).toBe(1);
   });
 
   it("lets a quit through when no meeting is transcribing", () => {

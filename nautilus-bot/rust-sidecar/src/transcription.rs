@@ -195,6 +195,20 @@ fn is_date_like(candidate: &str) -> bool {
     DATE_LIKE.is_match(candidate.trim().trim_start_matches(['(', '+']))
 }
 
+/// True for a hyphenated run of ascending years ("2024-2025"). Nothing else is
+/// exempt: a missed phone number cannot be taken back out of an export.
+fn is_year_run(candidate: &str) -> bool {
+    static YEARS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:19|20)\d\d(?:\s*-\s*(?:19|20)\d\d)+$").expect("valid years regex")
+    });
+    let candidate = candidate.trim_start_matches('(');
+    YEARS.is_match(candidate)
+        && candidate
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|year| !year.is_empty())
+            .is_sorted()
+}
+
 fn redact_basic(content: &str) -> String {
     static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b").expect("valid email regex")
@@ -220,7 +234,7 @@ fn redact_basic(content: &str) -> String {
 /// run so dates survive while every phone-sized digit run is still redacted
 /// instead of the whole span leaking unredacted.
 fn redact_phone_candidate(matched: &str) -> String {
-    if is_date_like(matched) {
+    if is_date_like(matched) || is_year_run(matched) {
         return matched.to_string();
     }
     let digit_count = matched.chars().filter(char::is_ascii_digit).count();
@@ -350,6 +364,49 @@ mod tests {
     fn redact_basic_preserves_parenthesized_dates() {
         let input = "next sync (2026-07-20) works for me";
         assert_eq!(apply_redaction(input, "basic"), input);
+    }
+
+    #[test]
+    fn redact_basic_preserves_year_ranges() {
+        for input in ["the 2024-2025 plan", "the 2024 - 2025 plan", "(2024-2025)"] {
+            assert_eq!(apply_redaction(input, "basic"), input);
+        }
+    }
+
+    #[test]
+    fn redact_basic_still_masks_common_phone_formats() {
+        for phone in [
+            "+1 555 123 4567",
+            "555-123-4567",
+            "555 123 4567",
+            "5551234567",
+            "1-800-555-0199",
+            "800 555 0100",
+            "+44 20 7946 0958",
+            "020 7946 0958",
+            "06 12 34 56 78",
+            "0412 345 678",
+            "612 345 678",
+            "600 123 456",
+            "600 100 200",
+            "612 300 400",
+            "100 200 300",
+            "2024 2025",
+            "34 600 100 000",
+            "8 800 100 000",
+            "2 500 000",
+            "48 600 123 456",
+            "98765 43210",
+            "2345 6789",
+            "2025-2019",
+            "+100 200 300",
+        ] {
+            assert_eq!(
+                apply_redaction(&format!("call {phone} today"), "basic"),
+                "call [REDACTED_PHONE] today",
+                "{phone}"
+            );
+        }
     }
 
     #[test]

@@ -1230,7 +1230,7 @@ export function RecordingPopup() {
                 active={captureIsLive}
                 size="lg"
                 glow
-                glowColor="rgba(200,149,67,0.45)"
+                glowColor="var(--waveform-glow)"
               />
             </div>
             <div>
@@ -1324,7 +1324,7 @@ export function RecordingPopup() {
                   onChange={(event) => { latestMeetingNotesRef.current = event.target.value; setMeetingNotes(event.target.value); }}
                   placeholder="Capture decisions, blockers, names, and next steps without leaving the overlay."
                   rows={8}
-                  className="min-h-[176px] w-full resize-none rounded-xl border border-border/80 bg-background/80 px-3 py-3 text-sm leading-6 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring/40"
+                  className="min-h-[176px] w-full resize-none rounded-xl border border-border/80 bg-background/80 px-3 py-3 text-sm leading-6 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
                 />
                 {noteSaveError && (
                   <div ref={noteSaveErrorRef} role="alert" className="mt-2 text-sm text-rust">

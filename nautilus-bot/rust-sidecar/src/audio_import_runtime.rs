@@ -383,18 +383,17 @@ pub(crate) async fn import_audio_file_impl(
     };
     let recordings_dir = nautilus_data_root()?.join("recordings");
 
-    let prepared = {
-        // Decoding writes into the recordings store, so it holds the same gate
-        // a retention sweep and the vault migration take.
-        let _storage_guard = state.audio_storage_gate.lock().await;
-        let source_for_task = source_path.clone();
-        let dir_for_task = recordings_dir.clone();
-        // afconvert on a long file takes minutes; it must not sit on the async
-        // runtime while it runs.
+    // No recording storage gate here: a meeting must be able to start while a
+    // long file converts. Cleanup acts only on registered files, and the lease
+    // above refuses backup, restore, vault work and reset.
+    let source_for_task = source_path.clone();
+    let dir_for_task = recordings_dir.clone();
+    // afconvert on a long file takes minutes; it must not sit on the async
+    // runtime while it runs.
+    let prepared =
         tokio::task::spawn_blocking(move || prepare_audio_import(&source_for_task, &dir_for_task))
             .await
-            .map_err(|error| format!("The audio import task failed: {error}"))??
-    };
+            .map_err(|error| format!("The audio import task failed: {error}"))??;
 
     let recording = imported_recording_row(&prepared, &project_id, chrono::Utc::now());
     {
@@ -483,6 +482,37 @@ pub(crate) async fn import_audio_file_impl(
 #[cfg(test)]
 #[cfg(target_os = "macos")]
 mod audio_import_tests {
+    #[test]
+    fn a_running_conversion_does_not_hold_the_recording_storage_gate() {
+        const SOURCE: &str = include_str!("audio_import_runtime.rs");
+        let body = &SOURCE[SOURCE
+            .find("pub(crate) async fn import_audio_file_impl(")
+            .expect("import_audio_file_impl")..];
+        let body = &body[..body.find("\n}\n").expect("function end")];
+        assert!(
+            !body.contains("audio_storage_gate"),
+            "a meeting cannot start while the gate is held"
+        );
+    }
+
+    /// Why the gate is not needed: the import's own lease already refuses
+    /// everything that reads or purges the whole recordings folder.
+    #[test]
+    fn the_import_lease_excludes_whole_folder_work_but_not_a_meeting() {
+        use crate::operation_coordinator::{OperationCoordinator, OperationKind};
+        let coordinator = OperationCoordinator::new();
+        let _import = coordinator.try_acquire(OperationKind::PostProcess).unwrap();
+        for kind in [
+            OperationKind::Backup,
+            OperationKind::Restore,
+            OperationKind::VaultMigration,
+            OperationKind::VaultLock,
+        ] {
+            assert!(coordinator.try_acquire(kind).is_err(), "{kind:?}");
+        }
+        assert!(coordinator.try_acquire(OperationKind::Capture).is_ok());
+    }
+
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
 
