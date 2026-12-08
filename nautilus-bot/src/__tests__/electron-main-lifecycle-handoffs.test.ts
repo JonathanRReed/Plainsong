@@ -17,6 +17,8 @@ import {
 import { describeTrayStatus } from "../../electron/tray-status";
 import { dictationSessionCanCancel } from "../../electron/native-macos-shortcut";
 import { updaterInstallBlockedByActiveMeeting } from "../../electron/updater-channel";
+import { deepLinkNeedsRecordingNotice, LINK_RECORDING_NOTICE, LINK_RECORDING_NOTICE_MS } from "../../electron/deep-link-policy";
+import { createMainWindowRequests } from "../../electron/main-window-requests";
 
 const main = readFileSync(process.env.PLAINSONG_TEST_MAIN_SOURCE ?? "electron/main.ts", "utf8");
 
@@ -85,6 +87,66 @@ describe("main-process lifecycle handoffs", () => {
     expect(createMainWindow).toHaveBeenCalledOnce();
     expect(firstWindow?.focus).toHaveBeenCalledOnce();
     expect(applyUiSettings).toHaveBeenCalledWith({ ui: { alwaysOnTop: true } });
+  });
+
+  it("shows an inactive pill before a record link starts with the usual pill disabled", async () => {
+    const actions: string[] = [];
+    const overlay = { webContents: { isLoadingMainFrame: () => true } };
+    const resend = vi.fn();
+    const perform = evaluate(
+      `${functionSource("announceLinkStartedRecording")}\n${functionSource("performDeepLink")}`,
+      "performDeepLink",
+      {
+        showDictationOverlayEnabled: false,
+        getOrCreateOverlayWindow: () => overlay,
+        showOverlayWindow: () => actions.push("show pill"),
+        broadcastRendererEvent: (event: string) => actions.push(event),
+        resendOverlayEventWhenReady: resend,
+        LINK_RECORDING_NOTICE, LINK_RECORDING_NOTICE_MS, deepLinkNeedsRecordingNotice,
+        isDictationLive: () => false,
+        ipcBridge: { invoke: async (command: string) => actions.push(command) },
+      },
+    );
+    await perform({ kind: "record" });
+    expect(actions).toEqual(["show pill", "dictation-source-notice", "start_dictation"]);
+    expect(resend).toHaveBeenCalledWith(overlay, "dictation-source-notice", {
+      source: "deep_link", message: "Recording from a link", durationMs: 1000,
+    });
+  });
+
+  it("focuses the main window and asks for meeting consent when a link requests a meeting", async () => {
+    const actions: string[] = [];
+    const perform = evaluate(
+      `${functionSource("requestMeetingRecording")}\n${functionSource("performDeepLink")}`,
+      "performDeepLink",
+      {
+        showAndFocusMainWindow: () => actions.push("focus main"),
+        broadcastRendererEvent: (event: string) => actions.push(event),
+        ipcBridge: { invoke: async (command: string) => actions.push(command) },
+      },
+    );
+    await perform({ kind: "meeting_start" });
+    expect(actions).toEqual(["focus main", "meeting-start-requested"]);
+  });
+
+  it("delivers the meeting consent request after a suspended renderer remounts", async () => {
+    const received: string[] = [];
+    const window = {};
+    const mailbox = createMainWindowRequests((event) => received.push(event));
+    const perform = evaluate(
+      ["broadcastRendererEvent", "requestMeetingRecording", "performDeepLink"].map(functionSource).join("\n"),
+      "performDeepLink",
+      {
+        showAndFocusMainWindow: vi.fn(),
+        BrowserWindow: { getAllWindows: () => [window] },
+        mainWindowRequests: new Map([[window, mailbox]]),
+        sendRendererEvent: vi.fn(),
+      },
+    );
+    await perform({ kind: "meeting_start" });
+    expect(received).toEqual([]);
+    mailbox.ready();
+    expect(received).toContain("meeting-start-requested");
   });
 
   it.each(["power_rewrite", "normal_speed"])("starts hands-free dictation with the selected %s profile", async (profile) => {

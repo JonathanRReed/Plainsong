@@ -1,4 +1,4 @@
-import { canLeaveMainView, consumePendingDictationHistoryRequest, queueDictationHistoryRequest, registerViewLeaveGuard } from "@/lib/navigation";
+import { canLeaveMainView, consumePendingDictationHistoryRequest, consumePendingMeetingStartRequest, queueDictationHistoryRequest, registerViewLeaveGuard } from "@/lib/navigation";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode, useEffect, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -314,6 +314,16 @@ describe("App shell", () => {
         expect(consumePendingDictationHistoryRequest()).toBeNull();
       } finally { unregister(); }
     });
+  });
+
+  it("opens Meetings and parks the consent request from a meeting link", async () => {
+    consumePendingMeetingStartRequest();
+    setReadiness(readyMac({ completedAt: "2026-06-19T10:04:00Z" }));
+    render(<App />);
+    await screen.findByText("Mock dictation workspace");
+    act(() => electronMocks.listeners["meeting-start-requested"]({ payload: {} }));
+    await screen.findByText("Mock meetings workspace");
+    expect(consumePendingMeetingStartRequest()).toBe(true);
   });
 
   it("keeps unsaved-work navigation guards registered while the window is hidden", async () => {

@@ -1857,7 +1857,6 @@ function requestMeetingRecording(call?: CallCaptureRequest): void {
     broadcastRendererEvent("meeting-call-capture-requested", call);
     return;
   }
-  broadcastRendererEvent("main-view-requested", { view: "recordings" });
   broadcastRendererEvent("meeting-start-requested", {});
 }
 
@@ -4448,14 +4447,18 @@ function recordAutomationAudit(action: string, outcome: string): void {
  * show command so the notice is up before the microphone is.
  */
 function announceLinkStartedRecording(): void {
-  if (showDictationOverlayEnabled) {
-    showOverlayWindow(getOrCreateOverlayWindow("dictation"));
-  }
-  broadcastRendererEvent("dictation-source-notice", {
+  const overlay = getOrCreateOverlayWindow("dictation");
+  const wasLoading = overlay.webContents.isLoadingMainFrame();
+  showOverlayWindow(overlay);
+  const notice = {
     source: "deep_link",
     message: LINK_RECORDING_NOTICE,
     durationMs: LINK_RECORDING_NOTICE_MS,
-  });
+  };
+  broadcastRendererEvent("dictation-source-notice", notice);
+  if (wasLoading) {
+    resendOverlayEventWhenReady(overlay, "dictation-source-notice", notice);
+  }
 }
 
 async function performDeepLink(command: DeepLinkCommand): Promise<string> {

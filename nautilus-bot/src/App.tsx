@@ -478,13 +478,13 @@ function AppShell() {
     };
   }, [showView]);
 
-  // Main sends this right after "main-view-requested", before a lazily loaded
-  // Meetings view can be listening, so App parks it for the view to take.
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen("meeting-start-requested", () => {
-      if (!disposed) queueMeetingStartRequest();
+      if (disposed) return;
+      showView("recordings");
+      queueMeetingStartRequest();
     }).then((dispose) => {
       if (disposed) {
         dispose?.();
@@ -496,7 +496,7 @@ function AppShell() {
       disposed = true;
       unlisten?.();
     };
-  }, []);
+  }, [showView]);
 
   useEffect(() => {
     const handleOpenOnboarding = (event: Event) => {
