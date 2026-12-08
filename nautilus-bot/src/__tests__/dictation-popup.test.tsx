@@ -672,7 +672,7 @@ describe("DictationPopup", () => {
 
     await waitFor(() =>
       expect(popupMocks.windowHandle.setSize).toHaveBeenLastCalledWith(
-        expect.objectContaining({ width: 125, height: 255 }),
+        expect.objectContaining({ width: 156, height: 348 }),
       ),
     );
     const card = document.querySelector("[data-hud-card]") as HTMLElement;
@@ -685,7 +685,7 @@ describe("DictationPopup", () => {
       });
     });
     expect(popupMocks.windowHandle.setSize).toHaveBeenLastCalledWith(
-      expect.objectContaining({ width: 241, height: 54 }),
+      expect.objectContaining({ width: 282, height: 54 }),
     );
     expect(document.querySelector("[data-hud-card]")).toHaveAttribute(
       "data-dock",
@@ -2535,12 +2535,12 @@ describe("DictationPopup", () => {
       await act(async () => { render(<DictationPopup />); });
       await send({ phase: "preparing", sessionId: 61 });
       await waitFor(() => expect(popupMocks.windowHandle.setSize).toHaveBeenLastCalledWith(
-        expect.objectContaining({ width: 96 }),
+        expect.objectContaining({ width: 120 }),
       ));
       await finished({ outcome: "error", actions: ["paste", "copy"] });
       expect(pillButtons()).toEqual(expect.arrayContaining(["Paste here", "Copy"]));
       const widened = (popupMocks.windowHandle.setSize.mock.calls.at(-1) as unknown[] | undefined)?.[0] as { width: number };
-      expect(widened.width).toBeGreaterThan(96);
+      expect(widened.width).toBeGreaterThan(120);
     });
 
     it("keeps pill text at 12px and buttons 32px tall on the small pill", async () => {

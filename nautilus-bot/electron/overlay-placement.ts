@@ -59,7 +59,7 @@ export const OVERLAY_BASE_SIZE: Record<OverlayKind, OverlaySize> = {
  *
  * - dictation: `getPopupSize` (src/lib/dictation-popup-layout.ts) tops out at
  *   432x420, the full-mode done card. The pill size presets scale only the
- *   minimal pill, whose largest window (xlarge, docked upright) is 125x255,
+ *   minimal pill, whose largest window (xlarge, docked upright) is 182x380,
  *   so they need no extra headroom.
  * - recording: 470x650, the full notes editor in recording-popup.tsx.
  *

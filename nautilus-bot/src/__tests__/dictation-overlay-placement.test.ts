@@ -301,7 +301,7 @@ describe("dictation pill size and dock", () => {
 
   it("scales the pill window by the size preset", () => {
     for (const [scale, expected] of [
-      [1.3, { width: 369, height: 83 }],
+      [1.3, { width: 432, height: 83 }],
     ] as const) {
       expect(
         getPopupSize("minimal", "done", null, null, { dock: "bottom", scale }),

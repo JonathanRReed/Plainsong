@@ -29,20 +29,21 @@ export function resolveDictationPillDock(value: unknown): DictationPillDock {
  * The pill at 1x, in CSS pixels. Docked against a side of the screen it turns
  * upright (glyph, trace and label stacked in a column), and the window's
  * margins turn with it: 16px along the pill's length, 12px across it, so the
- * soft shadow is never clipped.
+ * soft shadow is never clipped. The sizes fit the small preset's content,
+ * which needs the most CSS pixels to render at the text and button floors.
  */
 export const DICTATION_PILL_SIZE = {
-  horizontal: { width: 252, height: 40 },
-  vertical: { width: 72, height: 164 },
+  horizontal: { width: 300, height: 40 },
+  vertical: { width: 96, height: 236 },
   // Wider while a finished pill shows Paste here and Copy.
-  horizontalActions: { width: 380, height: 40 },
-  verticalActions: { width: 112, height: 260 },
+  horizontalActions: { width: 400, height: 40 },
+  verticalActions: { width: 116, height: 260 },
 } as const;
 const DICTATION_PILL_WINDOW_SIZE = {
-  horizontal: { width: 284, height: 64 },
-  vertical: { width: 96, height: 196 },
-  horizontalActions: { width: 412, height: 64 },
-  verticalActions: { width: 136, height: 292 },
+  horizontal: { width: 332, height: 64 },
+  vertical: { width: 120, height: 268 },
+  horizontalActions: { width: 432, height: 64 },
+  verticalActions: { width: 140, height: 292 },
 } as const;
 
 export function dictationPillShape(

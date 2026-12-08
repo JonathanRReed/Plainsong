@@ -1974,10 +1974,9 @@ export function DictationPopup() {
       meetingAside,
     });
     // "Dictating during a meeting" is twice the slot "Listening" fills, so
-    // the horizontal pill sets it on two small lines and gives it half the
-    // trace (measured: 80 px of a 94 px slot in IBM Plex Sans 11/500). The
-    // upright pill keeps its two-line clamp; the full sentence stays in the
-    // tooltip and accessible name.
+    // the pill sets it on small lines and gives it a shorter trace: two lines
+    // across, three upright. The full sentence stays in the tooltip and
+    // accessible name.
     const asideLabel = meetingAside && phase === "recording";
     const pillNeume =
       pill.tone === "live"
@@ -1993,10 +1992,11 @@ export function DictationPopup() {
     const pillSize = DICTATION_PILL_SIZE[dictationPillShape(pillDock, pillShowsActions)];
     const pillButtonPx = pillCssPx(32, PILL_MIN_BUTTON_PX, pillScale);
     const pillButtonTextPx = pillCssPx(13, PILL_MIN_TEXT_PX, pillScale);
-    const statusFontPx =
-      pillShowsActions || (!vertical && !asideLabel)
-        ? pillCssPx(vertical ? 12 : 14, PILL_MIN_TEXT_PX, pillScale)
-        : undefined;
+    const statusFontPx = pillCssPx(
+      vertical || (asideLabel && !pillShowsActions) ? 12 : 14,
+      PILL_MIN_TEXT_PX,
+      pillScale,
+    );
     const pasteLaterHint =
       pillShowsActions && repasteShortcut
         ? `${formatShortcutForDisplay(repasteShortcut)} to paste later`
@@ -2042,13 +2042,13 @@ export function DictationPopup() {
           listeningName ??
           (pill.detail ? `${pill.label}. ${pill.detail}` : undefined)
         }
-        style={statusFontPx ? { fontSize: statusFontPx } : undefined}
+        style={{ fontSize: statusFontPx }}
         className={cn(
           "font-medium",
           vertical
-            ? "line-clamp-2 w-full text-center text-[11px] leading-tight"
+            ? cn("w-full text-center leading-tight", asideLabel ? "line-clamp-3" : "line-clamp-2")
             : asideLabel
-              ? "line-clamp-2 min-w-0 flex-1 text-[11px] leading-tight"
+              ? "line-clamp-2 min-w-0 flex-1 leading-tight"
               : "min-w-0 flex-1 truncate text-sm",
           pill.tone === "alert"
             ? "text-rust"
@@ -2149,8 +2149,8 @@ export function DictationPopup() {
               // The horizontal trace turned a quarter so it reads bottom to
               // top: the finish bar fills upward and the newest level sample
               // sits at the top.
-              <div className="flex h-12 w-4 shrink-0 items-center justify-center">
-                <div className="flex h-4 w-12 shrink-0 -rotate-90 items-center justify-center">
+              <div className={cn("flex w-4 shrink-0 items-center justify-center", asideLabel ? "h-8" : "h-12")}>
+                <div className={cn("flex h-4 shrink-0 -rotate-90 items-center justify-center overflow-hidden", asideLabel ? "w-8" : "w-12")}>
                   {trace}
                 </div>
               </div>
