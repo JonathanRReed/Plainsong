@@ -485,6 +485,17 @@ async fn restore_backup_default(
     Ok(serde_json::Value::Null)
 }
 
+/// Run `work` on its own task, so a cancelled request does not drop it. A
+/// dictation stop dropped after claiming its session leaves it "stopping" for
+/// good and deletes the captured audio's checkpoint.
+async fn finish_even_if_cancelled<T: Send + 'static>(
+    work: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
+) -> Result<T, String> {
+    tokio::spawn(work)
+        .await
+        .map_err(|error| format!("Dictation could not finish stopping: {error}"))?
+}
+
 /// Dispatch a JSON-RPC command by name to the appropriate handler function.
 /// Used by the sidecar binary's stdin loop.
 ///
@@ -587,7 +598,8 @@ pub async fn dispatch_command(
             let stop_reason = params
                 .get("stopReason")
                 .and_then(|v| v.as_str())
-                .unwrap_or("manual");
+                .unwrap_or("manual")
+                .to_string();
             // Optional session scoping (used by the VAD auto-stop path): a
             // stop carrying a sessionId only applies while that session is
             // still the active one. Manual stops omit it and behave as before.
@@ -599,16 +611,27 @@ pub async fn dispatch_command(
             // falls back to its own receipt time and names the field
             // honestly either way.
             let stop_gesture_epoch_ms = params.get("stopGestureEpochMs").and_then(|v| v.as_i64());
-            let result = stop_dictation_for_sidecar(
-                state.as_ref(),
-                handle,
-                stop_reason,
-                expected_session_id,
-                stop_gesture_epoch_ms,
-            )
-            .await;
-            reconcile_hands_free_monitor(state.as_ref(), handle).await;
-            Ok(serde_json::json!({ "text": result? }))
+            // Held by the stop itself, so a restore still waits for it.
+            let stop_lease = state
+                .operation_coordinator
+                .try_acquire(operation_coordinator::OperationKind::Command)?;
+            let stop_state = Arc::clone(state);
+            let stop_handle = handle.clone();
+            let text = finish_even_if_cancelled(async move {
+                let _stop_lease = stop_lease;
+                let result = stop_dictation_for_sidecar(
+                    stop_state.as_ref(),
+                    &stop_handle,
+                    &stop_reason,
+                    expected_session_id,
+                    stop_gesture_epoch_ms,
+                )
+                .await;
+                reconcile_hands_free_monitor(stop_state.as_ref(), &stop_handle).await;
+                result
+            })
+            .await?;
+            Ok(serde_json::json!({ "text": text }))
         }
         "force_stop_dictation" => {
             let expected_session_id = params.get("sessionId").and_then(|value| value.as_u64());
@@ -6484,5 +6507,31 @@ mod note_publishing_deletion_tests {
                 .contains(message));
         }
         assert!(deletable_recording_bundle(&db, "missing").is_err());
+    }
+}
+
+#[cfg(test)]
+mod cancelled_stop_tests {
+    use super::finish_even_if_cancelled;
+
+    #[tokio::test]
+    async fn a_cancelled_request_does_not_cancel_the_stop_it_started() {
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let (finished_tx, finished_rx) = tokio::sync::oneshot::channel();
+        let request = tokio::spawn(finish_even_if_cancelled(async move {
+            started_tx.send(()).unwrap();
+            release_rx.await.map_err(|error| error.to_string())?;
+            finished_tx.send(()).unwrap();
+            Ok(())
+        }));
+        started_rx.await.unwrap();
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        let _ = release_tx.send(());
+        assert!(
+            finished_rx.await.is_ok(),
+            "the stop must reach its own cleanup"
+        );
     }
 }
