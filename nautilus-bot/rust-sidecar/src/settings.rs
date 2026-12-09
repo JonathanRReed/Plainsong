@@ -681,6 +681,10 @@ pub struct TranscriptionSettings {
     pub dictation_contact_names: bool,
     /// Off by default. Calendar spelling hints stay in session memory.
     pub dictation_calendar_names: bool,
+    /// On by default. Lets a dictation sent to a cloud speech service carry
+    /// the saved words from `dictation_parity::build_vocabulary_hint_for_provider`.
+    /// Off sends audio only. Recognizers on this Mac get the words either way.
+    pub dictation_send_saved_words_to_cloud: bool,
     /// Dictation: Command mode toggle (e.g. "command newline")
     pub dictation_command_mode_enabled: bool,
     /// One-time marker proving the old enabled-by-default value was reset.
@@ -925,6 +929,7 @@ impl Default for TranscriptionSettings {
             dictation_nearby_spelling: false,
             dictation_contact_names: false,
             dictation_calendar_names: false,
+            dictation_send_saved_words_to_cloud: true,
             // Spoken commands are opt-in because ASR output is untrusted and
             // some commands can modify another application's document.
             dictation_command_mode_enabled: false,
@@ -6547,6 +6552,20 @@ mod activation_choice_tests {
         let defaults = TranscriptionSettings::default();
         assert!(defaults.dictation_tap_to_lock);
         assert!(!defaults.dictation_double_tap_to_lock);
+    }
+
+    #[test]
+    fn saved_words_go_to_cloud_speech_unless_turned_off() {
+        assert!(TranscriptionSettings::default().dictation_send_saved_words_to_cloud);
+        let older_file: TranscriptionSettings =
+            serde_json::from_value(serde_json::json!({"dictationNearbySpelling": true})).unwrap();
+        assert!(older_file.dictation_send_saved_words_to_cloud);
+        let off: TranscriptionSettings =
+            serde_json::from_value(serde_json::json!({"dictationSendSavedWordsToCloud": false}))
+                .unwrap();
+        let restored: TranscriptionSettings =
+            serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert!(!restored.dictation_send_saved_words_to_cloud);
     }
 }
 

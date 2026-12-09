@@ -661,13 +661,15 @@ pub(crate) async fn recover_pending_dictation(
         .list_dictation_dictionary_entries()
         .map_err(|error| format!("Failed to read the dictation dictionary: {error}"))?;
     let options = crate::asr::TranscriptionOptions {
-        vocabulary_hint: crate::dictation_parity::build_vocabulary_hint(
+        vocabulary_hint: crate::dictation_parity::build_vocabulary_hint_for_provider(
             &crate::dictation_pipeline::vocabulary_candidates_from_entries(
                 &dictionary_entries,
                 &[],
             ),
             None,
             crate::text::format::DictationAppCategory::Other,
+            provider_type,
+            &settings.transcription,
         ),
         translate_to_english: false,
         apple_speech_required_engine: None,

@@ -203,10 +203,12 @@ async fn dictation_e2e_harness() {
             })
             .unwrap_or_default();
     let transcription_options = asr::TranscriptionOptions {
-        vocabulary_hint: crate::dictation_parity::build_vocabulary_hint(
+        vocabulary_hint: crate::dictation_parity::build_vocabulary_hint_for_provider(
             &crate::dictation_pipeline::vocabulary_candidates_from_entries(&dictionary, &[]),
             None,
             crate::text::format::DictationAppCategory::Other,
+            provider_type,
+            &settings.transcription,
         ),
         translate_to_english: false,
         apple_speech_required_engine: None,

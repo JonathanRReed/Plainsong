@@ -621,13 +621,15 @@ pub(crate) async fn reprocess_dictation_impl(
     let translation_route =
         resolve_dictation_translation_route(provider_type, &model_id, translate_requested);
     let transcription_options = asr::TranscriptionOptions {
-        vocabulary_hint: crate::dictation_parity::build_vocabulary_hint(
+        vocabulary_hint: crate::dictation_parity::build_vocabulary_hint_for_provider(
             &crate::dictation_pipeline::vocabulary_candidates_from_entries(
                 &dictionary_entries,
                 &snippets,
             ),
             app_target.as_deref(),
             destination_category,
+            provider_type,
+            &settings_snapshot.transcription,
         ),
         translate_to_english: translation_route == DictationTranslationRoute::WhisperNative,
         // Dictation is served correctly by either Apple engine; only the

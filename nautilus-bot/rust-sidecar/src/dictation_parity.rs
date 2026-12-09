@@ -686,6 +686,23 @@ pub fn build_vocabulary_hint(
     VocabularyHint::new(terms)
 }
 
+/// The vocabulary hint for one dictation request to `provider`: every
+/// dictation route builds its hint here. A cloud speech provider gets none
+/// when the user has turned off `dictation_send_saved_words_to_cloud`; a
+/// recognizer on this Mac always gets `build_vocabulary_hint`'s result.
+pub fn build_vocabulary_hint_for_provider(
+    candidates: &[VocabularyTermCandidate],
+    app_target: Option<&str>,
+    destination_category: DictationAppCategory,
+    provider: crate::asr::AsrProviderType,
+    transcription: &crate::settings::TranscriptionSettings,
+) -> Option<VocabularyHint> {
+    if provider.is_remote() && !transcription.dictation_send_saved_words_to_cloud {
+        return None;
+    }
+    build_vocabulary_hint(candidates, app_target, destination_category)
+}
+
 /// Trims, collapses internal whitespace, and rejects anything that is not a
 /// term: empty, no letter or digit, control characters, a length that makes
 /// it a sentence, or the bracket/backslash characters no provider accepts.
@@ -2506,5 +2523,85 @@ mod vocabulary_hint_tests {
         .expect("hint");
         assert_eq!(hint.as_prompt(), "Vocabulary: Plainsong, Kubernetes.");
         assert_eq!(hint.terms(), ["Plainsong", "Kubernetes"]);
+    }
+
+    fn hint_for(
+        provider: crate::asr::AsrProviderType,
+        transcription: &crate::settings::TranscriptionSettings,
+    ) -> Option<VocabularyHint> {
+        build_vocabulary_hint_for_provider(
+            &[candidate("Plainsong", 2), candidate("Kubernetes", 1)],
+            None,
+            DictationAppCategory::Other,
+            provider,
+            transcription,
+        )
+    }
+
+    #[test]
+    fn cloud_speech_gets_no_saved_words_when_the_user_turns_them_off() {
+        let expected = build_vocabulary_hint(
+            &[candidate("Plainsong", 2), candidate("Kubernetes", 1)],
+            None,
+            DictationAppCategory::Other,
+        );
+        assert!(expected.is_some());
+        let on = crate::settings::TranscriptionSettings::default();
+        let older_file: crate::settings::TranscriptionSettings =
+            serde_json::from_value(serde_json::json!({})).unwrap();
+        let off = crate::settings::TranscriptionSettings {
+            dictation_send_saved_words_to_cloud: false,
+            ..crate::settings::TranscriptionSettings::default()
+        };
+        let providers = crate::asr::AsrProviderType::all();
+        assert!(providers.iter().any(|provider| provider.is_remote()));
+        assert!(providers.iter().any(|provider| !provider.is_remote()));
+        for provider in providers {
+            assert_eq!(hint_for(provider, &on), expected, "{provider:?} on");
+            assert_eq!(
+                hint_for(provider, &older_file),
+                expected,
+                "{provider:?} older file"
+            );
+            if provider.is_remote() {
+                assert_eq!(hint_for(provider, &off), None, "{provider:?} off");
+            } else {
+                assert_eq!(
+                    hint_for(provider, &off),
+                    expected,
+                    "{provider:?} local, off"
+                );
+            }
+        }
+    }
+
+    /// Every dictation request is built through the gated builder, so no
+    /// route can attach saved words for a cloud provider the switch refuses.
+    #[test]
+    fn every_dictation_request_builds_its_hint_through_the_cloud_switch() {
+        for (file, source) in [
+            ("dictation_session.rs", include_str!("dictation_session.rs")),
+            (
+                "dictation_reprocess.rs",
+                include_str!("dictation_reprocess.rs"),
+            ),
+            (
+                "dictation_checkpoint.rs",
+                include_str!("dictation_checkpoint.rs"),
+            ),
+            (
+                "dictation_e2e_harness.rs",
+                include_str!("dictation_e2e_harness.rs"),
+            ),
+        ] {
+            assert!(
+                source.contains("build_vocabulary_hint_for_provider("),
+                "{file} must use build_vocabulary_hint_for_provider"
+            );
+            assert!(
+                !source.contains("build_vocabulary_hint("),
+                "{file} builds a hint without the cloud switch"
+            );
+        }
     }
 }
