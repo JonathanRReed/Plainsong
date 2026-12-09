@@ -225,6 +225,8 @@ describe("text as it is used", () => {
       [...text.matchAll(/(?<![\w-])((?:placeholder:)?)text-(foreground|card-foreground|muted-foreground|rust|destructive|gold-text|current)\/(\d+)/g)]
         // The separator dot between facts is decoration, not words.
         .filter(([, , name, alpha]) => !(name === "muted-foreground" && alpha === "40"))
+        // The empty state's picture is not words: Vellum draws it at 3.39:1 or more.
+        .filter(([, , , alpha]) => !(file.endsWith("empty-state.tsx") && alpha === "70"))
         .filter(([, prefix, name, alpha]) => {
           if (name === "current") return true;
           const token = textInk(name);
@@ -317,10 +319,12 @@ describe("control boundaries", () => {
     expect(pale).toEqual([]);
   });
 
-  it("tints native checkboxes with the theme's gold, not the system blue", () => {
+  it("tints Bole's native checkboxes gold and leaves Vellum's to the system", () => {
+    // Vellum's gold is 1.95:1 to 2.49:1 on its surfaces, under the 3:1 a checked box needs.
     expect(css).toMatch(
-      /input\[type="checkbox"\],\s*input\[type="radio"\] \{\s*accent-color: var\(--color-gold\);/,
+      /\.dark input\[type="checkbox"\],\s*\.dark input\[type="radio"\] \{\s*accent-color: var\(--color-gold\);/,
     );
+    expect(css.match(/accent-color:/g)).toHaveLength(1);
   });
 
   it("edges an on switch at 3:1 on Vellum", () => {
@@ -338,10 +342,13 @@ describe("control boundaries", () => {
 describe("one metallic mark per view", () => {
   const files = sourceFiles("src");
 
-  it("keeps the leaf gradient to the wordmark and the transcript versal", () => {
-    // State diamonds repeat all over a view, so they are flat gold.
+  it("keeps Bole's leaf gradient to the wordmark and the transcript versal", () => {
+    // State diamonds repeat all over a view, so Bole's are flat gold.
+    // Vellum's keep their gradient.
     const rules = [...css.matchAll(/\n\s*\.([\w-]+)[^{}]*\{[^}]*var\(--gold-leaf\)/g)].map((m) => m[1]);
-    expect(rules).toEqual(["gilt-text"]);
+    expect(rules).toEqual(["neume-lit", "gilt-text"]);
+    // :where keeps the forced-colors rule below in charge.
+    expect(css).toMatch(/:where\(\.dark\) \.neume-lit \{\s*background: var\(--brand-warm\);\s*\}/);
     expect(files.filter((file) => !file.endsWith(".css") && read(file).includes("var(--gold-leaf)")))
       .toEqual(["src/components/transcript-viewer.tsx"]);
     expect(
@@ -351,11 +358,61 @@ describe("one metallic mark per view", () => {
     ).toEqual(["src/components/sidebar.tsx"]);
   });
 
-  it("sets headings in ink", () => {
+  it("sets Bole's headings in ink", () => {
     const gold = literals()
       .filter(({ text }) => /\b(section-heading|font-serif)\b/.test(text) && /\btext-gold/.test(text))
+      .filter(({ text }) => !/\bdark:text-foreground\b/.test(text))
       .map(({ file, text }) => `${file}: ${text}`);
     expect(gold).toEqual([]);
+  });
+});
+
+describe("Vellum keeps its values", () => {
+  it("pins the light tokens", () => {
+    expect(themes.light).toMatchObject({
+      background: "oklch(94% 0.014 85)",
+      foreground: "oklch(21% 0.021 78)",
+      card: "oklch(96.5% 0.018 88)",
+      popover: "oklch(97% 0.016 88)",
+      primary: "oklch(72% 0.121 78)",
+      "primary-foreground": "oklch(22% 0.03 70)",
+      secondary: "oklch(90% 0.022 84)",
+      muted: "oklch(91% 0.02 84)",
+      "muted-foreground": "oklch(40% 0.022 76)",
+      accent: "oklch(89% 0.03 82)",
+      destructive: "oklch(52% 0.16 33)",
+      border: "oklch(80% 0.024 82)",
+      input: "oklch(83% 0.022 82)",
+      // Darkened from 66% for 3:1.
+      ring: "oklch(58% 0.13 72)",
+      "sidebar-ring": "oklch(58% 0.13 72)",
+      "brand-warm": "oklch(70% 0.122 78)",
+      "brand-warm-text": "oklch(48% 0.13 70)",
+      "brand-rust": "oklch(48% 0.16 33)",
+      sidebar: "oklch(96% 0.019 88)",
+      bole: "oklch(40% 0.07 58)",
+    });
+  });
+
+  it("keeps the destructive hover at 15%, where the label still reads", () => {
+    render(<Button variant="destructive">Delete</Button>);
+    expect(screen.getByRole("button")).toHaveClass("bg-rust/10", "hover:bg-rust/15");
+    const { background } = themes.light;
+    const rust = themes.light["brand-rust"];
+    expect(wcag(rust, over(rust, background, 0.15))).toBeGreaterThanOrEqual(4.5);
+    expect(wcag(rust, over(rust, background, 0.2))).toBeLessThan(4.5);
+  });
+
+  it.each([
+    ["src/components/ui/empty-state.tsx", "text-muted-foreground/70 dark:text-muted-foreground", 1],
+    ["src/components/sidebar.tsx", "text-muted-foreground/80 dark:text-muted-foreground", 3],
+    ["src/components/views/meetings/document-field.tsx", "placeholder:text-muted-foreground/80 dark:placeholder:text-muted-foreground", 1],
+    ["src/components/views/recordings-view.tsx", "placeholder:text-muted-foreground/80 dark:placeholder:text-muted-foreground", 1],
+    ["src/components/views/recordings-view.tsx", "section-heading text-gold-text dark:text-foreground", 1],
+    ["src/components/onboarding/microphone-step.tsx", "text-gold-text dark:text-foreground", 1],
+    ["src/components/views/dictation-view.tsx", "bg-gold/25 text-foreground dark:bg-gold/20", 1],
+  ])("keeps the original light look in %s: %s", (file, classes, count) => {
+    expect(read(file).split(classes).length - 1).toBe(count);
   });
 });
 

@@ -316,8 +316,8 @@
   [role="combobox"] {
     border-color: var(--control-edge);
   }
-  input[type="checkbox"],
-  input[type="radio"] {
+  .dark input[type="checkbox"],
+  .dark input[type="radio"] {
     accent-color: var(--color-gold);
   }
   body {
@@ -513,8 +513,11 @@
     border-radius: 1px;
   }
   .neume-lit {
-    background: var(--brand-warm);
+    background: var(--gold-leaf);
     box-shadow: 0 0 0 0.5px color-mix(in oklab, var(--bole) 60%, transparent);
+  }
+  :where(.dark) .neume-lit {
+    background: var(--brand-warm);
   }
   .neume-hollow {
     background: transparent;

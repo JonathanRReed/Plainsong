@@ -6324,7 +6324,7 @@ export function DictationView() {
                           run.matched ? (
                             <mark
                               key={runIndex}
-                              className="rounded-sm bg-gold/20 text-foreground"
+                              className="rounded-sm bg-gold/25 text-foreground dark:bg-gold/20"
                             >
                               {run.text}
                             </mark>

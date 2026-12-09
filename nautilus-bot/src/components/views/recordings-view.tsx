@@ -9496,14 +9496,14 @@ export function RecordingsView() {
                       aria-label="Live meeting notes"
                       placeholder="Decisions, names, risks, and next steps as the conversation moves."
                       rows={8}
-                      className="w-full resize-none rounded-md border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+                      className="w-full resize-none rounded-md border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground/80 dark:placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
                     />
                   </div>
                   <div>
                     {/* The label and caption come from the stream itself, so
                         they say how far behind the preview actually is. Nothing
                         here may read as a live caption. */}
-                    <p className="section-heading">{previewDelay.label}</p>
+                    <p className="section-heading text-gold-text dark:text-foreground">{previewDelay.label}</p>
                     <p className="mb-2 mt-2 text-sm text-muted-foreground">
                       {previewDelay.caption}
                     </p>
