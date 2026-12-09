@@ -78,6 +78,9 @@ All notable changes to Plainsong are documented in this file.
   link always opens the consent sheet. A second launch during startup no
   longer opens two windows. Retrying a failed update stages it again.
 
+- Updated openssl, serde_json, quinn and url to versions that fix published
+  security advisories.
+
 ## [0.9.0-beta.7] - 2026-11-01
 
 - The dictation HUD releases its waveform canvas when idle in minimal mode.
