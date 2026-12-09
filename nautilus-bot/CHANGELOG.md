@@ -4,6 +4,8 @@ All notable changes to Plainsong are documented in this file.
 
 ## Unreleased
 
+## [0.9.0-beta.8] - 2026-12-09
+
 - The dictation pill finishes the job where you are. When your words did not
   land it offers Paste here and Copy, and names your paste-last shortcut. While
   you speak it says which app it is listening for, and "Can't hear you" with

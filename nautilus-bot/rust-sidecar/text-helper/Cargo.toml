@@ -12,7 +12,7 @@
 # (Apple clang has none, and Metal does the work).
 [package]
 name = "plainsong-text-helper"
-version = "0.9.0-beta.7"
+version = "0.9.0-beta.8"
 edition = "2021"
 rust-version = "1.89"
 license = "MIT"

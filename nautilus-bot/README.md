@@ -4,7 +4,7 @@
 
 - **Website:** https://plainsong.jonathanrreed.com
 - **Project repository:** https://github.com/JonathanRReed/Plainsong
-- **Release target:** `0.9.0-beta.7` source candidate. Publication and package qualification need separate receipts.
+- **Release target:** `0.9.0-beta.8` source candidate. Publication and package qualification need separate receipts.
 
 This directory contains the Plainsong desktop app: the Electron main process,
 the React/TypeScript renderer, and the Rust transcription sidecar.
@@ -104,7 +104,7 @@ clean-install, updater-journey, and soak evidence remain in the aggregate
 release audit. A missing credential or failed artifact trust check stops the
 workflow before any release asset reaches GitHub.
 
-The source version is `0.9.0-beta.7`, with dictation and meetings as its two
+The source version is `0.9.0-beta.8`, with dictation and meetings as its two
 product pillars. Source checks do not establish publication, installation,
 permissions, insertion, capture or updater behavior. Those require receipts
 for the exact delivered package. See [LAUNCH.md](../LAUNCH.md),
