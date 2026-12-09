@@ -290,9 +290,9 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
 
     void bootstrap();
 
-    void listen<[AsrProviderType, number]>("asr-download-progress", (event) => {
-      const [providerType, progress] = event.payload;
-      setDownloadProgress((prev) => ({ ...prev, [providerType]: progress }));
+    void listen<[AsrProviderType, number, string]>("asr-download-progress", (event) => {
+      const [providerType, progress, modelId] = event.payload;
+      setDownloadProgress((prev) => ({ ...prev, [`${providerType}:${modelId}`]: progress }));
     })
       .then((unlisten) => {
         if (disposed) {
@@ -559,9 +559,10 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
     }
   };
 
-  const handleDownload = async (providerType: AsrProviderType) => {
+  const handleDownload = async (providerType: AsrProviderType, modelId: string) => {
+    const progressKey = `${providerType}:${modelId}`;
     setIsLoading(true);
-    setDownloadProgress((prev) => ({ ...prev, [providerType]: 0 }));
+    setDownloadProgress((prev) => ({ ...prev, [progressKey]: 0 }));
     setProviderErrors((prev) => {
       const next = { ...prev };
       delete next[providerType];
@@ -583,7 +584,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
       // Clear progress on completion (success or failure)
       setDownloadProgress((prev) => {
         const next = { ...prev };
-        delete next[providerType];
+        delete next[progressKey];
         return next;
       });
       setIsLoading(false);
@@ -692,7 +693,8 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
 
   const getDownloadStatusBadge = (provider: AsrProviderInfo) => {
     const normalizedStatus = normalizeDownloadStatus(provider.downloadStatus);
-    const activeProgress = downloadProgress[provider.providerType];
+    const activeProgress =
+      downloadProgress[`${provider.providerType}:${provider.selectedModelId}`];
 
     // Determine if this is a large download (>500 MiB) to show a wider bar.
     const cap = getAsrModelCapabilityFor(provider, provider.selectedModelId);
@@ -1630,7 +1632,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
                   isNotDownloaded(provider.downloadStatus) ? (
                     <Button
                       size="sm"
-                      onClick={() => handleDownload(provider.providerType)}
+                      onClick={() => handleDownload(provider.providerType, provider.selectedModelId)}
                       disabled={isLoading}
                     >
                       <Download className="h-4 w-4 mr-2" />

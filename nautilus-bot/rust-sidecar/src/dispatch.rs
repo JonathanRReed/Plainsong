@@ -2690,7 +2690,7 @@ pub async fn dispatch_command(
                 reported.report(progress);
                 handle_clone.emit_event(
                     "asr-download-progress",
-                    serde_json::json!([provider_type, progress]),
+                    serde_json::json!([provider_type, progress, reported.model_id()]),
                 );
             });
             let result = state

@@ -259,10 +259,15 @@ type InFlightDownloads = Arc<std::sync::Mutex<Vec<InFlightDownload>>>;
 /// this is dropped.
 pub struct ActiveDownload {
     token: u64,
+    model_id: String,
     downloads: InFlightDownloads,
 }
 
 impl ActiveDownload {
+    pub fn model_id(&self) -> &str {
+        &self.model_id
+    }
+
     pub fn report(&self, percent: f32) {
         let mut downloads = self
             .downloads
@@ -1831,11 +1836,12 @@ impl AsrManager {
             .push(InFlightDownload {
                 token,
                 provider_type,
-                model_id,
+                model_id: model_id.clone(),
                 percent: 0.0,
             });
         ActiveDownload {
             token,
+            model_id,
             downloads: Arc::clone(&self.in_flight_downloads),
         }
     }
@@ -3324,6 +3330,11 @@ mod tests {
         };
 
         let download = manager.begin_download(AsrProviderType::Whisper, None).await;
+        // Progress events name the model, so another model's card ignores them.
+        assert_eq!(
+            download.model_id(),
+            manager.provider_model_id(AsrProviderType::Whisper).await
+        );
         download.report(40.0);
         assert_eq!(
             whisper_status().await,

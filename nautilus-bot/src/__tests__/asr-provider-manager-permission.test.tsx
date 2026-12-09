@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AsrProviderManager } from "@/components/asr-provider-manager";
@@ -10,11 +10,12 @@ const mocks = vi.hoisted(() => ({
   updateSettings: vi.fn(),
   getPermissionDiagnostics: vi.fn(),
   requestAppleSpeechPermission: vi.fn(),
+  listen: vi.fn(async (_event: string, _handler: (event: unknown) => void) => () => {}),
 }));
 
 vi.mock("@/lib/electron", () => ({
   invoke: (...args: unknown[]) => mocks.invoke(...args),
-  listen: vi.fn(async () => () => {}),
+  listen: (event: string, handler: (event: unknown) => void) => mocks.listen(event, handler),
 }));
 
 vi.mock("@/lib/backend/asr", () => ({
@@ -193,5 +194,56 @@ describe("AsrProviderManager model download", () => {
 
     expect(await screen.findByText(/couldn't reach the download server/i)).toBeInTheDocument();
     expect(screen.queryByText(/sending request/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("AsrProviderManager download progress", () => {
+  it("shows a download's progress only on the model being downloaded", async () => {
+    let selectedModelId = "base.en";
+    const whisper = () => ({
+      providerType: "whisper", name: "Whisper", description: "Local",
+      isAvailable: false, inferenceEnabled: true, selectedModelId,
+      modelOptions: [
+        { id: "base.en", label: "Whisper Base (English)" },
+        { id: "small", label: "Whisper Small" },
+      ],
+      downloadStatus: "not_downloaded", platformReadiness: null,
+      runtimeStatus: "missing_model", runtimeMessage: null,
+      runtimeDetails: { setupAction: null }, engineDiagnostics: null,
+      modelInfo: { name: selectedModelId, sizeMb: 142, languages: ["en"] },
+    });
+    mocks.getSettings.mockResolvedValue(appleSettings);
+    mocks.getPermissionDiagnostics.mockResolvedValue({ notes: [] });
+    mocks.getInventory.mockImplementation(async () => [whisper()]);
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "download_asr_models") return new Promise(() => {});
+      if (command === "get_asr_providers") return [whisper()];
+      return command === "list_asr_benchmarks" ? [] : null;
+    });
+    mocks.listen.mockClear();
+    render(<AsrProviderManager />);
+    fireEvent.click(await screen.findByText("Repair speech models"));
+    fireEvent.click(await screen.findByRole("button", { name: /^download/i }));
+    const progress = mocks.listen.mock.calls.find(
+      ([event]) => event === "asr-download-progress",
+    )![1];
+    // Reloads the model list, which is how a changed model reaches the card.
+    const show = async (modelId: string) => {
+      selectedModelId = modelId;
+      fireEvent.click(screen.getByRole("button", { name: "Repair" }));
+      await screen.findByText(modelId);
+    };
+
+    act(() => progress({ payload: ["whisper", 40, "base.en"] }));
+    expect(screen.getByText("40%")).toBeInTheDocument();
+
+    await show("small");
+    expect(screen.queryByText("40%")).not.toBeInTheDocument();
+    expect(screen.getByText("Download Required")).toBeInTheDocument();
+    act(() => progress({ payload: ["whisper", 41, "base.en"] }));
+    expect(screen.queryByText("41%")).not.toBeInTheDocument();
+
+    await show("base.en");
+    expect(screen.getByText("41%")).toBeInTheDocument();
   });
 });
