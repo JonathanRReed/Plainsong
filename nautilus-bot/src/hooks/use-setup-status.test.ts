@@ -129,7 +129,7 @@ describe("buildSnapshot", () => {
     expect(probe.credentialPresent).toBeNull();
     expect(snapshot.meetingNotesRoute).toEqual({
       state: "unconfigured",
-      reason: "cloud AI is turned off, so OpenAI cannot write them.",
+      reason: "Cloud AI is turned off, so OpenAI cannot write them.",
     });
   });
 

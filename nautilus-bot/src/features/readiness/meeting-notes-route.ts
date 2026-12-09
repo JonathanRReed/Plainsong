@@ -91,7 +91,7 @@ export function resolveMeetingNotesRoute(
     if (!facts.remoteProcessingEnabled) {
       return {
         state: "unconfigured",
-        reason: "cloud AI is turned off, so ChatGPT cannot write them.",
+        reason: "Cloud AI is turned off, so ChatGPT cannot write them.",
       };
     }
     switch (facts.accountRoute) {
@@ -100,12 +100,12 @@ export function resolveMeetingNotesRoute(
       case "connect":
         return {
           state: "unconfigured",
-          reason: "connect a ChatGPT account with access to plan models.",
+          reason: "Connect a ChatGPT account with access to plan models.",
         };
       case "choose_model":
         return {
           state: "unconfigured",
-          reason: "choose an available ChatGPT model in Models.",
+          reason: "Choose an available ChatGPT model in Models.",
         };
       default:
         return {
@@ -119,7 +119,7 @@ export function resolveMeetingNotesRoute(
     if (!facts.remoteProcessingEnabled) {
       return {
         state: "unconfigured",
-        reason: `cloud AI is turned off, so ${describeAnalysisDestination(
+        reason: `Cloud AI is turned off, so ${describeAnalysisDestination(
           provider,
         )} cannot write them.`,
       };
@@ -127,7 +127,7 @@ export function resolveMeetingNotesRoute(
     if (facts.credentialPresent === false) {
       return {
         state: "unconfigured",
-        reason: `no API key is stored for ${describeAnalysisDestination(
+        reason: `No API key is stored for ${describeAnalysisDestination(
           provider,
         )}.`,
       };
@@ -155,12 +155,12 @@ export function resolveMeetingNotesRoute(
   }
 
   if (provider === "native_text") {
-    if (facts.localRuntimeReady === false) return { state: "unconfigured", reason: "the built-in text model isn't available in this version of Plainsong." };
+    if (facts.localRuntimeReady === false) return { state: "unconfigured", reason: "The built-in text model isn't available in this version of Plainsong." };
     if (facts.localRuntimeReady === null || facts.localModelReady === null) return { state: "unknown", reason: "Plainsong could not confirm the built-in text model." };
-    if (!facts.localModelReady) return { state: "unconfigured", reason: "download the built-in text model in Models." };
+    if (!facts.localModelReady) return { state: "unconfigured", reason: "Download the built-in text model in Models." };
     const execution = localExecutionAssessment(facts);
     if (execution.state !== "ready") return execution;
-    if (facts.nativeMemoryReady === false) return { state: "unconfigured", reason: "there isn't enough free memory for the built-in text model right now. Close apps you aren't using or try again later." };
+    if (facts.nativeMemoryReady === false) return { state: "unconfigured", reason: "There isn't enough free memory for the built-in text model right now. Close apps you aren't using or try again later." };
     if (facts.nativeMemoryReady === undefined) return { state: "unknown", reason: "Plainsong could not confirm there is enough free memory for the built-in text model." };
     return READY;
   }
