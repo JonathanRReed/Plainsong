@@ -2277,7 +2277,7 @@ export function DictationPopup() {
               ? handleShowDetails()
               : cycleDisplayMode())
           }
-          title={displayedCancelError ?? pill.detail ?? "Double-click for details"}
+          title={displayedCancelError ?? (silent ? listeningName : null) ?? pill.detail ?? "Double-click for details"}
           style={{ width: pillSize.width, height: pillSize.height, zoom: pillScale }}
           className={cn(
             "flex shrink-0 items-center rounded-full border bg-popover shadow-[0_4px_14px_hsl(34_26%_4%/0.3)] transition-smooth",
@@ -2305,7 +2305,8 @@ export function DictationPopup() {
               <div
                 className={cn(
                   "flex h-4 shrink-0 items-center justify-center overflow-hidden",
-                  asideLabel ? "w-8" : "w-16",
+                  // A silent trace is flat, so the words take its room.
+                  asideLabel || silent ? "w-8" : "w-16",
                 )}
               >
                 {trace}
@@ -2779,9 +2780,6 @@ export function DictationPopup() {
               {compact && pillShowsActions && (
                 <div className="mt-2 flex flex-wrap gap-1.5">{cardRecoveryActions}</div>
               )}
-              {pillActionFeedback && (
-                <p role="status" className="mt-2 text-xs text-muted-foreground">{pillActionFeedback}</p>
-              )}
               {!compact && (
                 <div className="mt-3">
                   <div className="flex flex-wrap gap-1.5">
@@ -2838,6 +2836,9 @@ export function DictationPopup() {
                     />
                   </div>
                 </div>
+              )}
+              {pillActionFeedback && (
+                <p role="status" className="mt-2 text-xs text-muted-foreground">{pillActionFeedback}</p>
               )}
               {!compact && actionFeedback && (
                 <p className="mt-2 text-xs text-muted-foreground">{actionFeedback}</p>

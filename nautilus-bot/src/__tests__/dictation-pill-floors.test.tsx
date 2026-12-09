@@ -163,6 +163,12 @@ function expectContentFits(card: HTMLElement) {
     let stacked = 0;
     for (const line of lines) {
       const clamp = clampLines(line);
+      // Chromium draws the label a few pixels wider than the advance widths
+      // add up to, so a one-line state label needs headroom or it truncates.
+      if (line === lines[0] && clamp === 1) {
+        expect(textEm(line.textContent!) * fontPx(line, card), `"${line.textContent}" headroom`)
+          .toBeLessThanOrEqual(slot - 6);
+      }
       const needed = wrappedLines(line.textContent!, fontPx(line, card), slot);
       expect(needed, `"${line.textContent}" in ${slot}px`).toBeLessThanOrEqual(clamp);
       stacked += needed * lineHeight(line, card);

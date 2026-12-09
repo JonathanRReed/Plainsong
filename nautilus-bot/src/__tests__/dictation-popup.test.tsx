@@ -2742,7 +2742,10 @@ describe("DictationPopup", () => {
         await act(async () => {
           fireEvent.click(await screen.findByRole("button", { name: "Copy" }));
         });
-        expect(screen.getByText("Copied", { selector: "p" })).toBeInTheDocument();
+        // The answer sits under the buttons, where the user is looking.
+        expect(screen.getByRole("button", { name: "Copy" }).compareDocumentPosition(
+          screen.getByText("Copied", { selector: "p" }),
+        )).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
         await act(async () => {
           fireEvent.click(screen.getByRole("button", { name: "Paste here" }));
         });
