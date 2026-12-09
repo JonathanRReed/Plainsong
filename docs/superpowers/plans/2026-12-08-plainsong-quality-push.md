@@ -198,10 +198,10 @@ themes. It found 13 defects no test saw; all but copy nits are fixed.
 
 Review rounds:
 
-| Reviewer | Round 4 | Round 5 |
-| --- | --- | --- |
-| Claude Opus 5.5 | 8/10 | 8/10 |
-| GPT 6.2 Sol | 5/10 | 5/10 |
+| Reviewer | Round 4 | Round 5 | Round 6 |
+| --- | --- | --- | --- |
+| Claude Opus 5.5 | 8/10 | 8/10 | 9/10 |
+| GPT 6.2 Sol | 5/10 | 5/10 | 6/10 |
 
 Every round 4 finding is fixed. Round 5 findings fixed: the Undo checkpoint
 race, undo under a cancelled request, the session lock held over the checkpoint
@@ -210,12 +210,26 @@ audio held by hover, cards closing under the pointer, a call's consent request
 replaced, Home hiding refresh failures, light-theme changes with no measured
 reason.
 
+Round 6 was a narrow pass over the round 5 fixes. GPT held the merge on two
+items left open until then; both are fixed since (`ddae45de`): a dictation
+started from a link waits for a cold pill to load before the microphone opens,
+and a chosen export file is reserved with create-new so a late-arriving file is
+never replaced.
+
+Final checks at `617effde`: Vitest 4,475 of 4,475; Rust 3,728 pass with the
+one local-only failure; clippy 17 locally (unchanged, clean in CI); 0
+advisories; all 6 non-shipped feature combinations compile. CI passed,
+including "Package and verify (macOS)" on the branch, and the unsigned test
+build succeeded.
+
 Left open knowingly:
 
-- A link can start the microphone a moment before its "Recording from a link"
-  notice paints (the pill itself shows at once).
-- An export can replace a file that a sync client creates in the milliseconds
-  between the existence check and the write.
+- A call's consent request that arrives during a cold start wins over a later
+  navigation (for example to Settings), which is dropped.
+- Switching a held result card between full and compact restarts its
+  countdown; a pointer that does not move again does not hold it.
+- The confirmation before "Restart Anyway" does not notice if the capture it
+  asked about ended and another began before the click.
 - Hands-free reopen and its 2 second device check still run under the audio
   lock. Core Audio can change the device format during the open, so a safe fix
   needs capture ownership reworked.
