@@ -3014,6 +3014,17 @@ describe("DictationPopup", () => {
         ]);
       });
 
+      it("closes a held Undo when the sidecar reaches its limit", async () => {
+        asMinimalPill();
+        await act(async () => { render(<DictationPopup />); });
+        await discarded(89);
+        const card = () => document.querySelector("[data-hud-card]") as HTMLElement;
+        await act(async () => { fireEvent.mouseEnter(card()); });
+        await send({ phase: "idle", sessionId: 89, stopReason: "discard" });
+        expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+        expect(popupMocks.invoke).not.toHaveBeenCalledWith("undo_discarded_dictation", expect.anything());
+      });
+
       it("offers Undo in the full card too", async () => {
         const calls: Array<[string, unknown]> = [];
         const originalInvoke = popupMocks.invoke.getMockImplementation()!;

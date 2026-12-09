@@ -15,8 +15,8 @@
 //! session: the same checkpoint, transcription, history, retention and focus
 //! check a dictation always gets. The one difference is that a refused insert
 //! does not fall back to the clipboard. The pill closing (5 seconds, longer
-//! while the pointer rests on it), a new dictation, or the process ending
-//! drops the hold for good.
+//! while the pointer rests on it, never past 30 seconds from the discard), a
+//! new dictation, or the process ending drops the hold for good.
 
 use super::*;
 
@@ -25,6 +25,13 @@ pub(crate) const DISCARD_STOP_REASON: &str = "discard";
 /// The stop reason of the stop path an undo runs.
 pub(crate) const UNDO_STOP_REASON: &str = "undo";
 pub(crate) const DICTATION_DISCARD_UNDO_MS: u64 = 5_000;
+/// The longest a discarded dictation stays restorable, however long the pill
+/// is held.
+const DICTATION_DISCARD_MAX_HOLD_MS: u64 = 30_000;
+/// A shorter limit for the stop harness, whose tests run one per process.
+#[cfg(test)]
+pub(crate) static TEST_DISCARD_MAX_HOLD_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(DICTATION_DISCARD_MAX_HOLD_MS);
 const UNDO_UNAVAILABLE: &str = "This dictation can no longer be restored.";
 
 /// How a capture ended, so an undo warns as the stop path would have.
@@ -82,6 +89,65 @@ impl std::fmt::Debug for DiscardedDictation {
     }
 }
 
+fn discard_max_hold() -> std::time::Duration {
+    #[cfg(not(test))]
+    let ms = DICTATION_DISCARD_MAX_HOLD_MS;
+    #[cfg(test)]
+    let ms = TEST_DISCARD_MAX_HOLD_MS.load(std::sync::atomic::Ordering::SeqCst);
+    std::time::Duration::from_millis(ms)
+}
+
+/// At the limit, drop the held audio and close a pill still offering Undo,
+/// held or not.
+fn schedule_discard_hold_limit(
+    state: &AppState,
+    handle: &crate::sidecar_handle::SidecarHandle,
+    session_id: u64,
+    discarded_at: tokio::time::Instant,
+) {
+    let overlay_state = Arc::clone(&state.dictation_overlay_state);
+    let session_tracker = Arc::clone(&state.dictation_session_tracker);
+    let handle = handle.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep_until(discarded_at + discard_max_hold()).await;
+        // Held until the pill is closed, so an undo or a new dictation cannot
+        // slip in between and have its pill hidden.
+        let mut tracker = session_tracker.lock().await;
+        if tracker
+            .discard_hold
+            .as_ref()
+            .is_none_or(|held| held.session_id != session_id)
+        {
+            return;
+        }
+        tracker.discard_hold = None;
+        let closed = overlay_state
+            .lock()
+            .map(|mut overlay| {
+                let open = discard_undo_open(&overlay, session_id);
+                if open {
+                    *overlay = DictationOverlayState {
+                        idle_reset_epoch: overlay.idle_reset_epoch.wrapping_add(1),
+                        ..DictationOverlayState::default()
+                    };
+                }
+                open
+            })
+            .unwrap_or(false);
+        if closed {
+            handle.emit_event(
+                "dictation-state-changed",
+                serde_json::json!({
+                    "phase": "idle",
+                    "sessionId": session_id,
+                    "stopReason": DISCARD_STOP_REASON,
+                }),
+            );
+            handle.window_command("hide-dictation-overlay", &serde_json::Value::Null);
+        }
+    });
+}
+
 /// Whether the pill still offers Undo for `session_id`.
 pub(crate) fn discard_undo_open(overlay: &DictationOverlayState, session_id: u64) -> bool {
     overlay.session_id == Some(session_id)
@@ -128,6 +194,7 @@ pub(crate) async fn discard_dictation_for_sidecar(
     handle: &crate::sidecar_handle::SidecarHandle,
     session_id: u64,
 ) -> Result<serde_json::Value, String> {
+    let discarded_at = tokio::time::Instant::now();
     let (finishing_audio, insertion_mode, copy_to_clipboard) = {
         let mut tracker = state.dictation_session_tracker.lock().await;
         if tracker.committed_session_id == Some(session_id)
@@ -272,6 +339,7 @@ pub(crate) async fn discard_dictation_for_sidecar(
             DISCARD_STOP_REASON,
             DICTATION_DISCARD_UNDO_MS,
         );
+        schedule_discard_hold_limit(state, handle, session_id, discarded_at);
     } else {
         drop_discarded_dictation(&state.dictation_session_tracker, session_id).await;
         // Nothing to restore: the same outcome as an immediate cancel.

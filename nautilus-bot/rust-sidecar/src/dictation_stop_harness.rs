@@ -955,6 +955,128 @@ mod tests {
         assert!(next_launch_recovery(root.path()).is_none());
     }
 
+    const SHORT_HOLD_LIMIT_MS: u64 = 1_500;
+    const SHORT_HOLD_LIMIT_PASSED: Duration = Duration::from_millis(SHORT_HOLD_LIMIT_MS + 700);
+
+    fn shorten_discard_hold_limit() {
+        crate::dictation_discard::TEST_DISCARD_MAX_HOLD_MS
+            .store(SHORT_HOLD_LIMIT_MS, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    async fn holds_discarded_audio(harness: &Harness) -> bool {
+        harness
+            .state
+            .dictation_session_tracker
+            .lock()
+            .await
+            .discard_hold
+            .is_some()
+    }
+
+    async fn point_at_pill(harness: &Harness, session_id: u64) -> Result<(), String> {
+        harness
+            .command(
+                "hold_dictation_overlay_review",
+                serde_json::json!({ "sessionId": session_id }),
+            )
+            .await
+            .map(|_| ())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_discard_held_past_the_limit() {
+        let Some(mut harness) = Harness::start("not forever").await else {
+            return;
+        };
+        shorten_discard_hold_limit();
+        let session_id = harness.begin_session().await;
+        discard(&harness, session_id).await;
+        point_at_pill(&harness, session_id).await.expect("hold");
+        assert!(undo_on_offer(&harness, session_id).await);
+        tokio::time::sleep(SHORT_HOLD_LIMIT_PASSED).await;
+        assert!(
+            !holds_discarded_audio(&harness).await,
+            "a parked pointer does not keep the audio past the limit"
+        );
+        assert!(undo(&harness, session_id).await.is_err());
+        assert!(point_at_pill(&harness, session_id).await.is_err());
+        assert_eq!(harness.states(session_id).last().unwrap()["phase"], "idle");
+        assert!(harness
+            .events()
+            .iter()
+            .any(|(name, _)| name == "window:hide-dictation-overlay"));
+        assert_nothing_left(&harness).await;
+        assert_eq!(harness.transcriptions(), 0);
+    }
+
+    #[test]
+    fn a_held_discard_is_dropped_at_the_limit() {
+        let root = run_child("child_discard_held_past_the_limit");
+        assert!(next_launch_recovery(root.path()).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_hidden_held_discard_past_the_limit() {
+        let Some(harness) = Harness::start("not forever").await else {
+            return;
+        };
+        shorten_discard_hold_limit();
+        let session_id = harness.begin_session().await;
+        discard(&harness, session_id).await;
+        point_at_pill(&harness, session_id).await.expect("hold");
+        harness
+            .command("dismiss_dictation_overlay", serde_json::json!({}))
+            .await
+            .expect("dismiss");
+        tokio::time::sleep(SHORT_HOLD_LIMIT_PASSED).await;
+        assert!(!holds_discarded_audio(&harness).await);
+    }
+
+    #[test]
+    fn a_hidden_held_discard_is_dropped_at_the_limit() {
+        run_child("child_hidden_held_discard_past_the_limit");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_undo_still_running_at_the_limit() {
+        let Some(mut harness) = Harness::start("keep these words").await else {
+            return;
+        };
+        shorten_discard_hold_limit();
+        let session_id = harness.begin_session().await;
+        discard(&harness, session_id).await;
+        harness.hold_transcription();
+        let state = Arc::clone(&harness.state);
+        let handle = harness.handle.clone();
+        let restore = tokio::spawn(async move {
+            crate::dictation_discard::undo_discarded_dictation_for_sidecar(
+                &state, &handle, session_id,
+            )
+            .await
+        });
+        harness.transcription_entered().await;
+        tokio::time::sleep(SHORT_HOLD_LIMIT_PASSED).await;
+        assert!(
+            !harness
+                .events()
+                .iter()
+                .any(|(name, _)| name == "window:hide-dictation-overlay"),
+            "the limit leaves a running undo's pill alone"
+        );
+        harness.release_transcription();
+        let restored = restore.await.unwrap().expect("undo");
+        let text = restored["text"].as_str().expect("text").to_string();
+        assert_delivered_once(&harness, &text).await;
+    }
+
+    #[test]
+    fn the_limit_does_not_interrupt_a_running_undo() {
+        run_child("child_undo_still_running_at_the_limit");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "child process for the stop harness"]
     async fn child_discard_then_new_dictation() {
