@@ -192,7 +192,20 @@ fn replace_case_insensitive_all(
         return (haystack.to_string(), 0);
     }
 
-    let escaped = regex::escape(trimmed);
+    // Whole words only: "no" must not reach inside "nobody".
+    let edge = |ch: Option<char>| {
+        if ch.is_some_and(|ch| ch.is_alphanumeric() || ch == '_') {
+            r"\b"
+        } else {
+            ""
+        }
+    };
+    let escaped = format!(
+        "{}{}{}",
+        edge(trimmed.chars().next()),
+        regex::escape(trimmed),
+        edge(trimmed.chars().next_back())
+    );
     let Ok(re) = regex::RegexBuilder::new(&escaped)
         .case_insensitive(true)
         .build()
@@ -2045,6 +2058,24 @@ mod tests {
         .expect("replacement succeeds");
         assert_eq!(output, "launch plan review for the launch plan team");
         assert_eq!(applied, 2);
+    }
+
+    #[test]
+    fn phrase_replacement_and_deletion_match_whole_words_only() {
+        let (output, applied) =
+            apply_contextual_phrase_replacement("No, nobody came.", "no", "yes")
+                .expect("replacement succeeds");
+        assert_eq!(output, "yes, nobody came.");
+        assert_eq!(applied, 1);
+        assert!(apply_contextual_phrase_replacement("Nobody came.", "no", "yes").is_err());
+
+        let (output, applied) =
+            delete_phrase_from_context("Send it now, not later.", "no").unwrap_or_default();
+        assert_eq!((output.as_str(), applied), ("", 0));
+        let (output, applied) = delete_phrase_from_context("I said no to nobody.", "no")
+            .expect("delete phrase succeeds");
+        assert_eq!(output, "I said to nobody.");
+        assert_eq!(applied, 1);
     }
 
     #[test]

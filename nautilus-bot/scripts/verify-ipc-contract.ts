@@ -131,6 +131,8 @@ const intentionallyUnreachableSidecarCommands = new Set([
   // environment flag and is never accepted from an Electron renderer.
   "qa_smoke_test_cursor_insert",
   "record_automation_audit_event",
+  // Only the main process refreshes an opted-in monitor on input changes and resume.
+  "refresh_hands_free_input",
   "resume_recording",
   "start_recording",
   "stop_recording",

@@ -462,6 +462,10 @@ describe("DashboardView memory chat", () => {
     expect(requestReadinessDestination).toHaveBeenNthCalledWith(1, "models");
     expect(requestReadinessDestination).toHaveBeenNthCalledWith(2, "models");
     expect(requestOnboarding).not.toHaveBeenCalled();
+
+    // Setup is below the sidebar fold in a small window, so Home links to it.
+    fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));
+    expect(requestMainView).toHaveBeenCalledWith("setup");
   });
 
   it("routes microphone recovery only after the user clicks", () => {

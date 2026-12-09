@@ -91,8 +91,10 @@ describe("overlay size containment", () => {
     // upright against a side).
     for (const dock of ["bottom", "left", "right"] as const) {
       for (const scale of [0.85, 1, 1.15, 1.3]) {
-        const size = getPopupSize("minimal", "recording", null, null, { dock, scale });
-        expect(clampOverlaySize("dictation", size)).toEqual(size);
+        for (const actions of [false, true]) {
+          const size = getPopupSize("minimal", "done", null, null, { dock, scale, actions });
+          expect(clampOverlaySize("dictation", size)).toEqual(size);
+        }
       }
     }
 

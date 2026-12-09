@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import { describe, expect, it, vi } from "vitest";
 import { runExplicitUpdaterInstallFlow } from "../../electron/updater-install-flow";
 
@@ -115,6 +117,62 @@ describe("explicit updater install flow", () => {
     expect(flow.updater.autoInstallOnAppQuit).toBe(false);
     expect(flow.launchMacosRelauncher).not.toHaveBeenCalled();
     expect(flow.quitApp).not.toHaveBeenCalled();
+  });
+
+  it("re-arms macOS staging from the cached archive after a staging timeout", async () => {
+    const flow = macFlow();
+    let archiveCached = false;
+    let stagingAttempts = 0;
+    const fetchArchive = vi.fn();
+    flow.updater.downloadUpdate.mockImplementation(async () => {
+      if (!archiveCached) {
+        fetchArchive();
+        archiveCached = true;
+      }
+      flow.updater.emitUpdateDownloaded();
+      if (flow.updater.autoInstallOnAppQuit) stagingAttempts++;
+    });
+    flow.waitForMacosStaging.mockImplementation(async () => {
+      if (stagingAttempts < 2) throw new Error("staging timeout");
+    });
+
+    const main = readFileSync(process.env.PLAINSONG_TEST_MAIN_SOURCE ?? "electron/main.ts", "utf8");
+    const start = main.indexOf("async function installUpdateInElectron()");
+    const source = main.slice(start, main.indexOf("\n}", start) + 2);
+    const dependencies = {
+      app: { isPackaged: true, getPath: () => "/tmp/fixture" },
+      path: { resolve: () => "/tmp/fixture.app", join: () => "/tmp/fixture" },
+      process: { platform: "darwin", pid: 1 },
+      updateStatus: { status: "updateAvailable", info: { version: "99.0.0" } },
+      updateReadyToInstall: false,
+      activeMeetingRecordingId: null,
+      updaterInstallBlockedByActiveMeeting: () => false,
+      candidateIsMonotonic: () => true,
+      isMacAppUpdatable: async () => true,
+      autoUpdater: flow.updater,
+      runExplicitUpdaterInstallFlow: (options: FlowOptions) => runExplicitUpdaterInstallFlow({
+        ...options,
+        platform: "darwin",
+        waitForMacosStaging: flow.waitForMacosStaging,
+        launchMacosRelauncher: flow.launchMacosRelauncher,
+        quitApp: flow.quitApp,
+      }),
+      dictationSessionCanCancel: () => false,
+      dictationPhase: "idle",
+      flushRendererDraftsBeforeQuit: async () => true,
+      setUpdateStatus: vi.fn(),
+    };
+    const install = new Function(
+      ...Object.keys(dependencies),
+      `${stripTypeScriptTypes(source)}\nreturn installUpdateInElectron;`,
+    )(...Object.values(dependencies)) as () => Promise<void>;
+
+    await expect(install()).rejects.toThrow("staging timeout");
+    expect(flow.quitApp).not.toHaveBeenCalled();
+    await expect(install()).resolves.toBeUndefined();
+    expect(stagingAttempts).toBe(2);
+    expect(fetchArchive).toHaveBeenCalledOnce();
+    expect(flow.quitApp).toHaveBeenCalledOnce();
   });
 
   it("disarms install-on-quit and does not quit after relauncher handoff failure", async () => {

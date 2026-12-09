@@ -28,6 +28,15 @@ function setup(props: Partial<ComponentProps<typeof MoreModelsDrawer>> = {}) {
 }
 
 describe("speech model discovery", () => {
+  it("says a cloud service receives the audio and the saved dictionary words", () => {
+    setup();
+    expect(
+      screen.getByText(
+        /Your audio is uploaded to the service\. When you dictate, your saved dictionary words and one-word snippet triggers are sent with it \(Cohere takes audio only\)\./,
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("matches every search word across model names and facts without changing selection", () => {
     const { onSelect, onAction } = setup();
     fireEvent.change(screen.getByLabelText("Search speech models"), { target: { value: "  MULTILINGUAL   small " } });

@@ -298,7 +298,7 @@ export function DictationHistoryDialog({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="text-sm font-medium">Original dictation audio</p>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             Listen to what was recorded before correcting or processing it again.
           </p>
         </div>
@@ -405,7 +405,7 @@ export function DictationHistoryDialog({
                 <option key={option.value} value={option.value}>{option.label}</option>
               ))}
             </select>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               Choose a downloaded model for this retry. Your usual settings stay unchanged.
             </p>
           </div>
@@ -631,7 +631,7 @@ export function DictationHistoryDialog({
                 <div className="min-h-[180px] rounded-md bg-muted p-4">
                   <textarea
                     aria-label="Saved result"
-                    className="min-h-[180px] w-full resize-y bg-transparent text-sm outline-none"
+                    className="min-h-[180px] w-full resize-y rounded-sm bg-transparent text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     value={correctionText}
                     onChange={(event) =>
                       onCorrectionTextChange(event.target.value)
@@ -646,7 +646,7 @@ export function DictationHistoryDialog({
                 <SelectiveChangeReview key={recording?.id} original={reviewOriginal} current={correctionText}
                   originalLabel={historyDetails?.rawTranscript != null ? "Recognizer output" : "Original result"}
                   disabled={isSavingEdit || isReprocessing} onChange={onRestoreText ?? onCorrectionTextChange} />
-                {onSaveEdit && <p className="text-xs text-muted-foreground" role="status">
+                {onSaveEdit && <p className="text-[13px] text-muted-foreground" role="status">
                   {isSavingEdit ? "Saving changes…" : editDirty ? "Unsaved changes" : editStatus ?? "Saved"}
                 </p>}
                 {editError && <p role="alert" className="text-sm text-rust">{editError}</p>}

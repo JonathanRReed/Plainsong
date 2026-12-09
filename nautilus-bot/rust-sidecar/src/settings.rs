@@ -2269,6 +2269,10 @@ fn normalize_loaded_transcription_settings(transcription: &mut TranscriptionSett
         &transcription.meeting_model_id,
     );
     migrate_dead_whisper_meeting_slot(transcription);
+    // The second Inbox is gone from the database; see `Database::init_schema_v1`.
+    if transcription.dictation_project_id == "default" {
+        transcription.dictation_project_id = "inbox".to_string();
+    }
 
     let mut normalized_provider_models = HashMap::new();
     for (provider, model_id) in std::mem::take(&mut transcription.provider_model_ids) {
@@ -3995,6 +3999,16 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn dictation_destination_in_the_retired_second_inbox_moves_to_the_inbox() {
+        let mut transcription = TranscriptionSettings {
+            dictation_project_id: "default".to_string(),
+            ..Default::default()
+        };
+        normalize_loaded_transcription_settings(&mut transcription);
+        assert_eq!(transcription.dictation_project_id, "inbox");
     }
 
     #[test]

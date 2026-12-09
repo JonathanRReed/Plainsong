@@ -306,6 +306,11 @@ export function effectiveUpdaterChannel(
   return parsed?.prerelease[0] === "beta" ? "beta" : configuredChannel;
 }
 
+/** The channel this build checks whatever the setting says, or null. */
+export function pinnedUpdaterChannel(runningVersion: string): UpdateChannel | null {
+  return effectiveUpdaterChannel("stable", runningVersion) === "beta" ? "beta" : null;
+}
+
 function comparePrerelease(left: string[], right: string[]): number {
   if (left.length === 0 || right.length === 0) {
     return left.length === right.length ? 0 : left.length === 0 ? 1 : -1;

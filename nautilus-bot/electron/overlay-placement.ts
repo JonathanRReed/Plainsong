@@ -20,6 +20,8 @@ export type OverlayKind = "dictation" | "recording";
 export type OverlayPlacement = {
   bottom?: number;
   left?: number;
+  /** The window's width when it was dragged, so `left` keeps its centre. */
+  width?: number;
   displayMode?: string;
 };
 
@@ -59,8 +61,8 @@ export const OVERLAY_BASE_SIZE: Record<OverlayKind, OverlaySize> = {
  *
  * - dictation: `getPopupSize` (src/lib/dictation-popup-layout.ts) tops out at
  *   432x420, the full-mode done card. The pill size presets scale only the
- *   minimal pill, whose largest window (xlarge, docked upright) is 125x255,
- *   so they need no extra headroom.
+ *   minimal pill, whose largest windows (xlarge, with actions) are 562x83
+ *   along the bottom and 182x380 upright, so they need no extra headroom.
  * - recording: 470x650, the full notes editor in recording-popup.tsx.
  *
  * Clamping BELOW those would clip the card rather than contain an attack, and
@@ -158,6 +160,45 @@ export function resolveOverlayBounds(options: {
     workArea.x + workArea.width - width,
   );
   return { x, y, width, height };
+}
+
+/** The centre a resize aimed for, and where clamping left the window. */
+export type OverlayCentre = { centre: number; x: number; width: number };
+
+/**
+ * Resize the dictation HUD about its horizontal centre, bottom edge pinned and
+ * fully inside `workArea`. A window still where the last call put it reuses
+ * that call's centre, so a pill pushed in from the side of the screen goes
+ * back when it narrows.
+ */
+export function resolveCentredOverlayResize(options: {
+  workArea: OverlayWorkArea;
+  size: OverlaySize;
+  current: OverlayBounds;
+  remembered?: OverlayCentre | null;
+}): { bounds: OverlayBounds; remembered: OverlayCentre } {
+  const { workArea, size, current, remembered } = options;
+  const centre =
+    remembered && remembered.x === current.x && remembered.width === current.width
+      ? remembered.centre
+      : current.x + current.width / 2;
+  const bounds = resolveOverlayBounds({
+    workArea,
+    size,
+    anchor: { bottom: current.y + current.height, left: centre - size.width / 2 },
+  });
+  return { bounds, remembered: { centre, x: bounds.x, width: bounds.width } };
+}
+
+/** A dragged anchor, shifted so a window of `width` keeps the dropped centre. */
+export function recentreSavedOverlayAnchor(
+  anchor: { bottom: number; left: number },
+  savedWidth: number | undefined,
+  width: number,
+): { bottom: number; left: number } {
+  return typeof savedWidth === "number" && Number.isFinite(savedWidth)
+    ? { bottom: anchor.bottom, left: anchor.left + (savedWidth - width) / 2 }
+    : anchor;
 }
 
 /**

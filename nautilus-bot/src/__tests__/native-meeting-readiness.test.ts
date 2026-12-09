@@ -3,7 +3,7 @@ import { resolveMeetingNotesRoute } from "@/features/readiness/meeting-notes-rou
 const facts = { optedOut: false, provider: "native_text", remoteProcessingEnabled: false, localRuntimeReady: true, localModelReady: true, localModelId: "native", credentialPresent: null, localExecutionReady: true };
 describe("native meeting readiness", () => {
   it("does not require cloud permission or credentials", () => { expect(resolveMeetingNotesRoute({ ...facts, nativeMemoryReady: true }).state).toBe("ready"); });
-  it("requires a downloaded and verified model", () => { expect(resolveMeetingNotesRoute({ ...facts, localModelReady: false, nativeMemoryReady: true }).reason).toMatch(/download the built-in text model/); });
+  it("requires a downloaded and verified model", () => { expect(resolveMeetingNotesRoute({ ...facts, localModelReady: false, nativeMemoryReady: true }).reason).toMatch(/Download the built-in text model/); });
   it("separates insufficient RAM from missing files", () => { expect(resolveMeetingNotesRoute({ ...facts, nativeMemoryReady: false }).reason).toMatch(/enough free memory/); });
   it("keeps unknown memory readiness unknown", () => { expect(resolveMeetingNotesRoute(facts).state).toBe("unknown"); });
   it("preserves a persistent pause despite verified files and enough memory", () => {

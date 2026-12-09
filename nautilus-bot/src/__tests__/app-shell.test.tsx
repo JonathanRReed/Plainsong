@@ -1,4 +1,4 @@
-import { canLeaveMainView, consumePendingDictationHistoryRequest, queueDictationHistoryRequest, registerViewLeaveGuard } from "@/lib/navigation";
+import { canLeaveMainView, consumePendingDictationHistoryRequest, consumePendingMeetingStartRequest, queueDictationHistoryRequest, registerViewLeaveGuard } from "@/lib/navigation";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode, useEffect, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -316,6 +316,16 @@ describe("App shell", () => {
     });
   });
 
+  it("opens Meetings and parks the consent request from a meeting link", async () => {
+    consumePendingMeetingStartRequest();
+    setReadiness(readyMac({ completedAt: "2026-06-19T10:04:00Z" }));
+    render(<App />);
+    await screen.findByText("Mock dictation workspace");
+    act(() => electronMocks.listeners["meeting-start-requested"]({ payload: {} }));
+    await screen.findByText("Mock meetings workspace");
+    expect(consumePendingMeetingStartRequest()).toBe(true);
+  });
+
   it("keeps unsaved-work navigation guards registered while the window is hidden", async () => {
     workspaceGuard.enabled = true;
     setReadiness(readyMac({ completedAt: "2026-06-19T10:04:00Z" }));
@@ -383,6 +393,9 @@ describe("App shell", () => {
       name: "Dictation workspace",
     });
     expect(initialMain).toHaveAttribute("tabindex", "-1");
+    // The region takes focus for screen readers without framing the page.
+    expect(initialMain).toHaveClass("outline-none");
+    expect(initialMain.className).not.toMatch(/focus(-visible)?:(outline-\d|ring)/);
 
     fireEvent.keyDown(window, { key: "h", ctrlKey: true, shiftKey: true });
 
@@ -576,6 +589,20 @@ describe("App shell", () => {
       await screen.findByRole("status", { name: "Checking first-run setup" }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Mock dictation workspace")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["true", "w-[72px]"],
+    ["false", "w-72"],
+  ])("sizes the loading frame to the saved sidebar (collapsed: %s)", async (saved, width) => {
+    localStorage.setItem("plainsong.sidebarCollapsed", saved);
+    setReadiness({ settings: null, providers: [], permissions: null, loading: true });
+    electronMocks.invoke.mockImplementation(() => new Promise(() => {}));
+
+    render(<App />);
+
+    const frame = await screen.findByRole("status", { name: "Checking first-run setup" });
+    expect(frame.firstElementChild).toHaveClass(width);
   });
 
   it("opens fresh setup while readiness is pending and leaves the hidden workspace unloaded", async () => {

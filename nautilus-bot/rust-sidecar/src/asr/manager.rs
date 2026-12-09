@@ -245,7 +245,51 @@ const DISTIL_REQUIRED_FILES: [&str; 4] = [
     "preprocessor_config.json",
 ];
 /// Manages multiple ASR providers
+#[derive(Debug)]
+struct InFlightDownload {
+    token: u64,
+    provider_type: AsrProviderType,
+    model_id: String,
+    percent: f32,
+}
+
+type InFlightDownloads = Arc<std::sync::Mutex<Vec<InFlightDownload>>>;
+
+/// A speech model download that provider readiness reports as running until
+/// this is dropped.
+pub struct ActiveDownload {
+    token: u64,
+    model_id: String,
+    downloads: InFlightDownloads,
+}
+
+impl ActiveDownload {
+    pub fn model_id(&self) -> &str {
+        &self.model_id
+    }
+
+    pub fn report(&self, percent: f32) {
+        let mut downloads = self
+            .downloads
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(download) = downloads.iter_mut().find(|item| item.token == self.token) {
+            download.percent = percent;
+        }
+    }
+}
+
+impl Drop for ActiveDownload {
+    fn drop(&mut self) {
+        self.downloads
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .retain(|item| item.token != self.token);
+    }
+}
+
 pub struct AsrManager {
+    in_flight_downloads: InFlightDownloads,
     default_provider: RwLock<AsrProviderType>,
     selected_model_id: RwLock<String>,
     provider_model_ids: RwLock<HashMap<AsrProviderType, String>>,
@@ -336,6 +380,7 @@ impl AsrManager {
             .collect();
 
         Self {
+            in_flight_downloads: InFlightDownloads::default(),
             silence_skip_enabled: RwLock::new(false),
             platform_optimization: RwLock::new(
                 crate::settings::PlatformOptimizationSettings::default(),
@@ -690,7 +735,7 @@ impl AsrManager {
             self.provider_inventory_cache
                 .publish(cache_generation, cached.clone())
                 .await;
-            return Ok(cached);
+            return Ok(self.inventory_with_download_progress(cached));
         }
 
         let provider_models = self.provider_model_map().await;
@@ -759,7 +804,7 @@ impl AsrManager {
         self.provider_inventory_cache
             .publish(cache_generation, inventory.clone())
             .await;
-        Ok(inventory)
+        Ok(self.inventory_with_download_progress(inventory))
     }
 
     /// Get a provider by type - creates fresh instance each time
@@ -1375,6 +1420,10 @@ impl AsrManager {
         Fut: std::future::Future<Output = Option<T>> + Send,
         T: Send,
     {
+        #[cfg(test)]
+        if let Some(result) = crate::dictation_stop_harness::fake_transcription().await {
+            return result;
+        }
         if provider_type.is_remote() {
             return self
                 .transcribe_bytes_for_dictation_with_options(
@@ -1591,7 +1640,7 @@ impl AsrManager {
             self.provider_info_cache
                 .publish(cache_generation, cached.clone())
                 .await;
-            return Ok(cached);
+            return Ok(self.with_download_progress(cached));
         }
 
         let provider_models = self.provider_model_map().await;
@@ -1691,7 +1740,7 @@ impl AsrManager {
         self.provider_info_cache
             .publish(cache_generation, infos.clone())
             .await;
-        Ok(infos)
+        Ok(self.with_download_progress(infos))
     }
 
     fn engine_diagnostics_for_provider(
@@ -1772,6 +1821,81 @@ impl AsrManager {
             anyhow::bail!("Model '{model_id}' is not available for {provider_type:?}");
         }
         Ok(model_id)
+    }
+
+    pub async fn begin_download(
+        &self,
+        provider_type: AsrProviderType,
+        requested_model_id: Option<&str>,
+    ) -> ActiveDownload {
+        static NEXT_TOKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let token = NEXT_TOKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let model_id = match requested_model_id {
+            Some(value) => Self::normalize_model_id(provider_type, value),
+            None => self.provider_model_id(provider_type).await,
+        };
+        self.in_flight_downloads
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push(InFlightDownload {
+                token,
+                provider_type,
+                model_id: model_id.clone(),
+                percent: 0.0,
+            });
+        ActiveDownload {
+            token,
+            model_id,
+            downloads: Arc::clone(&self.in_flight_downloads),
+        }
+    }
+
+    /// Applied on the way out, never cached: a half-written model otherwise
+    /// reads as missing, and offering it again is rejected as a duplicate.
+    fn apply_download_progress(
+        &self,
+        provider_type: AsrProviderType,
+        model_id: &str,
+        status: &mut DownloadStatus,
+    ) {
+        if *status == DownloadStatus::Downloaded {
+            return;
+        }
+        let downloads = self
+            .in_flight_downloads
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(download) = downloads
+            .iter()
+            .find(|item| item.provider_type == provider_type && item.model_id == model_id)
+        {
+            *status = DownloadStatus::Downloading(download.percent);
+        }
+    }
+
+    fn with_download_progress(&self, mut infos: Vec<ProviderInfo>) -> Vec<ProviderInfo> {
+        for info in &mut infos {
+            self.apply_download_progress(
+                info.provider_type,
+                &info.selected_model_id,
+                &mut info.download_status,
+            );
+        }
+        infos
+    }
+
+    fn inventory_with_download_progress(
+        &self,
+        mut inventory: Vec<ProviderInventory>,
+    ) -> Vec<ProviderInventory> {
+        for item in &mut inventory {
+            self.apply_download_progress(
+                item.provider_type,
+                &item.selected_model_id,
+                &mut item.download_status,
+            );
+        }
+        inventory
     }
 
     /// Download models for a provider
@@ -2294,7 +2418,7 @@ fn runtime_diagnostics_for_provider(
                 runtime_message: Some(if has_key {
                     "ElevenLabs Scribe cloud API ready.".to_string()
                 } else {
-                    "Set ELEVENLABS_API_KEY to enable ElevenLabs Scribe.".to_string()
+                    "Add an ElevenLabs API key in Settings > Search & AI > API keys.".to_string()
                 }),
                 runtime_details: RuntimeDetails {
                     model_path: None,
@@ -2308,7 +2432,7 @@ fn runtime_diagnostics_for_provider(
                         None
                     } else {
                         Some(
-                            "Set ELEVENLABS_API_KEY in Settings > Search & AI > API keys."
+                            "Create a key in your ElevenLabs account and add it in Settings > Search & AI > API keys."
                                 .to_string(),
                         )
                     },
@@ -2326,7 +2450,7 @@ fn runtime_diagnostics_for_provider(
                 runtime_message: Some(if has_key {
                     "OpenAI Whisper cloud API ready.".to_string()
                 } else {
-                    "Set OPENAI_API_KEY to enable OpenAI Whisper cloud.".to_string()
+                    "Add an OpenAI API key in Settings > Search & AI > API keys.".to_string()
                 }),
                 runtime_details: RuntimeDetails {
                     model_path: None,
@@ -2339,7 +2463,7 @@ fn runtime_diagnostics_for_provider(
                     setup_action: if has_key {
                         None
                     } else {
-                        Some("Set OPENAI_API_KEY in Settings > Search & AI > API keys.".to_string())
+                        Some("Create a key in your OpenAI account and add it in Settings > Search & AI > API keys.".to_string())
                     },
                 },
             }
@@ -2356,7 +2480,7 @@ fn runtime_diagnostics_for_provider(
                     "Groq Whisper cloud API ready. Ultra-fast transcription at 164x real-time."
                         .to_string()
                 } else {
-                    "Set GROQ_API_KEY to enable Groq Whisper cloud (ultra-fast).".to_string()
+                    "Add a Groq API key in Settings > Search & AI > API keys.".to_string()
                 }),
                 runtime_details: RuntimeDetails {
                     model_path: None,
@@ -2386,7 +2510,7 @@ fn runtime_diagnostics_for_provider(
                     "Cohere Transcribe cloud API ready. Low WER, 14 languages supported."
                         .to_string()
                 } else {
-                    "Set CO_API_KEY to enable Cohere Transcribe cloud.".to_string()
+                    "Add a Cohere API key in Settings > Search & AI > API keys.".to_string()
                 }),
                 runtime_details: RuntimeDetails {
                     model_path: None,
@@ -2418,7 +2542,7 @@ fn runtime_diagnostics_for_provider(
                      cannot also carry a language, so meetings auto-detect it."
                         .to_string()
                 } else {
-                    "Set MISTRAL_API_KEY to enable Mistral Voxtral cloud.".to_string()
+                    "Add a Mistral API key in Settings > Search & AI > API keys.".to_string()
                 }),
                 runtime_details: RuntimeDetails {
                     model_path: None,
@@ -2452,7 +2576,7 @@ fn runtime_diagnostics_for_provider(
                      terms are sent as key terms; meetings use another route."
                         .to_string()
                 } else {
-                    "Set XAI_API_KEY to enable xAI Grok speech-to-text.".to_string()
+                    "Add an xAI API key in Settings > Search & AI > API keys.".to_string()
                 }),
                 runtime_details: RuntimeDetails {
                     model_path: None,
@@ -2486,7 +2610,7 @@ fn runtime_diagnostics_for_provider(
                      every request opts out of Deepgram's model improvement programme."
                         .to_string()
                 } else {
-                    "Set DEEPGRAM_API_KEY to enable Deepgram Nova cloud.".to_string()
+                    "Add a Deepgram API key in Settings > Search & AI > API keys.".to_string()
                 }),
                 runtime_details: RuntimeDetails {
                     model_path: None,
@@ -2520,7 +2644,7 @@ fn runtime_diagnostics_for_provider(
                      your prompts; the free tier does."
                         .to_string()
                 } else {
-                    "Set GEMINI_API_KEY to enable Gemini 3.5 Transcribe cloud.".to_string()
+                    "Add a Google Gemini API key in Settings > Search & AI > API keys.".to_string()
                 }),
                 runtime_details: RuntimeDetails {
                     model_path: None,
@@ -3189,6 +3313,45 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn provider_readiness_reports_a_download_in_progress() {
+        let manager = AsrManager::new();
+        let mut infos = manager.get_all_providers_info().await.unwrap();
+        for info in &mut infos {
+            info.download_status = crate::asr::DownloadStatus::NotDownloaded;
+        }
+        let (generation, _) = manager.provider_info_cache.snapshot().await;
+        manager.provider_info_cache.publish(generation, infos).await;
+        let whisper_status = || async {
+            manager
+                .get_all_providers_info()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|info| info.provider_type == AsrProviderType::Whisper)
+                .unwrap()
+                .download_status
+        };
+
+        let download = manager.begin_download(AsrProviderType::Whisper, None).await;
+        // Progress events name the model, so another model's card ignores them.
+        assert_eq!(
+            download.model_id(),
+            manager.provider_model_id(AsrProviderType::Whisper).await
+        );
+        download.report(40.0);
+        assert_eq!(
+            whisper_status().await,
+            crate::asr::DownloadStatus::Downloading(40.0)
+        );
+
+        drop(download);
+        assert_eq!(
+            whisper_status().await,
+            crate::asr::DownloadStatus::NotDownloaded
+        );
+    }
+
     #[test]
     fn aggregate_benchmark_never_includes_remote_providers() {
         let providers = benchmark_provider_types().collect::<Vec<_>>();
@@ -3691,15 +3854,63 @@ mod tests {
 
     #[test]
     fn cloud_meetings_never_receive_local_name_lists() {
-        for provider in [
-            AsrProviderType::OpenAiCloud,
-            AsrProviderType::Deepgram,
-            AsrProviderType::GeminiTranscribe,
-        ] {
-            let options = super::meeting_spelling_options(provider, Some("en".into()));
+        use crate::dictation_vocabulary::{set_calendar_names, set_contact_names};
+
+        let _names = crate::dictation_vocabulary::NAME_LIST_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        set_contact_names(vec!["Zzyzxcontact".into()]);
+        set_calendar_names(Vec::new(), vec!["Zzyzxattendee".into()]);
+        let local = super::meeting_spelling_options(AsrProviderType::Parakeet, None);
+        let cloud: Vec<_> = AsrProviderType::all()
+            .into_iter()
+            .filter(|provider| provider.is_remote())
+            .map(|provider| super::meeting_spelling_options(provider, Some("en".into())))
+            .collect();
+        set_contact_names(Vec::new());
+        set_calendar_names(Vec::new(), Vec::new());
+
+        // The lists were loaded, so an empty cloud list means they were withheld.
+        assert!(!local.acoustic_vocabulary.is_empty());
+        assert!(!cloud.is_empty());
+        for options in cloud {
             assert!(options.acoustic_vocabulary.is_empty());
             assert!(options.vocabulary_hint.is_none());
             assert!(options.request_speaker_labels);
+        }
+    }
+
+    /// Dictation builds one set of options for whichever provider is chosen,
+    /// and `acoustic_vocabulary` carries calendar, Contacts and nearby-screen
+    /// words. PRIVACY.md promises none of them reach a cloud provider, so no
+    /// cloud provider may read them. A new cloud provider must be listed here.
+    #[test]
+    fn no_cloud_speech_provider_reads_the_local_name_lists() {
+        for provider in AsrProviderType::all()
+            .into_iter()
+            .filter(|provider| provider.is_remote())
+        {
+            let source = match provider {
+                AsrProviderType::ElevenLabsScribe => include_str!("elevenlabs_scribe.rs"),
+                AsrProviderType::OpenAiCloud => include_str!("openai_cloud.rs"),
+                AsrProviderType::Groq => include_str!("groq.rs"),
+                AsrProviderType::CohereTranscribe => include_str!("cohere.rs"),
+                AsrProviderType::Deepgram => include_str!("deepgram.rs"),
+                AsrProviderType::GeminiTranscribe => include_str!("gemini_transcribe.rs"),
+                AsrProviderType::MistralVoxtral => include_str!("mistral_voxtral.rs"),
+                AsrProviderType::XaiStt => include_str!("xai_stt.rs"),
+                other => panic!("add the source of cloud provider {other:?} to this test"),
+            };
+            for local_only in [
+                "acoustic_vocabulary",
+                "dictation_vocabulary",
+                "screen_vocabulary",
+            ] {
+                assert!(
+                    !source.contains(local_only),
+                    "{provider:?} reads {local_only}, which must stay on this Mac"
+                );
+            }
         }
     }
 

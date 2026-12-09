@@ -8,6 +8,7 @@ import {
   type AsrRouteCatalogEntry,
 } from "@/lib/asr-route-catalog";
 import { formatModelSize } from "@/lib/asr-capabilities";
+import { scrollBehavior } from "@/lib/scroll-behavior";
 import {
   recommendedSpeechRoute,
   speechChoicesForLane,
@@ -43,6 +44,7 @@ import {
 } from "@/lib/backend/ai";
 import { invoke, listen } from "@/lib/electron";
 import { describeModelDownloadError } from "@/lib/model-download-error";
+import { describeDictationVocabularyNote } from "@/lib/dictation-ui-message";
 import type { AsrProviderInventory } from "@/types";
 import type { Settings } from "@/types/settings";
 import { AiLaneRow } from "@/components/models/ai-lane-row";
@@ -150,11 +152,10 @@ export function ModelsScreen({
   const [busyRouteId, setBusyRouteId] = useState<string | null>(null);
   const [removingRouteId, setRemovingRouteId] = useState<string | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
-  // The provider whose model the busy row is downloading, and how far it is.
-  // The sidecar reports progress per provider, so it is shown only for the
-  // one download this screen started.
+  // The model the busy row is downloading, and how far it is.
   const [routeDownload, setRouteDownload] = useState<{
     providerType: string;
+    modelId: string;
     percent: number | null;
   } | null>(null);
   const [cancellingLanguageInstall, setCancellingLanguageInstall] =
@@ -724,10 +725,14 @@ export function ModelsScreen({
     if (!upgradeBusy) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    void listen<[string, number]>("asr-download-progress", ({ payload }) => {
+    void listen<[string, number, string]>("asr-download-progress", ({ payload }) => {
       if (disposed || !Array.isArray(payload)) return;
-      const [providerType, percent] = payload;
-      if (providerType === ggufParakeetRoute?.providerType && Number.isFinite(percent)) {
+      const [providerType, percent, modelId] = payload;
+      if (
+        providerType === ggufParakeetRoute?.providerType &&
+        modelId === ggufParakeetRoute.modelId &&
+        Number.isFinite(percent)
+      ) {
         setUpgradePercent(Math.max(0, Math.min(100, percent)));
       }
     })
@@ -740,20 +745,25 @@ export function ModelsScreen({
       disposed = true;
       unlisten?.();
     };
-  }, [upgradeBusy, ggufParakeetRoute?.providerType]);
+  }, [upgradeBusy, ggufParakeetRoute?.providerType, ggufParakeetRoute?.modelId]);
 
   const routeDownloadProvider = routeDownload?.providerType ?? null;
+  const routeDownloadModel = routeDownload?.modelId ?? null;
   useEffect(() => {
     if (!routeDownloadProvider) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    void listen<[string, number]>("asr-download-progress", ({ payload }) => {
+    void listen<[string, number, string]>("asr-download-progress", ({ payload }) => {
       if (disposed || !Array.isArray(payload)) return;
-      const [providerType, percent] = payload;
-      if (providerType === routeDownloadProvider && Number.isFinite(percent)) {
+      const [providerType, percent, modelId] = payload;
+      if (
+        providerType === routeDownloadProvider &&
+        modelId === routeDownloadModel &&
+        Number.isFinite(percent)
+      ) {
         setRouteDownload((current) =>
-          current?.providerType === providerType
-            ? { providerType, percent: Math.max(0, Math.min(100, percent)) }
+          current?.providerType === providerType && current.modelId === modelId
+            ? { ...current, percent: Math.max(0, Math.min(100, percent)) }
             : current,
         );
       }
@@ -767,7 +777,7 @@ export function ModelsScreen({
       disposed = true;
       unlisten?.();
     };
-  }, [routeDownloadProvider]);
+  }, [routeDownloadProvider, routeDownloadModel]);
   const busyRoutePercent = routeDownload?.percent ?? null;
 
   // The readiness cause names model ids ("…-q8_0 is not downloaded for
@@ -905,7 +915,11 @@ export function ModelsScreen({
       }
 
       setBusyRouteId(route.routeId);
-      setRouteDownload({ providerType: route.providerType, percent: null });
+      setRouteDownload({
+        providerType: route.providerType,
+        modelId: route.modelId,
+        percent: null,
+      });
       setActionError(null);
       try {
         await downloadAsrModels(route.providerType, route.modelId);
@@ -1067,36 +1081,43 @@ export function ModelsScreen({
                 isRecommended={(route) => route.routeId === recommendedRoute?.routeId}
                 groupByMeetingCapability
                 notice={
-                  activeDictationRoute && !activeDictationRoute.laneCompatibility.meeting ? (
-                    // A dictation-only model says so here, with the way to the
-                    // meetings model, so nobody assumes it records meetings too.
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-gold/40 bg-gold/5 px-3 py-2">
-                      <p className="min-w-0 flex-1 text-sm leading-6">
-                        <span className="font-medium">
-                          {activeDictationRoute.label} is for dictation only.
-                        </span>{" "}
-                        <span className="text-muted-foreground">
-                          {activeMeetingRoute
-                            ? `Meetings use ${activeMeetingRoute.label}.`
-                            : "Choose a model for meetings below."}
-                        </span>
+                  <>
+                    {activeDictationRoute?.hosting === "cloud" ? (
+                      <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
+                        {describeDictationVocabularyNote(activeDictationRoute.providerType)}
                       </p>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          const lane = meetingLaneRef.current;
-                          lane?.scrollIntoView({ block: "start", behavior: "smooth" });
-                          (
-                            lane?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') ??
-                            lane?.querySelector<HTMLElement>('[role="radio"]')
-                          )?.focus({ preventScroll: true });
-                        }}
-                      >
-                        Change meetings model
-                      </Button>
-                    </div>
-                  ) : null
+                    ) : null}
+                    {activeDictationRoute && !activeDictationRoute.laneCompatibility.meeting ? (
+                      // A dictation-only model says so here, with the way to the
+                      // meetings model, so nobody assumes it records meetings too.
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-gold/40 bg-gold/5 px-3 py-2">
+                        <p className="min-w-0 flex-1 text-sm leading-6">
+                          <span className="font-medium">
+                            {activeDictationRoute.label} is for dictation only.
+                          </span>{" "}
+                          <span className="text-muted-foreground">
+                            {activeMeetingRoute
+                              ? `Meetings use ${activeMeetingRoute.label}.`
+                              : "Choose a model for meetings below."}
+                          </span>
+                        </p>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            const lane = meetingLaneRef.current;
+                            lane?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+                            (
+                              lane?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') ??
+                              lane?.querySelector<HTMLElement>('[role="radio"]')
+                            )?.focus({ preventScroll: true });
+                          }}
+                        >
+                          Change meetings model
+                        </Button>
+                      </div>
+                    ) : null}
+                  </>
                 }
                 onDiskFor={onDiskFor}
                 onSelect={(route) => handleSelectRoute("dictation", route)}
@@ -1170,6 +1191,13 @@ export function ModelsScreen({
                 cancelLanguageInstallBusy={cancellingLanguageInstall}
                 readinessOverride={meetingReadinessOverride}
                 explainPauseBehavior={false}
+                notice={
+                  activeMeetingRoute?.hosting === "cloud" ? (
+                    <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
+                      Meeting audio is uploaded to the service. Your dictionary is not sent with meetings.
+                    </p>
+                  ) : null
+                }
               />
             </div>
           )}

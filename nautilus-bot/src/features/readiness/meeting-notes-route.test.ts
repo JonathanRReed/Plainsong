@@ -89,7 +89,7 @@ describe("meeting notes route", () => {
       ),
     ).toEqual({
       state: "unconfigured",
-      reason: "cloud AI is turned off, so OpenAI cannot write them.",
+      reason: "Cloud AI is turned off, so OpenAI cannot write them.",
     });
     expect(
       resolveMeetingNotesRoute(
@@ -101,7 +101,7 @@ describe("meeting notes route", () => {
       ),
     ).toEqual({
       state: "unconfigured",
-      reason: "no API key is stored for OpenAI.",
+      reason: "No API key is stored for OpenAI.",
     });
   });
 
@@ -139,7 +139,7 @@ describe("meeting notes route", () => {
           accountRoute: "choose_model",
         }),
       ).reason,
-    ).toBe("choose an available ChatGPT model in Models.");
+    ).toBe("Choose an available ChatGPT model in Models.");
   });
 
   it("remembers a transcripts-only choice ahead of every probe", () => {
@@ -155,5 +155,23 @@ describe("meeting notes route", () => {
     expect(resolveMeetingNotesRoute(facts({ provider: null })).state).toBe(
       "unknown",
     );
+  });
+});
+
+describe("meeting notes reasons", () => {
+  it("are sentences, because Home shows them on their own", () => {
+    const cases: Partial<MeetingNotesRouteFacts>[] = [
+      { provider: "chatgpt_plan", remoteProcessingEnabled: false },
+      { provider: "chatgpt_plan", remoteProcessingEnabled: true, accountRoute: "connect" },
+      { provider: "chatgpt_plan", remoteProcessingEnabled: true, accountRoute: "choose_model" },
+      { provider: "openai", remoteProcessingEnabled: false },
+      { provider: "openai", remoteProcessingEnabled: true, credentialPresent: false },
+      { provider: "native_text", localRuntimeReady: false },
+      { provider: "native_text", localModelReady: false },
+      { provider: "native_text", nativeMemoryReady: false },
+    ];
+    for (const overrides of cases) {
+      expect(resolveMeetingNotesRoute(facts(overrides)).reason).toMatch(/^[A-Z]/);
+    }
   });
 });

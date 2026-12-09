@@ -209,8 +209,8 @@ export function MicrophoneStep({
             </>
           ) : heard ? (
             <>
-              <p className="flex items-center gap-2 font-serif text-lg font-semibold text-gold-text">
-                <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+              <p className="flex items-center gap-2 font-serif text-lg font-semibold text-gold-text dark:text-foreground">
+                <CheckCircle2 className="h-5 w-5 dark:text-gold-text" aria-hidden="true" />
                 We hear you
               </p>
               <p className="mt-1 text-sm text-muted-foreground">
@@ -219,7 +219,7 @@ export function MicrophoneStep({
                   : "Your microphone is working. Continue when you are ready."}
               </p>
               {fallbackNote ? (
-                <p className="mt-1 max-w-md text-xs text-muted-foreground">{fallbackNote}</p>
+                <p className="mt-1 max-w-md text-sm text-muted-foreground">{fallbackNote}</p>
               ) : null}
             </>
           ) : state === "live" ? (
@@ -233,7 +233,7 @@ export function MicrophoneStep({
                     : "Using the system default microphone."}
               </p>
               {fallbackNote ? (
-                <p className="mt-1 max-w-md text-xs text-muted-foreground">{fallbackNote}</p>
+                <p className="mt-1 max-w-md text-sm text-muted-foreground">{fallbackNote}</p>
               ) : null}
             </>
           ) : state === "idle" ? (
@@ -294,12 +294,12 @@ export function MicrophoneStep({
             <option value={selected.deviceId}>{`${selected.deviceName} (not connected)`}</option>
           ) : null}
         </OptionSelect>
-        <p className="text-xs text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           Dictation uses this microphone. You can change it later in Settings.
         </p>
         {saveError ? (
           <div className="space-y-2">
-            <p className="text-xs text-destructive" role="alert">
+            <p className="text-sm text-destructive" role="alert">
               Couldn&apos;t save the microphone choice: {saveError}
             </p>
             <Button size="sm" variant="outline" disabled={saveBusy}

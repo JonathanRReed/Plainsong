@@ -1,8 +1,14 @@
 import { describeDictationVocabularyNote } from "@/lib/dictation-ui-message";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { cn } from "@/lib/utils";
+import { describeModelDownloadError } from "@/lib/model-download-error";
 import { normalizeDownloadStatus } from "@/lib/download-status";
-import { formatModelSize, getAsrModelCapabilityFor } from "@/lib/asr-capabilities";
+import {
+  apiKeyInstruction,
+  formatModelSize,
+  getAsrModelCapabilityFor,
+  isCloudProvider,
+} from "@/lib/asr-capabilities";
 import { getProviderSelectionStatus } from "@/lib/asr-provider-selection";
 import { AsrBenchmarkResults } from "@/components/asr-benchmark-results";
 import { readAsrBenchmarkAudio } from "@/lib/asr-benchmark-audio";
@@ -103,6 +109,10 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
   const [isBenchmarking, setIsBenchmarking] = useState(false);
   const [benchmarkError, setBenchmarkError] = useState<string | null>(null);
   const [providerErrors, setProviderErrors] = useState<Record<string, string>>(
+    {},
+  );
+  // Keyed like progress: a failure belongs to the model that failed.
+  const [downloadErrors, setDownloadErrors] = useState<Record<string, string>>(
     {},
   );
   const [downloadProgress, setDownloadProgress] = useState<
@@ -289,9 +299,9 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
 
     void bootstrap();
 
-    void listen<[AsrProviderType, number]>("asr-download-progress", (event) => {
-      const [providerType, progress] = event.payload;
-      setDownloadProgress((prev) => ({ ...prev, [providerType]: progress }));
+    void listen<[AsrProviderType, number, string]>("asr-download-progress", (event) => {
+      const [providerType, progress, modelId] = event.payload;
+      setDownloadProgress((prev) => ({ ...prev, [`${providerType}:${modelId}`]: progress }));
     })
       .then((unlisten) => {
         if (disposed) {
@@ -558,12 +568,18 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
     }
   };
 
-  const handleDownload = async (providerType: AsrProviderType) => {
+  const handleDownload = async (providerType: AsrProviderType, modelId: string) => {
+    const progressKey = `${providerType}:${modelId}`;
     setIsLoading(true);
-    setDownloadProgress((prev) => ({ ...prev, [providerType]: 0 }));
+    setDownloadProgress((prev) => ({ ...prev, [progressKey]: 0 }));
     setProviderErrors((prev) => {
       const next = { ...prev };
       delete next[providerType];
+      return next;
+    });
+    setDownloadErrors((prev) => {
+      const next = { ...prev };
+      delete next[progressKey];
       return next;
     });
 
@@ -573,16 +589,13 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
       await loadProviders();
     } catch (error) {
       console.error("Failed to download models:", error);
-      const message = error instanceof Error ? error.message : String(error);
-      setProviderErrors((prev) => ({
-        ...prev,
-        [providerType]: message,
-      }));
+      const message = describeModelDownloadError(error);
+      setDownloadErrors((prev) => ({ ...prev, [progressKey]: message }));
     } finally {
       // Clear progress on completion (success or failure)
       setDownloadProgress((prev) => {
         const next = { ...prev };
-        delete next[providerType];
+        delete next[progressKey];
         return next;
       });
       setIsLoading(false);
@@ -691,7 +704,8 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
 
   const getDownloadStatusBadge = (provider: AsrProviderInfo) => {
     const normalizedStatus = normalizeDownloadStatus(provider.downloadStatus);
-    const activeProgress = downloadProgress[provider.providerType];
+    const activeProgress =
+      downloadProgress[`${provider.providerType}:${provider.selectedModelId}`];
 
     // Determine if this is a large download (>500 MiB) to show a wider bar.
     const cap = getAsrModelCapabilityFor(provider, provider.selectedModelId);
@@ -780,22 +794,11 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
         return "Use the Download button to fetch Cohere Transcribe 03-2026 (about 2.1 GB, 8 files). Experimental and slower than Parakeet: it can't detect a language, so you pick one of its 14, and its timings are estimated rather than measured.";
       case "windows_sdk_dictation":
         return "Use a Windows x86_64 build with Windows speech recognition components available, or pick another speech model";
-      case "elevenlabs_scribe":
-        return "Add an ElevenLabs API key in Settings > Search & AI > API keys";
-      case "openai_cloud":
-        return "Add an OpenAI API key in Settings > Search & AI > API keys";
-      case "cohere_transcribe":
-        return "Add a Cohere API key in Settings > Search & AI > API keys";
-      case "deepgram":
-        return "Add a Deepgram API key in Settings > Search & AI > API keys";
-      case "gemini_transcribe":
-        return "Add a Google Gemini API key in Settings > Search & AI > API keys";
-      case "mistral_voxtral":
-        return "Add a Mistral API key in Settings > Search & AI > API keys";
-      case "xai_stt":
-        return "Add an xAI API key in Settings > Search & AI > API keys";
       default:
-        return "Use the Download button to fetch the model (no Python needed)";
+        return (
+          apiKeyInstruction(providerType) ??
+          "Use the Download button to fetch the model (no Python needed)"
+        );
     }
   };
 
@@ -1416,7 +1419,9 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
       selection.reason === "runtime_unavailable"
         ? (provider.runtimeMessage ?? "Needs setup.")
         : null;
-    const providerError = providerErrors[provider.providerType];
+    const providerError =
+      providerErrors[provider.providerType] ??
+      downloadErrors[`${provider.providerType}:${provider.selectedModelId}`];
     const modelOptions = provider.modelOptions ?? [];
     const selectedModelId =
       provider.selectedModelId || modelOptions[0]?.id || "";
@@ -1427,7 +1432,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
         className={cn(
           "transition-all",
           defaultProvider === provider.providerType &&
-            "border-gold/40 ring-1 ring-gold",
+            "border-gold/40 ring-1 ring-ring",
         )}
       >
         <CardHeader className="pb-3">
@@ -1523,7 +1528,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
             )}
 
           <div className="space-y-2">
-            <Label className="text-xs text-muted-foreground">Model</Label>
+            <Label className="text-[13px] text-muted-foreground">Model</Label>
             {modelOptions.length > 1 ? (
               <Select
                 value={selectedModelId}
@@ -1550,7 +1555,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
           </div>
 
           {provider.engineDiagnostics ? (
-            <div className="rounded-md border border-border/60 bg-muted/20 px-3 py-2 text-xs space-y-1">
+            <div className="rounded-md border border-border/60 bg-muted/20 px-3 py-2 text-sm space-y-1">
               <p className="text-muted-foreground">
                 Active engine:{" "}
                 <span className="font-mono">
@@ -1603,7 +1608,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
                   href={provider.modelInfo.sourceUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-xs text-muted-foreground hover:underline"
+                  className="text-[13px] text-muted-foreground hover:underline"
                 >
                   Learn more
                 </a>
@@ -1629,7 +1634,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
                   isNotDownloaded(provider.downloadStatus) ? (
                     <Button
                       size="sm"
-                      onClick={() => handleDownload(provider.providerType)}
+                      onClick={() => handleDownload(provider.providerType, provider.selectedModelId)}
                       disabled={isLoading}
                     >
                       <Download className="h-4 w-4 mr-2" />
@@ -1689,7 +1694,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
                 <span
                   role="status"
                   aria-label={`${provider.name} needs setup before it can be used. Use the setup steps below.`}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-rust/30 bg-rust/10 px-2.5 py-1.5 text-xs font-medium text-rust"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-rust/30 bg-rust/10 px-2.5 py-1.5 text-[13px] font-medium text-rust"
                 >
                   <span aria-hidden="true" className="neume neume-rust" />
                   Needs setup
@@ -1698,7 +1703,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
                 <span
                   role="status"
                   aria-label={`${provider.name} is not enabled in this build and cannot be selected.`}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-xs font-medium text-muted-foreground"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/30 px-2.5 py-1.5 text-[13px] font-medium text-muted-foreground"
                 >
                   <span aria-hidden="true" className="neume neume-hollow" />
                   Not enabled
@@ -1707,11 +1712,12 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
             </div>
           </div>
           {(runtimeIssue || providerError) && (
-            <div className="space-y-2 rounded-md border border-rust/30 bg-rust/10 px-3 py-2 text-xs text-rust">
+            <div className="space-y-2 rounded-md border border-rust/30 bg-rust/10 px-3 py-2 text-sm text-rust">
               <p>{providerError ?? runtimeIssue}</p>
               {selection.reason === "runtime_unavailable" && (
                 <>
-                  {provider.runtimeDetails?.missingFiles?.length ? (
+                  {provider.runtimeDetails?.missingFiles?.length &&
+                  !isCloudProvider(provider.providerType) ? (
                     <p className="text-rust">
                       Missing:{" "}
                       <span className="font-mono">
@@ -1768,6 +1774,15 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
             {!useSharedAsrSelection
               ? renderRouteStatus("Meetings", meetingProvider)
               : null}
+            {isCloudProvider(
+              useSharedAsrSelection ? defaultProvider : dictationProvider,
+            ) ? (
+              <p className="text-sm text-muted-foreground">
+                {describeDictationVocabularyNote(
+                  useSharedAsrSelection ? defaultProvider : dictationProvider,
+                )}
+              </p>
+            ) : null}
           </div>
         </div>
         {renderCursorInsertToolsCard()}
@@ -1873,7 +1888,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
             {benchmarkHistory.map((entry) => (
               <div
                 key={entry.id}
-                className="flex items-center justify-between rounded-lg border p-2 text-xs"
+                className="flex items-center justify-between rounded-lg border p-2 text-sm"
               >
                 <div>
                   <p className="font-medium">{entry.providerName}</p>

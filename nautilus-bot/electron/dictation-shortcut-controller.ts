@@ -760,9 +760,13 @@ export function createDictationShortcutSignalRuntime(deps: {
       });
       const sessionId = deps.getSessionId?.();
       cancelledSessionId = sessionId ?? null;
-      await deps.invoke("force_stop_dictation", {
-        ...(typeof sessionId === "number" ? { sessionId } : {}),
-      });
+      // Escape and a cancel binding discard with Undo; the immediate cancel
+      // stays for a session the sidecar has not named yet.
+      if (typeof sessionId === "number") {
+        await deps.invoke("discard_dictation", { sessionId });
+      } else {
+        await deps.invoke("force_stop_dictation", {});
+      }
     }
   };
 

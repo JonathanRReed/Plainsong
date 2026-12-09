@@ -36,6 +36,9 @@ export type DictationContextSource =
  */
 export type DictationInsertionMode = "auto" | "clipboard_only";
 
+/** A recovery button on the finished pill, chosen by the sidecar. */
+export type DictationOutcomeAction = "paste" | "copy" | "undo";
+
 export interface DictationStateChangedEvent {
   phase: DictationPhase;
   dismissed?: boolean;
@@ -86,6 +89,7 @@ export interface DictationStateChangedEvent {
   actualModelId?: string | null;
   fallbackReason?: string | null;
   targetApp?: string | null;
+  inputDevice?: string | null;
   requestedRoute?: DictationRoutePreference | null;
   resolvedRoute?: string | null;
   providerModelLabel?: string | null;
@@ -103,6 +107,12 @@ export interface DictationStateChangedEvent {
    * `outcome`, which only says what delivery observed.
    */
   recoveryLocation?: "clipboard" | "history" | "recent_dictations" | null;
+  /** On "done": the recovery buttons the sidecar chose for this outcome. */
+  actions?: DictationOutcomeAction[] | null;
+  /** On "done": whether a dictation history entry was actually saved. */
+  historySaved?: boolean | null;
+  /** On "done": how long the sidecar keeps the result up before closing it. */
+  holdMs?: number | null;
   /**
    * This dictation takes its audio from a meeting that is recording (an
    * aside). Its words go to the focused app and stay out of the meeting;
@@ -309,7 +319,11 @@ export function useDictationRuntime() {
       if (!validId(payload.sessionId)) return true;
       const startedAtMs = validId(payload.startedAtMs) ? payload.startedAtMs : null;
       const startsCapture = payload.phase === "preparing"
-        || ((payload.phase === "primed" || payload.phase === "recording") && startedAtMs !== null);
+        || ((payload.phase === "primed" || payload.phase === "recording") && startedAtMs !== null)
+        // Undo restores a discarded dictation as a new session that begins
+        // at "stopping"; it is newer than the one it restores.
+        || (payload.phase === "stopping" && payload.stopReason === "undo"
+          && (!currentSession || payload.sessionId > currentSession.id));
       if (!currentSession) {
         currentSession = { id: payload.sessionId, startedAtMs };
         return true;

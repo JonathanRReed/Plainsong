@@ -48,7 +48,9 @@ describe("Recover last dictation", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
     await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith("Meet at 3, not 4."));
-    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("discard_pending_dictation_recovery"));
+    await waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith("discard_pending_dictation_recovery", { savedAtMs: pending.savedAtMs }),
+    );
     expect(await screen.findByText("Recovered dictation copied")).toBeInTheDocument();
   });
 
@@ -63,7 +65,7 @@ describe("Recover last dictation", () => {
     });
     fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
     await waitFor(() => expect(screen.queryByText("Recover last dictation")).not.toBeInTheDocument());
-    expect(mocks.invoke).toHaveBeenCalledWith("discard_pending_dictation_recovery");
+    expect(mocks.invoke).toHaveBeenCalledWith("discard_pending_dictation_recovery", { savedAtMs: pending.savedAtMs });
     expect(mocks.invoke).not.toHaveBeenCalledWith("recover_pending_dictation");
   });
 

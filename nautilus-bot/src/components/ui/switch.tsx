@@ -20,7 +20,7 @@ const switchVariants = cva(
 );
 
 const thumbVariants = cva(
-  "pointer-events-none block rounded-full bg-background shadow-lg ring-0 transition-transform",
+  "pointer-events-none block rounded-full shadow-lg ring-0 transition-transform data-[state=checked]:bg-primary-foreground data-[state=unchecked]:bg-muted-foreground",
   {
     variants: {
       size: {
@@ -42,7 +42,7 @@ const Switch = React.forwardRef<
   <SwitchPrimitives.Root
     className={cn(
       switchVariants({ size }),
-      "data-[state=checked]:bg-primary data-[state=unchecked]:bg-input",
+      "data-[state=checked]:border-ring data-[state=checked]:bg-primary dark:data-[state=checked]:border-transparent data-[state=unchecked]:border-muted-foreground data-[state=unchecked]:bg-input",
       className
     )}
     {...props}

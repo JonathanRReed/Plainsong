@@ -297,11 +297,12 @@ pub fn apply_dictation_pipeline(input: DictationPipelineInput<'_>) -> DictationP
                 &protected_phrases,
             )
         } else {
-            crate::text::itn::render_clock_digits(
+            crate::text::itn::render_clock_digits_protecting(
                 &crate::text::itn::inverse_text_normalize_protecting(
                     text.as_str(),
                     &protected_phrases,
                 ),
+                &protected_phrases,
             )
         };
         if normalized_numbers != text {
@@ -325,13 +326,21 @@ pub fn apply_dictation_pipeline(input: DictationPipelineInput<'_>) -> DictationP
     }
 
     if input.smart_formatting_enabled && command_applied.is_none() && !text.trim().is_empty() {
-        let formatted_text = crate::text::format::smart_format_dictation_text_for_language(
-            text.as_str(),
-            input.mode_preset,
-            input.destination_category,
-            input.structured_layout,
-            english_rules,
-        );
+        let format = |value: &str| {
+            crate::text::format::smart_format_dictation_text_for_language(
+                value,
+                input.mode_preset,
+                input.destination_category,
+                input.structured_layout,
+                english_rules,
+            )
+        };
+        let literals = if snippet_applied_count > 0 {
+            literal_snippet_expansions(input.snippets, input.app_target, input.destination_category)
+        } else {
+            Vec::new()
+        };
+        let formatted_text = format_around_literals(&text, &literals, format);
         let locally_formatted = formatted_text != text;
         formatting_applied |= locally_formatted;
         if locally_formatted {
@@ -632,7 +641,78 @@ fn apply_snippets(
     )
 }
 
+/// The saved text of every literal snippet (code, an address, deliberate
+/// spacing) that applies here, longest first. Prose snippets are formatted like
+/// any other words.
+fn literal_snippet_expansions<'a>(
+    snippets: &'a [DictationSnippet],
+    app_target: Option<&str>,
+    destination_category: DictationAppCategory,
+) -> Vec<&'a str> {
+    let mut expansions: Vec<&str> = snippets
+        .iter()
+        .filter(|snippet| {
+            snippet.enabled
+                && is_literal_expansion(&snippet.expansion)
+                && snippet_app_scope_matches(snippet.app_scope.as_deref(), app_target)
+                && category_scope_matches(snippet.category_scope.as_deref(), destination_category)
+        })
+        .map(|snippet| snippet.expansion.as_str())
+        .collect();
+    expansions.sort_by_key(|expansion| std::cmp::Reverse(expansion.len()));
+    expansions
+}
+
+/// Format the words around literal expansions, which go back exactly as saved.
+/// If a stand-in word does not survive formatting, nothing is formatted.
+fn format_around_literals(
+    text: &str,
+    literals: &[&str],
+    format: impl Fn(&str) -> String,
+) -> String {
+    let mut masked = text.to_string();
+    let mut held: Vec<(String, &str)> = Vec::new();
+    for literal in literals {
+        while let Some(at) = masked.find(literal) {
+            let index = held.len();
+            let token = format!(
+                "qzsnip{}{}qz",
+                char::from(b'a' + (index / 26 % 26) as u8),
+                char::from(b'a' + (index % 26) as u8)
+            );
+            masked.replace_range(at..at + literal.len(), &token);
+            held.push((token, literal));
+        }
+    }
+    let closing = held
+        .iter()
+        .find(|(token, _)| masked.trim_end().ends_with(token.as_str()))
+        .map(|(token, _)| format!("{token}."));
+    let mut formatted = format(&masked);
+    // A full stop added straight after closing literal text would change it.
+    if closing.is_some_and(|added| formatted.to_ascii_lowercase().ends_with(&added)) {
+        formatted.pop();
+    }
+    for (token, literal) in &held {
+        let Some(at) = formatted.to_ascii_lowercase().find(token.as_str()) else {
+            return text.to_string();
+        };
+        formatted.replace_range(at..at + token.len(), literal);
+    }
+    formatted
+}
+
+fn is_literal_expansion(expansion: &str) -> bool {
+    let body = expansion.trim();
+    !body.is_empty()
+        && (body.contains("  ")
+            || body.contains(['\t', '\n', '`'])
+            || !crate::dictation_cleanup::literal_token_ranges(body).is_empty())
+}
+
 fn matches_undo_phrase(value: &str) -> bool {
+    // The recognizer often closes a spoken command with a full stop.
+    let value = value.trim_end_matches(['.', '!']).trim_end();
     value.eq_ignore_ascii_case("scratch that")
         || value.eq_ignore_ascii_case("undo that")
         || value.eq_ignore_ascii_case("undo it")
@@ -1559,6 +1639,98 @@ mod tests {
         assert!(result.recent_insert_reused);
         assert_eq!(result.pipeline_stage_keys, vec!["backtrack"]);
         assert!(result.undo_previous_insert);
+    }
+
+    fn email_pipeline(
+        text: &str,
+        entries: &[DictationDictionaryEntry],
+        snippets: &[DictationSnippet],
+        recent_inserted_text: Option<&str>,
+    ) -> DictationPipelineResult {
+        apply_dictation_pipeline(DictationPipelineInput {
+            spoken_language: None,
+            text,
+            dictionary_entries: entries,
+            snippets,
+            app_target: None,
+            mode_preset: "email",
+            smart_formatting_enabled: true,
+            clean_disfluencies: true,
+            numbers_as_digits: true,
+            recent_inserted_text,
+            command_mode_enabled: true,
+            destination_category: DictationAppCategory::Email,
+            structured_layout: false,
+        })
+    }
+
+    #[test]
+    fn spoken_undo_with_a_full_stop_still_undoes() {
+        for text in [
+            "Scratch that.",
+            "scratch that!",
+            "Never mind.",
+            "Undo that. ",
+        ] {
+            let result = email_pipeline(text, &[], &[], Some("ship it today"));
+            assert_eq!(
+                result.command_applied.as_deref(),
+                Some("backtrack_undo_last_insert"),
+                "{text}"
+            );
+            assert_eq!(result.text, "", "{text}");
+            assert!(result.undo_previous_insert, "{text}");
+        }
+    }
+
+    #[test]
+    fn email_number_rendering_never_turns_dictionary_digits_into_a_clock_time() {
+        let entries = [dictionary_entry("room code", "445")];
+        let result = email_pipeline("Join the meeting at room code.", &entries, &[], None);
+        assert_eq!(result.text, "Join the meeting at 445.");
+    }
+
+    #[test]
+    fn smart_formatting_leaves_snippet_expansions_verbatim() {
+        let snippets = [snippet("curl command", "curl  example.com")];
+        let result = email_pipeline("curl command", &[], &snippets, None);
+        assert_eq!(result.text, "curl  example.com");
+        assert_eq!(result.snippet_applied_count, 1);
+
+        let snippets = [snippet("brb", "be right back")];
+        let result = email_pipeline("ok brb", &[], &snippets, None);
+        assert_eq!(result.text, "Ok be right back.");
+    }
+
+    #[test]
+    fn a_literal_snippet_does_not_stop_the_rest_being_formatted() {
+        let snippets = [snippet("curl command", "curl  example.com")];
+        let result = email_pipeline("please run curl command comma thanks", &[], &snippets, None);
+        assert_eq!(result.text, "Please run curl  example.com, thanks.");
+    }
+
+    #[test]
+    fn a_literal_snippet_ending_in_punctuation_gets_no_second_mark() {
+        let snippets = [snippet("sign off", "Thanks,\nDone!")];
+        let result = email_pipeline("sign off", &[], &snippets, None);
+        assert_eq!(result.text, "Thanks,\nDone!");
+    }
+
+    #[test]
+    fn a_literal_snippet_ending_in_a_full_stop_gets_no_second_one() {
+        let snippets = [snippet("status line", "Done.  Please reply.")];
+        let result = email_pipeline("status line", &[], &snippets, None);
+        assert_eq!(result.text, "Done.  Please reply.");
+        let result = email_pipeline("ok status line", &[], &snippets, None);
+        assert_eq!(result.text, "Ok Done.  Please reply.");
+    }
+
+    #[test]
+    fn prose_snippets_keep_their_capital_and_full_stop() {
+        let snippets = [snippet("brb", "be right back")];
+        let result = email_pipeline("brb", &[], &snippets, None);
+        assert_eq!(result.text, "Be right back.");
+        assert_eq!(result.snippet_applied_count, 1);
     }
 
     #[test]

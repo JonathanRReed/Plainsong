@@ -65,7 +65,7 @@ export function MeetingTemplateManagerDialog({
                 >
                   <div className="min-w-0">
                     <p className="truncate font-medium">{template.name}</p>
-                    <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
+                    <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">
                       {template.notesOutline.join(" · ") || "No outline sections"}
                     </p>
                   </div>

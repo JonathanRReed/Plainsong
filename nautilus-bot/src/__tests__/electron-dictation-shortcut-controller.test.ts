@@ -1104,7 +1104,7 @@ it.each(["ack-first", "terminal-first", "release", "escape"])("waits for the buf
   }
   await Promise.resolve();
   expect(invoke.mock.calls.map(([command]) => command)).toEqual(order === "escape"
-    ? ["start_dictation", "stop_dictation", "force_stop_dictation"]
+    ? ["start_dictation", "stop_dictation", "discard_dictation"]
     : order === "release" ? ["start_dictation", "stop_dictation"] : ["start_dictation", "stop_dictation", "start_dictation"]);
   if (order !== "release" && order !== "escape") finishStart();
   runtime.dispose(); vi.useRealTimers();
@@ -1160,8 +1160,9 @@ it("aborts a held chord once when Escape arrives and ignores its later release",
   await runtime.handleSignal({ ...input, bindingId: undefined, signal: "cancelled" });
   await runtime.handleSignal({ ...input, bindingId: undefined, signal: "cancelled" });
   await runtime.handleSignal({ ...input, signal: "released" });
-  expect(invoke.mock.calls.map(([command]) => command)).toEqual(["start_dictation", "force_stop_dictation"]);
-  expect(invoke).toHaveBeenLastCalledWith("force_stop_dictation", { sessionId: 42 });
+  // Escape discards with Undo rather than cancelling outright.
+  expect(invoke.mock.calls.map(([command]) => command)).toEqual(["start_dictation", "discard_dictation"]);
+  expect(invoke).toHaveBeenLastCalledWith("discard_dictation", { sessionId: 42 });
   runtime.dispose();
 });
 

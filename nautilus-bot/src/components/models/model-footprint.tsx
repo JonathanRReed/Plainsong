@@ -76,7 +76,7 @@ export function ModelFootprint({
                   </span>
                 </span>
                 {model.usedFor ? (
-                  <span className="text-xs text-muted-foreground">
+                  <span className="text-sm text-muted-foreground">
                     Choose another model first to remove it
                   </span>
                 ) : asking ? (

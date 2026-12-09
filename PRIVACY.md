@@ -235,6 +235,21 @@ such as an rclone remote or iCloud path. You choose the destination and credenti
 The app labels which path is local and which is cloud so you always know where a
 given request is going.
 
+### What a cloud speech service receives
+
+When you dictate with a cloud speech service, Plainsong sends your audio and,
+to help it spell, words you saved: the written form of your dictionary entries
+and your one-word snippet triggers. They are sent whether or not you say them
+in that dictation. Only enabled entries that apply to the app you are typing
+into are used, the newest first, at most 60. Process again and Recover last
+dictation send them too. The misheard forms in your dictionary and the text a
+snippet expands to are not part of this list. This applies to OpenAI, Groq,
+ElevenLabs, Deepgram, Google Gemini, Mistral and xAI. Cohere receives the audio
+without these words. Meetings send audio without your dictionary or snippets.
+There is no separate switch for this. To keep a word from being sent, turn off
+or delete its dictionary entry or snippet. Calendar, Contacts and nearby-screen
+words are never part of what is sent.
+
 ### ChatGPT sign-in
 
 ChatGPT plan access is an optional text route using OAuth with OpenAI. It

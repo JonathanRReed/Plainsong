@@ -211,7 +211,7 @@ export function Sidebar({
           the whole workspace on every frame. The labels fade in instead. */}
       <div
         className={cn(
-          "flex h-full shrink-0 flex-col overflow-hidden border-r border-border/70 bg-card/80 shadow-[1px_0_0_hsl(var(--foreground)/0.03)_inset]",
+          "flex h-full shrink-0 flex-col overflow-hidden border-r border-border/70 bg-card/80 dark:shadow-[1px_0_0_color-mix(in_oklab,var(--foreground)_3%,transparent)_inset]",
           !isCollapsed && "sidebar-labels-enter",
           isCollapsed ? "w-[72px]" : "w-72"
         )}
@@ -227,7 +227,7 @@ export function Sidebar({
             <p className="font-serif text-lg font-semibold tracking-tight">
               <span className="gilt-text">P</span>lainsong
             </p>
-            <p className="mt-1 text-[11px] font-medium text-muted-foreground">
+            <p className="mt-1 text-xs font-medium text-muted-foreground">
               Voice workspace
             </p>
           </div>
@@ -270,8 +270,8 @@ export function Sidebar({
                           "h-10 w-full justify-start rounded-xl border border-transparent px-3.5 text-muted-foreground transition-all duration-200 hover:border-border/70 hover:bg-muted/55 hover:text-foreground",
                           isActive &&
                             (isCollapsed
-                              ? "border-gold/30 bg-gold/10 text-foreground shadow-[0_1px_0_hsl(var(--foreground)/0.04)_inset]"
-                              : "border-border/70 bg-muted/50 text-foreground shadow-[0_1px_0_hsl(var(--foreground)/0.04)_inset]"),
+                              ? "border-gold/30 bg-gold/10 text-foreground dark:shadow-[0_1px_0_color-mix(in_oklab,var(--foreground)_4%,transparent)_inset]"
+                              : "border-border/70 bg-muted/50 text-foreground dark:shadow-[0_1px_0_color-mix(in_oklab,var(--foreground)_4%,transparent)_inset]"),
                           isCollapsed && "justify-center px-2"
                         )}
                         onClick={() => onViewChange(item.id as ViewId)}
@@ -285,7 +285,7 @@ export function Sidebar({
                             {isActive ? (
                               <span className="neume neume-lit" aria-hidden="true" />
                             ) : (
-                              <span className="text-[10px] text-muted-foreground/80">{item.shortcut}</span>
+                              <span className="text-xs text-muted-foreground/80 dark:text-muted-foreground">{item.shortcut}</span>
                             )}
                           </>
                         )}
@@ -322,8 +322,8 @@ export function Sidebar({
                           "h-10 w-full justify-start rounded-xl border border-transparent px-3.5 text-muted-foreground transition-all duration-200 hover:border-border/70 hover:bg-muted/55 hover:text-foreground",
                           isActive &&
                             (isCollapsed
-                              ? "border-gold/30 bg-gold/10 text-foreground shadow-[0_1px_0_hsl(var(--foreground)/0.04)_inset]"
-                              : "border-border/70 bg-muted/50 text-foreground shadow-[0_1px_0_hsl(var(--foreground)/0.04)_inset]"),
+                              ? "border-gold/30 bg-gold/10 text-foreground dark:shadow-[0_1px_0_color-mix(in_oklab,var(--foreground)_4%,transparent)_inset]"
+                              : "border-border/70 bg-muted/50 text-foreground dark:shadow-[0_1px_0_color-mix(in_oklab,var(--foreground)_4%,transparent)_inset]"),
                           isCollapsed && "justify-center px-2"
                         )}
                         onClick={() => onViewChange(item.id as ViewId)}
@@ -337,7 +337,7 @@ export function Sidebar({
                             {isActive ? (
                               <span className="neume neume-lit" aria-hidden="true" />
                             ) : (
-                              <span className="text-[10px] text-muted-foreground/80">{item.shortcut}</span>
+                              <span className="text-xs text-muted-foreground/80 dark:text-muted-foreground">{item.shortcut}</span>
                             )}
                           </>
                         )}
@@ -389,7 +389,7 @@ export function Sidebar({
                         className={cn(
                           "h-10 w-full justify-start rounded-xl border border-transparent px-3.5 text-muted-foreground transition-all duration-200 hover:border-border/70 hover:bg-muted/55 hover:text-foreground",
                           isActive &&
-                            "border-border/70 bg-muted/50 text-foreground shadow-[0_1px_0_hsl(var(--foreground)/0.04)_inset]"
+                            "border-border/70 bg-muted/50 text-foreground dark:shadow-[0_1px_0_color-mix(in_oklab,var(--foreground)_4%,transparent)_inset]"
                         )}
                         onClick={() => onViewChange(item.id as ViewId)}
                         aria-current={isActive ? "page" : undefined}
@@ -416,7 +416,7 @@ export function Sidebar({
                           className={cn(
                             "h-10 w-full justify-center rounded-xl border border-transparent px-2 text-muted-foreground transition-all duration-200 hover:border-border/70 hover:bg-muted/55 hover:text-foreground",
                             isActive &&
-                              "border-gold/30 bg-gold/10 text-foreground shadow-[0_1px_0_hsl(var(--foreground)/0.04)_inset]",
+                              "border-gold/30 bg-gold/10 text-foreground dark:shadow-[0_1px_0_color-mix(in_oklab,var(--foreground)_4%,transparent)_inset]",
                           )}
                           onClick={() => onViewChange(item.id as ViewId)}
                           aria-label={item.label}
@@ -440,7 +440,7 @@ export function Sidebar({
           {isRecording && (
             <div
               className={cn(
-                "flex items-center gap-2 rounded-xl border border-destructive/20 bg-destructive/10 px-2.5 py-2 text-xs transition-all duration-200",
+                "flex items-center gap-2 rounded-xl border border-destructive/20 bg-destructive/10 px-2.5 py-2 text-[13px] transition-all duration-200",
                 isCollapsed && "justify-center"
               )}
             >
@@ -454,10 +454,9 @@ export function Sidebar({
             </div>
           )}
 
-          <div className={cn("flex h-9 items-center gap-2 rounded-xl border border-border/60 bg-muted/30 px-2", isCollapsed && "h-10 w-10 justify-center px-0")}>
-            <ThemeToggle />
-            {!isCollapsed && <span className="text-xs text-muted-foreground">Theme</span>}
-          </div>
+          <ThemeToggle className={cn("flex h-9 items-center gap-2 rounded-xl border border-border/60 bg-muted/30 px-2", isCollapsed && "h-10 w-10 justify-center px-0")}>
+            {!isCollapsed && <span className="text-[13px] text-muted-foreground">Theme</span>}
+          </ThemeToggle>
 
           <div className={cn("flex flex-col gap-2", isCollapsed && "items-center gap-2")}>
             {/* Still checking is not a setup problem, so it raises no badge. */}
@@ -475,7 +474,7 @@ export function Sidebar({
                     }
                     aria-label={`${readinessLabel}. ${sidebarReadiness.cause.message}`}
                     className={cn(
-                      "flex h-9 items-center gap-2 rounded-xl border border-rust/30 bg-rust/10 px-2.5 text-xs text-rust transition-colors hover:bg-rust/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                      "flex h-9 items-center gap-2 rounded-xl border border-rust/30 bg-rust/10 px-2.5 text-[13px] text-rust transition-colors hover:bg-rust/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                       isCollapsed && "h-10 w-10 justify-center p-0",
                     )}
                   >
@@ -499,7 +498,7 @@ export function Sidebar({
                   onClick={() => onViewChange("settings")}
                   aria-label={`${localModeStatus.label}. ${localModeStatus.detail}`}
                   className={cn(
-                    "flex h-9 cursor-help items-center gap-2 rounded-xl border border-border/60 bg-muted/30 px-2.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                    "flex h-9 cursor-help items-center gap-2 rounded-xl border border-border/60 bg-muted/30 px-2.5 text-[13px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
                     isCollapsed && "h-10 w-10 justify-center p-0"
                   )}
                 >
@@ -522,7 +521,7 @@ export function Sidebar({
                     <button
                       type="button"
                       onClick={() => onViewChange("settings")}
-                      className="min-w-0 flex-1 truncate rounded-lg px-1.5 py-0.5 text-left font-mono text-[10px] leading-none text-muted-foreground/80 transition-colors hover:text-foreground"
+                      className="min-w-0 flex-1 truncate rounded-lg px-1.5 py-0.5 text-left font-mono text-xs leading-none text-muted-foreground/80 dark:text-muted-foreground transition-colors hover:text-foreground"
                     >
                       Dictation · {dictationHotkey.label}
                     </button>
@@ -562,7 +561,7 @@ export function Sidebar({
                           {entry.keys.map((key, index) => (
                             <kbd
                               key={`${entry.label}-${index}`}
-                              className="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] leading-none text-foreground"
+                              className="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-xs leading-none text-foreground"
                             >
                               {key}
                             </kbd>

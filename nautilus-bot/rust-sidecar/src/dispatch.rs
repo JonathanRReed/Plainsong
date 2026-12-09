@@ -291,6 +291,211 @@ async fn publish_dictation_start_error_if_idle<E: crate::sidecar_handle::AppEmit
     }
 }
 
+/// Tells Electron a restore is still moving bytes, so its deadline counts
+/// from the last progress instead of from the start.
+async fn report_restore_progress(
+    handle: &crate::sidecar_handle::SidecarHandle,
+    control: &backup::RestoreControl,
+) -> std::convert::Infallible {
+    let mut reported = 0;
+    let mut ticks = tokio::time::interval(std::time::Duration::from_secs(10));
+    loop {
+        ticks.tick().await;
+        let copied = control.copied_bytes();
+        if copied != reported {
+            reported = copied;
+            handle.emit_event(
+                "backup-restore-progress",
+                serde_json::json!({ "copiedBytes": copied }),
+            );
+        }
+    }
+}
+
+async fn restore_backup_default(
+    state: &Arc<AppState>,
+    handle: &crate::sidecar_handle::SidecarHandle,
+    params: serde_json::Value,
+    control: &backup::RestoreControl,
+) -> Result<serde_json::Value, String> {
+    let operation_lease = state
+        .operation_coordinator
+        .acquire_library_replacement(operation_coordinator::OperationKind::Restore)
+        .await?;
+    let _storage_guard = state.audio_storage_gate.try_lock().map_err(|_| {
+        "Cannot restore while recording encryption or storage cleanup is active.".to_string()
+    })?;
+    if state.audio_capture.lock().await.is_recording() {
+        return Err("Stop the active meeting before restoring a backup.".to_string());
+    }
+    if active_dictation_session_id(state.as_ref()).await.is_some() {
+        return Err("Finish the active dictation before restoring a backup.".to_string());
+    }
+    if state
+        .db
+        .lock()
+        .await
+        .has_open_recording_audio_operations()
+        .map_err(|error| error.to_string())?
+    {
+        return Err(
+            "Finish or retry recording audio encryption before restoring a backup.".to_string(),
+        );
+    }
+    let backup_id: String =
+        serde_json::from_value(params["backupId"].clone()).map_err(|e| e.to_string())?;
+    let data_dir = crate::paths::data_dir()
+        .ok_or("Could not find data directory")?
+        .join("Plainsong");
+    let previous_settings = state.settings_manager.lock().await.settings().clone();
+    let mut database = state.db.lock().await;
+    let previous_publish_config = database.publish_config().map_err(|e| e.to_string())?;
+    let mut restore_attempt = operation_lease.into_restore_attempt()?;
+    let pending = {
+        let bm = state.backup_manager.lock().await;
+        match bm
+            .restore_backup(&backup_id, &data_dir, &mut database, control)
+            .await
+        {
+            Ok(pending) => pending,
+            Err(error) => {
+                if backup::restore_error_requires_recovery(&error) {
+                    state
+                        .operation_coordinator
+                        .quarantine_after_restore_failure(error.to_string());
+                }
+                if backup::restore_error_rolled_back(&error) {
+                    match db::Database::open_at_path(&data_dir.join("plainsong.db"), None) {
+                        Ok(reopened) => {
+                            *database = reopened;
+                        }
+                        Err(reopen_error) => {
+                            state.operation_coordinator.quarantine_after_restore_failure(
+                                format!("Original database could not reopen after restore failure: {reopen_error}"),
+                            );
+                        }
+                    }
+                }
+                restore_attempt.resolve();
+                return Err(error.to_string());
+            }
+        }
+    };
+    let outcome = pending.outcome();
+    let adoption = if outcome.restored_database {
+        match db::Database::open_at_path(&data_dir.join("plainsong.db"), None) {
+            Ok(mut reopened) => {
+                // A backup cannot re-enable publishing or replace the
+                // folder the user most recently approved.
+                let saved = reopened
+                    .save_publish_config(&previous_publish_config)
+                    .map_err(|error| {
+                        format!("Failed to preserve folder publishing settings: {error}")
+                    });
+                *database = reopened;
+                saved
+            }
+            Err(error) => Err(format!("Failed to reopen restored database: {error}")),
+        }
+    } else {
+        Ok(())
+    };
+    drop(database);
+    let acceptance = match adoption {
+        Ok(()) if outcome.restored_settings => {
+            reload_settings_after_restore(state.as_ref(), handle).await
+        }
+        result => result,
+    };
+    // The request was abandoned (deadline or cancel) while the restore was
+    // committing. The caller has already been told it failed, so put the
+    // previous library back instead of leaving a restore nobody accepted.
+    let acceptance = match acceptance {
+        Ok(()) if control.is_cancelled() => Err("Restore cancelled".to_string()),
+        result => result,
+    };
+    if let Err(error) = acceptance {
+        let mut failures = vec![error];
+        let mut recovery_failed = false;
+        let mut database = state.db.lock().await;
+        if outcome.restored_database {
+            if let Err(close_error) = database.close_for_restore() {
+                let message = format!("Cannot close restored database for recovery: {close_error}");
+                state
+                    .operation_coordinator
+                    .quarantine_after_restore_failure(message.clone());
+                restore_attempt.resolve();
+                return Err(message);
+            }
+        }
+        if let Err(recovery_error) = pending.rollback().await {
+            recovery_failed = true;
+            failures.push(format!("File recovery incomplete: {recovery_error}"));
+        }
+        if outcome.restored_database && !recovery_failed {
+            match db::Database::open_at_path(&data_dir.join("plainsong.db"), None) {
+                Ok(reopened) => {
+                    *database = reopened;
+                }
+                Err(recovery_error) => {
+                    recovery_failed = true;
+                    failures.push(format!(
+                        "Original database could not reopen after rollback: {recovery_error}"
+                    ));
+                }
+            }
+        }
+        drop(database);
+        if outcome.restored_settings {
+            *state.settings_manager.lock().await.settings_mut() = previous_settings.clone();
+            if let Err(recovery_error) = apply_restored_settings_to_runtime(
+                state.as_ref(),
+                handle,
+                previous_settings
+                    .transcription
+                    .meeting_custom_prompt
+                    .clone(),
+                previous_settings,
+            )
+            .await
+            {
+                recovery_failed = true;
+                failures.push(format!(
+                    "Runtime settings recovery incomplete: {recovery_error}"
+                ));
+            }
+        }
+        let message = failures.join("; ");
+        if recovery_failed {
+            state
+                .operation_coordinator
+                .quarantine_after_restore_failure(message.clone());
+        }
+        restore_attempt.resolve();
+        return Err(message);
+    }
+    if let Err(error) = pending.accept().await {
+        state
+            .operation_coordinator
+            .quarantine_after_restore_failure(error.to_string());
+        restore_attempt.resolve();
+        return Err(error.to_string());
+    }
+    restore_attempt.resolve();
+    Ok(serde_json::Value::Null)
+}
+
+/// Run `work` on its own task, so a cancelled request does not drop it. A
+/// dictation stop dropped after claiming its session leaves it "stopping" for
+/// good and deletes the captured audio's checkpoint.
+async fn finish_even_if_cancelled<T: Send + 'static>(
+    work: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
+) -> Result<T, String> {
+    tokio::spawn(work)
+        .await
+        .map_err(|error| format!("Dictation could not finish stopping: {error}"))?
+}
+
 /// Dispatch a JSON-RPC command by name to the appropriate handler function.
 /// Used by the sidecar binary's stdin loop.
 ///
@@ -393,7 +598,8 @@ pub async fn dispatch_command(
             let stop_reason = params
                 .get("stopReason")
                 .and_then(|v| v.as_str())
-                .unwrap_or("manual");
+                .unwrap_or("manual")
+                .to_string();
             // Optional session scoping (used by the VAD auto-stop path): a
             // stop carrying a sessionId only applies while that session is
             // still the active one. Manual stops omit it and behave as before.
@@ -405,16 +611,27 @@ pub async fn dispatch_command(
             // falls back to its own receipt time and names the field
             // honestly either way.
             let stop_gesture_epoch_ms = params.get("stopGestureEpochMs").and_then(|v| v.as_i64());
-            let result = stop_dictation_for_sidecar(
-                state.as_ref(),
-                handle,
-                stop_reason,
-                expected_session_id,
-                stop_gesture_epoch_ms,
-            )
+            // Held by the stop itself, so a restore still waits for it.
+            let stop_lease = state
+                .operation_coordinator
+                .try_acquire(operation_coordinator::OperationKind::Command)?;
+            let stop_state = Arc::clone(state);
+            let stop_handle = handle.clone();
+            let text = finish_even_if_cancelled(async move {
+                let _stop_lease = stop_lease;
+                let result = stop_dictation_for_sidecar(
+                    stop_state.as_ref(),
+                    &stop_handle,
+                    &stop_reason,
+                    expected_session_id,
+                    stop_gesture_epoch_ms,
+                )
+                .await;
+                reconcile_hands_free_monitor(stop_state.as_ref(), &stop_handle).await;
+                result
+            })
             .await?;
-            reconcile_hands_free_monitor(state.as_ref(), handle).await;
-            Ok(serde_json::json!({ "text": result }))
+            Ok(serde_json::json!({ "text": text }))
         }
         "force_stop_dictation" => {
             let expected_session_id = params.get("sessionId").and_then(|value| value.as_u64());
@@ -465,6 +682,71 @@ pub async fn dispatch_command(
             handle.window_command("hide-dictation-overlay", &serde_json::Value::Null);
             reconcile_hands_free_monitor(state.as_ref(), handle).await;
             Ok(serde_json::json!({ "text": "" }))
+        }
+        // The pill's discard control, Escape and the tray cancel. Quit and
+        // internal cleanup keep `force_stop_dictation`.
+        "discard_dictation" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(|value| value.as_u64())
+                .ok_or_else(|| "Discard needs the dictation's session.".to_string())?;
+            let result = crate::dictation_discard::discard_dictation_for_sidecar(
+                state.as_ref(),
+                handle,
+                session_id,
+            )
+            .await;
+            reconcile_hands_free_monitor(state.as_ref(), handle).await;
+            result
+        }
+        "undo_discarded_dictation" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(|value| value.as_u64())
+                .ok_or_else(|| "Undo needs the discarded dictation's session.".to_string())?;
+            // Undo runs the stop path, so it finishes even if the request is
+            // cancelled, like `stop_dictation`.
+            let undo_lease = state
+                .operation_coordinator
+                .try_acquire(operation_coordinator::OperationKind::Command)?;
+            let undo_state = Arc::clone(state);
+            let undo_handle = handle.clone();
+            finish_even_if_cancelled(async move {
+                let _undo_lease = undo_lease;
+                let result = crate::dictation_discard::undo_discarded_dictation_for_sidecar(
+                    undo_state.as_ref(),
+                    &undo_handle,
+                    session_id,
+                )
+                .await;
+                reconcile_hands_free_monitor(undo_state.as_ref(), &undo_handle).await;
+                result
+            })
+            .await
+        }
+        "refresh_hands_free_input" => {
+            let reopen = params.get("reopen").and_then(|value| value.as_bool()) == Some(true);
+            let (needs_reconcile, was_active) = {
+                let mut audio = state.audio_capture.lock().await;
+                let active = audio.is_hands_free_monitor_active();
+                (audio.hands_free_input_needs_reconcile(reopen), active)
+            };
+            static RETRY: std::sync::Mutex<HandsFreeRetry> =
+                std::sync::Mutex::new(HandsFreeRetry::new());
+            let allowed = {
+                let mut retry = RETRY
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                // A healthy monitor that must move (new device) reopens at once.
+                if reopen || (needs_reconcile && was_active) {
+                    *retry = HandsFreeRetry::new();
+                }
+                needs_reconcile && retry.allow(std::time::Instant::now())
+            };
+            if allowed {
+                reconcile_hands_free_monitor(state.as_ref(), handle).await;
+            }
+            Ok(serde_json::Value::Null)
         }
         "get_dictation_audio_level" => {
             let audio = state.audio_capture.lock().await;
@@ -2649,16 +2931,31 @@ pub async fn dispatch_command(
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_string);
             let handle_clone = handle.clone();
+            let download = Arc::new(
+                state
+                    .asr_manager
+                    .begin_download(provider_type, model_id.as_deref())
+                    .await,
+            );
+            handle.emit_event(
+                "readiness-invalidated",
+                serde_json::json!({
+                    "reason": "asr-download-started", "providerType": provider_type
+                }),
+            );
+            let reported = Arc::clone(&download);
             let cb: Box<dyn Fn(f32) + Send + Sync> = Box::new(move |progress| {
+                reported.report(progress);
                 handle_clone.emit_event(
                     "asr-download-progress",
-                    serde_json::json!([provider_type, progress]),
+                    serde_json::json!([provider_type, progress, reported.model_id()]),
                 );
             });
             let result = state
                 .asr_manager
                 .download_models(provider_type, model_id.as_deref(), cb)
                 .await;
+            drop(download);
             // Progress can reach 100 before provider readiness is invalidated.
             // This signal follows the authoritative cache update, including failures.
             handle.emit_event(
@@ -5161,7 +5458,8 @@ pub async fn dispatch_command(
         }
         "discard_pending_dictation_recovery" => {
             let dir = crate::dictation_checkpoint::dictation_checkpoint_directory()?;
-            crate::dictation_checkpoint::discard_dictation_recovery(&dir);
+            let saved_at_ms = params.get("savedAtMs").and_then(|value| value.as_i64());
+            crate::dictation_checkpoint::discard_dictation_recovery(&dir, saved_at_ms);
             Ok(serde_json::Value::Null)
         }
         // For the quit guard's "Copy text and quit": the words recognized so
@@ -5262,6 +5560,28 @@ pub async fn dispatch_command(
                 return Err("The dictation result is no longer available for review.".to_string());
             }
             Ok(serde_json::json!({ "held": true, "sessionId": session_id }))
+        }
+        "release_dictation_overlay_review" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|session_id| *session_id > 0)
+                .ok_or_else(|| "sessionId must be a positive integer".to_string())?;
+            let released = state
+                .dictation_overlay_state
+                .lock()
+                .map(|mut overlay| release_dictation_overlay_review(&mut overlay, session_id))
+                .map_err(|_| "Could not access the dictation result".to_string())?;
+            if let Some(delay_ms) = released {
+                schedule_dictation_overlay_idle_reset(
+                    state.as_ref(),
+                    handle,
+                    session_id,
+                    "review-released",
+                    delay_ms,
+                );
+            }
+            Ok(serde_json::json!({ "released": released.is_some(), "sessionId": session_id }))
         }
         "dismiss_dictation_overlay" => {
             // Dismissal hides the HUD; it does not stop capture. Reporting it
@@ -5401,6 +5721,10 @@ pub async fn dispatch_command(
                 .get("target")
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
+            let replace = params
+                .get("replace")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let (recording, transcript, export_context) = {
                 let db = state.db.lock().await;
                 let recording = db
@@ -5422,6 +5746,7 @@ pub async fn dispatch_command(
                 transcript.as_ref(),
                 &format,
                 validated_target.as_deref(),
+                replace,
                 &export_context,
             )
             .map_err(|e| e.to_string())?;
@@ -5447,6 +5772,10 @@ pub async fn dispatch_command(
                 .get("preview")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            let replace = params
+                .get("replace")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let (recording, transcript, export_context) = {
                 let db = state.db.lock().await;
                 let recording = db
@@ -5470,6 +5799,7 @@ pub async fn dispatch_command(
                 validated_target.as_deref(),
                 &redaction_level,
                 preview_mode,
+                replace,
                 &export_context,
             )
             .map_err(|e| e.to_string())?;
@@ -5593,8 +5923,17 @@ pub async fn dispatch_command(
                 .template_manager
                 .get_template(&template_id)
                 .ok_or_else(|| format!("Template not found: {}", template_id))?;
+            let replace = params
+                .get("replace")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let export_path = match target.as_deref() {
-                Some(path) => validate_export_target_path(state.as_ref(), path).await?,
+                Some(path) => {
+                    let path = validate_export_target_path(state.as_ref(), path).await?;
+                    transcription::refuse_unconfirmed_replace(Some(&path), replace)
+                        .map_err(|e| e.to_string())?;
+                    path
+                }
                 None => {
                     let fallback =
                         export::get_default_export_path(&recording, export::ExportFormat::Text);
@@ -5612,7 +5951,16 @@ pub async fn dispatch_command(
             } else {
                 rendered.as_bytes().to_vec()
             };
-            write_template_export(&export_path_buf, &bytes)?;
+            if target.is_some() {
+                if let Some(parent) = export_path_buf.parent() {
+                    crate::safe_fs::ensure_directory_without_links(parent)
+                        .map_err(|error| error.to_string())?;
+                }
+                transcription::publish_export(&export_path_buf, &bytes, true, replace)
+                    .map_err(|error| error.to_string())?;
+            } else {
+                write_template_export(&export_path_buf, &bytes)?;
+            }
             let mut db = state.db.lock().await;
             let _ = db.log_audit_event("recording_template_exported", Some(serde_json::json!({"recording_id": &recording_id, "template_id": &template_id, "bytes": bytes.len()})), "info");
             serde_json::to_value(models::TemplateExportResponse {
@@ -5761,15 +6109,9 @@ pub async fn dispatch_command(
             let snapshot = snapshot_live_database(state.as_ref()).await?;
             let backup_result = {
                 let bm = state.backup_manager.lock().await;
-                bm.create_backup(&data_dir, Some(&snapshot)).await
+                bm.create_backup(&data_dir, Some(snapshot.path())).await
             };
-            if let Err(error) = std::fs::remove_file(&snapshot) {
-                tracing::warn!(
-                    "Failed to remove temporary database snapshot {}: {}",
-                    snapshot.display(),
-                    error
-                );
-            }
+            drop(snapshot);
             let info = backup_result.map_err(|e| e.to_string())?;
             serde_json::to_value(info).map_err(|e| e.to_string())
         }
@@ -5788,165 +6130,16 @@ pub async fn dispatch_command(
             serde_json::to_value(info).map_err(|e| e.to_string())
         }
         "restore_backup_default" => {
-            let operation_lease = state
-                .operation_coordinator
-                .acquire_library_replacement(operation_coordinator::OperationKind::Restore)
-                .await?;
-            let _storage_guard = state.audio_storage_gate.try_lock().map_err(|_| {
-                "Cannot restore while recording encryption or storage cleanup is active."
-                    .to_string()
-            })?;
-            if state.audio_capture.lock().await.is_recording() {
-                return Err("Stop the active meeting before restoring a backup.".to_string());
-            }
-            if active_dictation_session_id(state.as_ref()).await.is_some() {
-                return Err("Finish the active dictation before restoring a backup.".to_string());
-            }
-            if state
-                .db
-                .lock()
-                .await
-                .has_open_recording_audio_operations()
-                .map_err(|error| error.to_string())?
-            {
-                return Err(
-                    "Finish or retry recording audio encryption before restoring a backup."
-                        .to_string(),
-                );
-            }
-            let backup_id: String =
-                serde_json::from_value(params["backupId"].clone()).map_err(|e| e.to_string())?;
-            let data_dir = crate::paths::data_dir()
-                .ok_or("Could not find data directory")?
-                .join("Plainsong");
-            let previous_settings = state.settings_manager.lock().await.settings().clone();
-            let mut database = state.db.lock().await;
-            let previous_publish_config = database.publish_config().map_err(|e| e.to_string())?;
-            let mut restore_attempt = operation_lease.into_restore_attempt()?;
-            let pending = {
-                let bm = state.backup_manager.lock().await;
-                match bm
-                    .restore_backup(&backup_id, &data_dir, &mut database)
-                    .await
-                {
-                    Ok(pending) => pending,
-                    Err(error) => {
-                        if backup::restore_error_requires_recovery(&error) {
-                            state
-                                .operation_coordinator
-                                .quarantine_after_restore_failure(error.to_string());
-                        }
-                        if backup::restore_error_rolled_back(&error) {
-                            match db::Database::open_at_path(&data_dir.join("plainsong.db"), None) {
-                                Ok(reopened) => {
-                                    *database = reopened;
-                                }
-                                Err(reopen_error) => {
-                                    state.operation_coordinator.quarantine_after_restore_failure(
-                                        format!("Original database could not reopen after restore failure: {reopen_error}"),
-                                    );
-                                }
-                            }
-                        }
-                        restore_attempt.resolve();
-                        return Err(error.to_string());
-                    }
+            let control = backup::RestoreControl::default();
+            let state = Arc::clone(state);
+            let handle = handle.clone();
+            backup::run_restore_detached(control.clone(), async move {
+                tokio::select! {
+                    result = restore_backup_default(&state, &handle, params, &control) => result,
+                    never = report_restore_progress(&handle, &control) => match never {},
                 }
-            };
-            let outcome = pending.outcome();
-            let adoption = if outcome.restored_database {
-                match db::Database::open_at_path(&data_dir.join("plainsong.db"), None) {
-                    Ok(mut reopened) => {
-                        // A backup cannot re-enable publishing or replace the
-                        // folder the user most recently approved.
-                        let saved = reopened
-                            .save_publish_config(&previous_publish_config)
-                            .map_err(|error| {
-                                format!("Failed to preserve folder publishing settings: {error}")
-                            });
-                        *database = reopened;
-                        saved
-                    }
-                    Err(error) => Err(format!("Failed to reopen restored database: {error}")),
-                }
-            } else {
-                Ok(())
-            };
-            drop(database);
-            let acceptance = match adoption {
-                Ok(()) if outcome.restored_settings => {
-                    reload_settings_after_restore(state.as_ref(), handle).await
-                }
-                result => result,
-            };
-            if let Err(error) = acceptance {
-                let mut failures = vec![error];
-                let mut recovery_failed = false;
-                let mut database = state.db.lock().await;
-                if outcome.restored_database {
-                    if let Err(close_error) = database.close_for_restore() {
-                        let message =
-                            format!("Cannot close restored database for recovery: {close_error}");
-                        state
-                            .operation_coordinator
-                            .quarantine_after_restore_failure(message.clone());
-                        restore_attempt.resolve();
-                        return Err(message);
-                    }
-                }
-                if let Err(recovery_error) = pending.rollback().await {
-                    recovery_failed = true;
-                    failures.push(format!("File recovery incomplete: {recovery_error}"));
-                }
-                if outcome.restored_database && !recovery_failed {
-                    match db::Database::open_at_path(&data_dir.join("plainsong.db"), None) {
-                        Ok(reopened) => {
-                            *database = reopened;
-                        }
-                        Err(recovery_error) => {
-                            recovery_failed = true;
-                            failures.push(format!("Original database could not reopen after rollback: {recovery_error}"));
-                        }
-                    }
-                }
-                drop(database);
-                if outcome.restored_settings {
-                    *state.settings_manager.lock().await.settings_mut() = previous_settings.clone();
-                    if let Err(recovery_error) = apply_restored_settings_to_runtime(
-                        state.as_ref(),
-                        handle,
-                        previous_settings
-                            .transcription
-                            .meeting_custom_prompt
-                            .clone(),
-                        previous_settings,
-                    )
-                    .await
-                    {
-                        recovery_failed = true;
-                        failures.push(format!(
-                            "Runtime settings recovery incomplete: {recovery_error}"
-                        ));
-                    }
-                }
-                let message = failures.join("; ");
-                if recovery_failed {
-                    state
-                        .operation_coordinator
-                        .quarantine_after_restore_failure(message.clone());
-                }
-                restore_attempt.resolve();
-                return Err(message);
-            }
-            if let Err(error) = pending.accept().await {
-                state
-                    .operation_coordinator
-                    .quarantine_after_restore_failure(error.to_string());
-                restore_attempt.resolve();
-                return Err(error.to_string());
-            }
-            restore_attempt.resolve();
-            Ok(serde_json::Value::Null)
+            })
+            .await
         }
         "verify_backup_cloud_connection" => {
             let bm = state.backup_manager.lock().await;
@@ -6103,6 +6296,15 @@ mod dictation_start_error_race_tests {
                 assert_eq!(phases.last().map(String::as_str), Some("preparing"));
             }
         });
+    }
+
+    #[test]
+    fn dictation_stop_reconciles_hands_free_before_propagating_failure() {
+        const SOURCE: &str = include_str!("dispatch.rs");
+        let (_, stop) = SOURCE.split_once("\"stop_dictation\" => {").unwrap();
+        let (stop, _) = stop.split_once("\"force_stop_dictation\" => {").unwrap();
+        let (completion, _) = stop.split_once("reconcile_hands_free_monitor(").unwrap();
+        assert!(!completion.contains(".await?"));
     }
 
     #[test]
@@ -6325,5 +6527,31 @@ mod note_publishing_deletion_tests {
                 .contains(message));
         }
         assert!(deletable_recording_bundle(&db, "missing").is_err());
+    }
+}
+
+#[cfg(test)]
+mod cancelled_stop_tests {
+    use super::finish_even_if_cancelled;
+
+    #[tokio::test]
+    async fn a_cancelled_request_does_not_cancel_the_stop_it_started() {
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let (finished_tx, finished_rx) = tokio::sync::oneshot::channel();
+        let request = tokio::spawn(finish_even_if_cancelled(async move {
+            started_tx.send(()).unwrap();
+            release_rx.await.map_err(|error| error.to_string())?;
+            finished_tx.send(()).unwrap();
+            Ok(())
+        }));
+        started_rx.await.unwrap();
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        let _ = release_tx.send(());
+        assert!(
+            finished_rx.await.is_ok(),
+            "the stop must reach its own cleanup"
+        );
     }
 }

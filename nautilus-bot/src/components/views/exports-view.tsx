@@ -16,6 +16,8 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { EmptyState } from "@/components/ui/empty-state";
 import { requestMainView } from "@/lib/navigation";
 import { describeAnalysisSourceReview, readMeetingIntegrity } from "@/lib/meeting-recovery";
+import { stripTransportPrefix } from "@/lib/meeting-start-error";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   Select,
   SelectContent,
@@ -27,6 +29,24 @@ import { ExternalLink, FileAudio, FileOutput, Loader2, Eye, RefreshCw } from "lu
 
 type ExportFormat = RecordingExportFormat;
 type RedactionLevel = "none" | "basic" | "strict";
+
+/** The sidecar's refusal to write over a file nobody agreed to replace. */
+function existingTargetPath(error: unknown): string | null {
+  const message = error instanceof Error ? error.message : "";
+  return /EXPORT_TARGET_EXISTS: (.+)$/.exec(message)?.[1] ?? null;
+}
+
+function describeExportError(error: unknown, fallback: string): string {
+  const message = error instanceof Error ? stripTransportPrefix(error.message) : "";
+  const exportFolder = /outside approved export folder '(.+)'/.exec(message)?.[1];
+  if (exportFolder) {
+    return `Plainsong can only save inside your export folder, ${exportFolder}. To save somewhere else, first choose that folder in Settings > Privacy & data > Export folder.`;
+  }
+  if (/outside approved Plainsong roots|legacy export folder is not approved/.test(message)) {
+    return "Plainsong can't save there yet. To approve a folder, open Settings > Privacy & data > Export folder and press Choose export folder. A path inside Documents/Plainsong also works.";
+  }
+  return message || fallback;
+}
 
 /**
  * The dropdown, in the order a person is likely to want them. Labels name the
@@ -92,7 +112,7 @@ function PreviewPlaceholder({ children }: { children: string }) {
 }
 
 export function ExportsView() {
-  const { recordings, isLoading: recordingsLoading, error: recordingsError } = useRecordings();
+  const { recordings, hasLoaded: recordingsHasLoaded, error: recordingsError } = useRecordings();
   const [recordingId, setRecordingId] = useState<string>("");
   const [format, setFormat] = useState<ExportFormat>("markdown");
   const [redactionLevel, setRedactionLevel] = useState<RedactionLevel>("basic");
@@ -108,6 +128,7 @@ export function ExportsView() {
   const [templateTargetPath, setTemplateTargetPath] = useState("");
   const [lastTemplateExportPath, setLastTemplateExportPath] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pendingReplace, setPendingReplace] = useState<{ path: string; replace: () => void } | null>(null);
 
   const mountedRef = useRef(true);
   const exportPendingRef = useRef(false);
@@ -211,7 +232,7 @@ export function ExportsView() {
     }
   };
 
-  const exportNow = async () => {
+  const exportNow = async (replace = false) => {
     const selection = beginExport("file");
     if (!selection) return;
     setLastExportPath(null);
@@ -221,13 +242,16 @@ export function ExportsView() {
         redactionLevel,
         target: targetPath.trim() || undefined,
         preview: false,
+        ...(replace ? { replace } : {}),
       });
       if (!isCurrentExport(selection)) return;
       if (!result.exportPath) throw new Error("Export did not return a file path");
       setLastExportPath(result.exportPath ?? null);
     } catch (e) {
       if (!isCurrentExport(selection)) return;
-      setError(e instanceof Error ? e.message : "Export failed");
+      const existing = existingTargetPath(e);
+      if (existing) setPendingReplace({ path: existing, replace: () => void exportNow(true) });
+      else setError(describeExportError(e, "Export failed"));
     } finally {
       finishExport();
     }
@@ -266,7 +290,7 @@ export function ExportsView() {
     }
   };
 
-  const exportTemplateNow = async () => {
+  const exportTemplateNow = async (replace = false) => {
     const selection = beginExport("templateFile");
     if (!selection) return;
     setLastTemplateExportPath(null);
@@ -279,6 +303,7 @@ export function ExportsView() {
         preview: false,
         target: templateTargetPath.trim() || undefined,
         redactionLevel,
+        ...(replace ? { replace } : {}),
       });
       if (!isCurrentExport(selection)) return;
       if (!result.exportPath) {
@@ -287,7 +312,9 @@ export function ExportsView() {
       setLastTemplateExportPath(result.exportPath);
     } catch (e) {
       if (!isCurrentExport(selection)) return;
-      setError(e instanceof Error ? e.message : "Template export failed");
+      const existing = existingTargetPath(e);
+      if (existing) setPendingReplace({ path: existing, replace: () => void exportTemplateNow(true) });
+      else setError(describeExportError(e, "Template export failed"));
     } finally {
       finishExport();
     }
@@ -321,7 +348,7 @@ export function ExportsView() {
             </div>
           ) : null}
 
-          {!recordingsLoading && !recordingsError && recordings.length === 0 ? (
+          {recordingsHasLoaded && !recordingsError && recordings.length === 0 ? (
             <EmptyState
               icon={<FileAudio className="h-8 w-8" />}
               title="No recordings to export"
@@ -432,7 +459,7 @@ export function ExportsView() {
                 {isWorking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Eye className="mr-2 h-4 w-4" />}
                 Preview
               </Button>
-              <Button onClick={exportNow} disabled={isWorking || !recordingId}>
+              <Button onClick={() => void exportNow()} disabled={isWorking || !recordingId}>
                 {isWorking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileOutput className="mr-2 h-4 w-4" />}
                 Export
               </Button>
@@ -543,7 +570,7 @@ export function ExportsView() {
                 Render Preview
               </Button>
               <Button
-                onClick={exportTemplateNow}
+                onClick={() => void exportTemplateNow()}
                 disabled={isWorking || templatesLoading || !recordingId || !selectedTemplateId}
               >
                 {isWorking ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileOutput className="mr-2 h-4 w-4" />}
@@ -583,6 +610,18 @@ export function ExportsView() {
           </section>
         </div>
       </ScrollArea>
+      <ConfirmDialog
+        open={pendingReplace !== null}
+        title={`Replace ${pendingReplace?.path.split(/[\\/]/).pop()}?`}
+        description={`A file is already saved at ${pendingReplace?.path}. Replacing it can't be undone.`}
+        confirmLabel="Replace file"
+        onCancel={() => setPendingReplace(null)}
+        onConfirm={() => {
+          const pending = pendingReplace;
+          setPendingReplace(null);
+          pending?.replace();
+        }}
+      />
     </div>
   );
 }

@@ -8,6 +8,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 
 type Theme = "light" | "dark" | "system";
 
@@ -21,7 +22,8 @@ const THEME_OPTIONS: Array<{
   { value: "system", label: "System", icon: Monitor },
 ];
 
-function ThemeToggleComponent() {
+/** The whole row is the trigger; `children` is its visible label. */
+function ThemeToggleComponent({ className, children }: { className?: string; children?: React.ReactNode }) {
   const { theme, setTheme, isDark } = useTheme();
 
   const getIcon = () => {
@@ -38,12 +40,12 @@ function ThemeToggleComponent() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="relative">
-          {getIcon()}
-          <span className="sr-only">Toggle theme</span>
+        <Button variant="ghost" aria-label="Toggle theme" className={cn("justify-start font-normal", className)}>
+          <span className="flex size-8 shrink-0 items-center justify-center">{getIcon()}</span>
+          {children}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent align="start">
         {THEME_OPTIONS.map((option) => {
           const Icon = option.icon;
           const selected = theme === option.value;

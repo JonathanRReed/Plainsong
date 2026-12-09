@@ -399,3 +399,14 @@ describe("language boundaries", () => {
     expect(asrLanguageName("zz")).toBe("zz");
   });
 });
+
+describe("live preview language names", () => {
+  it("names every language the preview model file lists", () => {
+    // NEMOTRON_STREAMING_LANGUAGES in rust-sidecar/src/asr/transcribe_cpp.rs.
+    const codes = [
+      "en", "es", "fr", "it", "pt", "nl", "de", "tr", "ru", "ar", "hi", "ja", "ko", "vi", "uk", "pl",
+      "sv", "cs", "nb", "da", "bg", "fi", "hr", "sk", "zh", "hu", "ro", "et",
+    ];
+    expect(codes.filter((code) => asrLanguageName(code) === code)).toEqual([]);
+  });
+});

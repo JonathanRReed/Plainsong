@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   OVERLAY_DOCK_SNAP_DISTANCE,
   isOverlayAnchorOnScreen,
+  recentreSavedOverlayAnchor,
+  resolveCentredOverlayResize,
   resolveDockedOverlayBounds,
   resolveInitialOverlayAnchor,
   resolveOverlayBounds,
@@ -228,6 +230,82 @@ describe("resolveOverlayBounds", () => {
   });
 });
 
+describe("the bottom pill widening for its actions", () => {
+  const narrow = { width: 332, height: 64 };
+  const wide = { width: 432, height: 64 };
+  const middle = (bounds: { x: number; width: number }) => bounds.x + bounds.width / 2;
+  const resting = (workArea: OverlayWorkArea, left: number) =>
+    resolveOverlayBounds({
+      workArea,
+      size: narrow,
+      anchor: { bottom: workArea.y + workArea.height - 40, left },
+    });
+
+  it("stays centred on the same point and returns to where it was", () => {
+    for (const workArea of WORK_AREAS) {
+      const start = resting(
+        workArea,
+        resolveInitialOverlayAnchor({ workArea, size: narrow, kind: "dictation" }).left,
+      );
+      const widened = resolveCentredOverlayResize({ workArea, size: wide, current: start });
+      expect(middle(widened.bounds)).toBe(middle(start));
+      expect(widened.bounds.y).toBe(start.y);
+      const back = resolveCentredOverlayResize({
+        workArea,
+        size: narrow,
+        current: widened.bounds,
+        remembered: widened.remembered,
+      });
+      expect(back.bounds).toEqual(start);
+    }
+  });
+
+  it("stays on screen at either side without creeping inwards", () => {
+    for (const workArea of WORK_AREAS) {
+      for (const left of [workArea.x, workArea.x + workArea.width - narrow.width]) {
+        const start = resting(workArea, left);
+        const widened = resolveCentredOverlayResize({ workArea, size: wide, current: start });
+        expect(widened.bounds.x).toBeGreaterThanOrEqual(workArea.x);
+        expect(widened.bounds.x + widened.bounds.width).toBeLessThanOrEqual(
+          workArea.x + workArea.width,
+        );
+        const back = resolveCentredOverlayResize({
+          workArea,
+          size: narrow,
+          current: widened.bounds,
+          remembered: widened.remembered,
+        });
+        expect(back.bounds).toEqual(start);
+      }
+    }
+  });
+
+  it("forgets the old centre once the pill has been moved", () => {
+    const workArea = WORK_AREAS[0];
+    const widened = resolveCentredOverlayResize({
+      workArea,
+      size: wide,
+      current: resting(workArea, 500),
+    });
+    const moved = { ...widened.bounds, x: widened.bounds.x + 200 };
+    const back = resolveCentredOverlayResize({
+      workArea,
+      size: narrow,
+      current: moved,
+      remembered: widened.remembered,
+    });
+    expect(middle(back.bounds)).toBe(middle(moved));
+  });
+
+  it("reopens a dragged pill about the point it was dropped, whatever its width", () => {
+    const anchor = { bottom: 900, left: 400 };
+    expect(recentreSavedOverlayAnchor(anchor, 332, 432)).toEqual({ bottom: 900, left: 350 });
+    expect(recentreSavedOverlayAnchor(anchor, 432, 332)).toEqual({ bottom: 900, left: 450 });
+    // A position saved before the width was recorded keeps its left edge.
+    expect(recentreSavedOverlayAnchor(anchor, undefined, 432)).toEqual(anchor);
+  });
+});
+
 describe("isOverlayAnchorOnScreen", () => {
   it("accepts an anchor the user dragged to a connected display", () => {
     expect(isOverlayAnchorOnScreen({ left: 600, bottom: 800 }, WORK_AREAS)).toBe(
@@ -301,7 +379,7 @@ describe("dictation pill size and dock", () => {
 
   it("scales the pill window by the size preset", () => {
     for (const [scale, expected] of [
-      [1.3, { width: 369, height: 83 }],
+      [1.3, { width: 432, height: 83 }],
     ] as const) {
       expect(
         getPopupSize("minimal", "done", null, null, { dock: "bottom", scale }),

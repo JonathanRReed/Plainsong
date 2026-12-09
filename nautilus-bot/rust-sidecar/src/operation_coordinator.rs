@@ -76,6 +76,8 @@ pub(crate) struct OperationCoordinator {
 pub(crate) const DICTATION_ACTIVE_CAPTURE_ERROR: &str =
     "Dictation is running. Finish it, then try again.";
 
+const QUEUE_REPORT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
+
 tokio::task_local! {
     static POST_CALL_SCOPE: ();
 }
@@ -88,9 +90,23 @@ impl OperationCoordinator {
         label: &'static str,
         work: F,
     ) -> F::Output {
+        self.run_post_call_reporting_queue(label, |_| {}, work)
+            .await
+    }
+
+    /// `run_post_call` that reports it is queued: `queued` runs when the job
+    /// first has to wait and again every ten seconds, so a window opened later
+    /// learns of it too, and at no other time unless the cause changes. Its argument says whether a live meeting is the cause.
+    pub(crate) async fn run_post_call_reporting_queue<F: std::future::Future>(
+        self: &Arc<Self>,
+        label: &'static str,
+        mut queued: impl FnMut(bool),
+        work: F,
+    ) -> F::Output {
         if POST_CALL_SCOPE.try_with(|_| ()).is_ok() {
             return work.await;
         }
+        let mut reported: Option<(tokio::time::Instant, bool)> = None;
         let _lease = loop {
             let notified = self.changes.notified();
             tokio::pin!(notified);
@@ -98,7 +114,17 @@ impl OperationCoordinator {
             if let Ok(lease) = self.try_acquire_named(OperationKind::HeavyPostCall, label) {
                 break lease;
             }
-            notified.await;
+            let live = self.is_active(OperationKind::Capture);
+            let now = tokio::time::Instant::now();
+            let report_at = match reported {
+                Some((at, was_live)) if was_live == live && now < at + QUEUE_REPORT_INTERVAL => at,
+                _ => {
+                    queued(live);
+                    reported = Some((now, live));
+                    now
+                }
+            };
+            let _ = tokio::time::timeout_at(report_at + QUEUE_REPORT_INTERVAL, notified).await;
         };
         POST_CALL_SCOPE.scope((), work).await
     }
@@ -550,6 +576,36 @@ mod tests {
         assert!(coordinator
             .try_acquire_with_pressure(OperationKind::SemanticIndex, MemoryPressure::Normal)
             .is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_queued_post_call_job_says_what_it_waits_for() {
+        let coordinator = OperationCoordinator::new();
+        let capture = coordinator.try_acquire(OperationKind::Capture).unwrap();
+        let reports = std::cell::RefCell::new(Vec::new());
+        let job = coordinator.run_post_call_reporting_queue(
+            "meeting transcription",
+            |live| reports.borrow_mut().push(live),
+            async { 7 },
+        );
+        tokio::pin!(job);
+        assert!(futures_util::poll!(&mut job).is_pending());
+        assert_eq!(*reports.borrow(), [true]);
+        // Other work finishing wakes the queue; it must not report each time,
+        // since a report makes the window send more commands.
+        for _ in 0..3 {
+            drop(coordinator.try_acquire(OperationKind::Command).unwrap());
+            assert!(futures_util::poll!(&mut job).is_pending());
+        }
+        assert_eq!(*reports.borrow(), [true]);
+        drop(capture);
+        assert_eq!(job.await, 7);
+        assert_eq!(*reports.borrow(), [true]);
+
+        let ran = coordinator
+            .run_post_call_reporting_queue("another", |_| panic!("not queued"), async { 1 })
+            .await;
+        assert_eq!(ran, 1);
     }
 
     #[test]

@@ -824,7 +824,9 @@ describe("Models screen", () => {
     expect(await within(meetingsRow).findByRole("button", { name: "Downloading…" })).toBeDisabled();
     await waitFor(() => expect(emitProgress).not.toBeNull());
     act(() => {
-      emitProgress?.({ payload: ["parakeet", 37.2] });
+      emitProgress?.({ payload: ["parakeet", 37.2, "parakeet-tdt-0.6b-v3"] });
+      // Another model of the same engine, downloading from another screen.
+      emitProgress?.({ payload: ["parakeet", 90, "parakeet-tdt-0.6b-v2"] });
     });
     expect(await within(meetingsRow).findByRole("button", { name: "Downloading 37%" })).toBeDisabled();
 
@@ -1084,6 +1086,41 @@ describe("Models screen", () => {
     // Finished models are not repeated here.
     expect(within(drawer).queryByText("Whisper Tiny")).not.toBeInTheDocument();
     expect(within(drawer).queryByText(/Compatible/)).not.toBeInTheDocument();
+  });
+
+  it("says what an active cloud speech service receives for each task", async () => {
+    getAsrProviderInventoryMock.mockResolvedValue([
+      ...inventoryFixture(),
+      {
+        providerType: "openai_cloud",
+        name: "OpenAI Whisper (Cloud)",
+        description: "Cloud",
+        isAvailable: true,
+        inferenceEnabled: true,
+        selectedModelId: "whisper-1",
+        modelOptions: [{ id: "whisper-1", label: "Whisper-1" }],
+        downloadStatus: "Downloaded",
+      },
+    ]);
+    const initial = settingsFixture();
+    Object.assign(initial.transcription, {
+      useSharedAsrSelection: false,
+      dictationProvider: "openai_cloud",
+      dictationModelId: "whisper-1",
+      meetingProvider: "openai_cloud",
+      meetingModelId: "whisper-1",
+    });
+    render(<Harness initial={initial} />);
+
+    const dictation = await screen.findByRole("region", { name: "Speech for dictation" });
+    expect(
+      await within(dictation).findByText(/dictionary terms and snippet triggers are sent with the audio/),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Speech for meetings" })).getByText(
+        "Meeting audio is uploaded to the service. Your dictionary is not sent with meetings.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("says when the dictation model is for dictation only, and leads to the meetings model", async () => {

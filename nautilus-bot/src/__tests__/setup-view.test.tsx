@@ -247,7 +247,9 @@ describe("SetupView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setupStatusMock.providers = setupStatusMock.providers.filter(
-      (provider) => provider.providerType !== "macos_apple_speech",
+      (provider) =>
+        provider.providerType !== "macos_apple_speech" &&
+        provider.providerType !== "cohere_transcribe",
     );
     setupStatusMock.loading = false;
     setupStatusMock.error = null;
@@ -387,6 +389,21 @@ describe("SetupView", () => {
         "Dictation is ready. If it stops working, run the checks below.",
       ),
     ).not.toBeInTheDocument();
+  });
+
+  it("says what a cloud speech service receives beside its status", () => {
+    const original = setupStatusMock.providers;
+    setupStatusMock.providers = [
+      { ...original[0], providerType: "groq", name: "Groq", selectedModelId: "whisper-large-v3", modelOptions: [{ id: "whisper-large-v3", label: "Whisper Large v3" }] },
+    ];
+    try {
+      render(<SetupView />);
+      expect(
+        screen.getByText(/dictionary terms and snippet triggers are sent with the audio/),
+      ).toBeInTheDocument();
+    } finally {
+      setupStatusMock.providers = original;
+    }
   });
 
   it("offers Apple Speech permission recovery without making the route look ready", async () => {
@@ -756,5 +773,31 @@ describe("SetupView", () => {
 
     expect(screen.getByText("Apple Speech permission")).toBeInTheDocument();
     expect(screen.getAllByText("Checking").length).toBeGreaterThan(0);
+  });
+
+  it("asks for a missing API key in plain words, not as a missing model", async () => {
+    setupStatusMock.providers = [
+      ...setupStatusMock.providers,
+      {
+        ...setupStatusMock.providers[0],
+        providerType: "cohere_transcribe",
+        name: "Cohere Transcribe",
+        runtimeStatus: "missing_model",
+        runtimeMessage: "Set CO_API_KEY to enable Cohere Transcribe cloud.",
+        runtimeDetails: {
+          missingFiles: ["CO_API_KEY"],
+          setupAction: "Get API key from https://dashboard.cohere.com/api-keys and set in Settings > Search & AI > API keys.",
+        },
+      },
+    ];
+
+    render(<SetupView />);
+
+    expect(
+      await screen.findByText("Add a Cohere API key in Settings > Search & AI > API keys."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Needs API key")).toBeInTheDocument();
+    expect(screen.getByText(/dashboard\.cohere\.com/)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("CO_API_KEY");
   });
 });

@@ -156,6 +156,7 @@ export type DownloadStatus =
   | { NotDownloaded: Record<string, never> }
   | { Downloaded: Record<string, never> }
   | { Downloading: { progress: number } }
+  | { downloading: number }
   | { Error: string | { 0: string } };
 
 export interface BenchmarkResult {

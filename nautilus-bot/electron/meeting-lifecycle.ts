@@ -83,6 +83,35 @@ export function nextActiveMeetingPhase(
 }
 
 /**
+ * The lifecycle event a recording status stands for when the active meeting
+ * finished transcribing without one. That happens when another capture or
+ * import owns the overlay by then: only the status is sent, and without this
+ * the finished meeting would count as transcribing for as long as the app
+ * stays open.
+ */
+export function lifecycleEventForFinishedTranscription(
+  activeRecordingId: string | null,
+  activePhase: MeetingLifecyclePhase | null,
+  recordingId: string,
+  status: string,
+): MeetingLifecycleEvent | null {
+  if (recordingId !== activeRecordingId || activePhase !== "processing") {
+    return null;
+  }
+  switch (status) {
+    case "completed":
+      return { phase: "ready", recordingId };
+    case "pending":
+      return { phase: "recoverable", recordingId };
+    case "error":
+    case "cancelled":
+      return { phase: status, recordingId };
+    default:
+      return null;
+  }
+}
+
+/**
  * What to tell the reader when the background service stops under a meeting.
  * Capture stopping and transcription stopping are different losses: the
  * first ends the recording early, the second only needs the saved audio

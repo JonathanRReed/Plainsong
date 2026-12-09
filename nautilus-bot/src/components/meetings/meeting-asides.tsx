@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { formatClock } from "@/lib/playback";
 import { deleteRecordingAside, exportRecordingAudio, type MeetingAside } from "@/lib/backend/meeting-asides";
 
@@ -12,6 +13,7 @@ export function MeetingAsides({ recordingId, asides, onDelete, onSeek }: {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<MeetingAside | null>(null);
   if (asides.length === 0) return null;
 
   async function remove(asideId: string) {
@@ -57,11 +59,23 @@ export function MeetingAsides({ recordingId, asides, onDelete, onSeek }: {
                 <span className="mr-2 tabular-nums">{formatClock(aside.startTime)}</span>
                 <span>{aside.rows.map(row => row.text).join(" ") || "Audio only"}</span>
               </button>
-              <Button type="button" variant="ghost" size="sm" disabled={busy} aria-label={`Delete aside at ${formatClock(aside.startTime)}`} onClick={() => void remove(aside.asideId)}>Delete</Button>
+              <Button type="button" variant="ghost" size="sm" disabled={busy} aria-label={`Delete aside at ${formatClock(aside.startTime)}`} onClick={() => setPendingDelete(aside)}>Delete</Button>
             </li>
           ))}
         </ul>
       ) : null}
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={`Delete the aside at ${formatClock(pendingDelete?.startTime ?? 0)}?`}
+        description="Its words are removed from this meeting. Transcribing the meeting again will not bring it back."
+        confirmLabel="Delete aside"
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => {
+          const aside = pendingDelete;
+          setPendingDelete(null);
+          if (aside) void remove(aside.asideId);
+        }}
+      />
     </div>
   );
 }

@@ -478,13 +478,13 @@ function AppShell() {
     };
   }, [showView]);
 
-  // Main sends this right after "main-view-requested", before a lazily loaded
-  // Meetings view can be listening, so App parks it for the view to take.
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen("meeting-start-requested", () => {
-      if (!disposed) queueMeetingStartRequest();
+      if (disposed) return;
+      showView("recordings");
+      queueMeetingStartRequest();
     }).then((dispose) => {
       if (disposed) {
         dispose?.();
@@ -496,7 +496,7 @@ function AppShell() {
       disposed = true;
       unlisten?.();
     };
-  }, []);
+  }, [showView]);
 
   useEffect(() => {
     const handleOpenOnboarding = (event: Event) => {
@@ -643,11 +643,11 @@ function AppShell() {
         aria-label="Checking first-run setup"
         data-workspace-loading=""
       >
-        <div aria-hidden="true" className="flex w-72 shrink-0 flex-col gap-5 border-r border-border/70 bg-card/80 px-6 pt-16">
+        <div aria-hidden="true" className={`flex shrink-0 flex-col gap-5 border-r border-border/70 bg-card/80 pt-16 ${sidebarCollapsed ? "w-[72px] items-center px-5" : "w-72 px-6"}`}>
           <span className="neume mb-6" />
-          <span className="h-3 w-24 rounded-sm bg-muted" />
-          <span className="h-3 w-32 rounded-sm bg-muted" />
-          <span className="h-3 w-20 rounded-sm bg-muted" />
+          <span className="h-3 w-24 max-w-full rounded-sm bg-muted" />
+          <span className="h-3 w-32 max-w-full rounded-sm bg-muted" />
+          <span className="h-3 w-20 max-w-full rounded-sm bg-muted" />
         </div>
         <div aria-hidden="true" className="flex flex-1 items-center justify-center">
           <span className="neume" />
@@ -685,7 +685,7 @@ function AppShell() {
           ref={mainRef}
           tabIndex={-1}
           aria-label={`${activeViewLabel} workspace`}
-          className="app-main-surface min-w-0 flex-1 overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+          className="app-main-surface min-w-0 flex-1 overflow-hidden outline-none"
         >
           <Suspense
             fallback={

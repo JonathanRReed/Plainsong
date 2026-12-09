@@ -1430,6 +1430,27 @@ describe("RecordingsView", () => {
     expect(screen.queryByText(/Last update/)).not.toBeInTheDocument();
   });
 
+  it("says a queued meeting is waiting, not transcribing, until its turn", async () => {
+    recordings[0] = { ...recordings[0], status: "processing" };
+    backend.getRecording.mockResolvedValue({ ...recordings[0] });
+    backend.getTranscript.mockResolvedValue(null);
+    render(<RecordingsView />);
+    fireEvent.click(screen.getByText("Weekly sync"));
+    expect((await screen.findAllByText("Transcribing")).length).toBeGreaterThan(0);
+    const report = (extra: Record<string, unknown>) =>
+      act(async () => eventListeners.get("recording-status-changed")?.({
+        payload: { recordingId: "r1", status: "processing", ...extra },
+      }));
+
+    await report({ queued: true, message: "Waiting for the current meeting to end before transcribing." });
+    expect(screen.queryByText("Transcribing")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Waiting to transcribe").length).toBeGreaterThan(0);
+
+    await report({ message: "Processing transcript" });
+    expect(screen.queryByText("Waiting to transcribe")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Transcribing").length).toBeGreaterThan(0);
+  });
+
   it("updates meeting filters immediately when a recording enters processing", async () => {
     render(<RecordingsView />);
 
@@ -7417,7 +7438,7 @@ describe("RecordingsView", () => {
       expect(startMeeting).toHaveBeenCalledWith(
         expect.objectContaining({
           systemAudio: true,
-          projectId: "default",
+          projectId: "inbox",
         }),
       );
     });
@@ -10351,6 +10372,33 @@ describe("RecordingsView", () => {
       ).toBeInTheDocument();
     });
 
+    it("asks before the incomplete-transcript banner replaces the transcript", async () => {
+      backend.retranscribeRecording.mockResolvedValue(undefined);
+      await openDegradedMeeting({
+        transcriptComplete: false,
+        transcriptDegradedReason: "2 of 10 chunk(s) failed.",
+      });
+
+      fireEvent.click(await screen.findByRole("button", { name: /^Re-transcribe$/ }));
+
+      expect(await screen.findByRole("dialog")).toHaveTextContent(
+        "Re-transcribe from the saved audio?"
+      );
+      expect(backend.retranscribeRecording).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Replace and re-transcribe" }));
+      await waitFor(() => expect(backend.retranscribeRecording).toHaveBeenCalledWith("r1"));
+    });
+
+    it("does not say a failed meeting has no transcript when one is saved", async () => {
+      await openDegradedMeeting({ status: "error" });
+      await waitFor(() =>
+        expect(transcriptViewerProps.current?.segments[0]?.text).toBe("Transcript")
+      );
+
+      expect(screen.getByText(/The earlier transcript is still saved/)).toBeInTheDocument();
+      expect(screen.queryByText(/This meeting has no transcript/)).not.toBeInTheDocument();
+    });
+
     it("asks before acknowledging, and says what acknowledging costs", async () => {
       await openDegradedMeeting({
         transcriptComplete: false,
@@ -11143,5 +11191,140 @@ describe("RecordingsView audio import", () => {
     expect(screen.queryByText("Me + Them")).not.toBeInTheDocument();
     // The meeting can be renamed; the file it came from is stated separately.
     expect(screen.getByText("From Q3 planning call.m4a")).toBeInTheDocument();
+  });
+
+  it("keeps the rewrite button busy after the meeting is reopened and shows the result", async () => {
+    backend.getRecording.mockResolvedValue({ ...recordings[0], summary: "", actionItems: [] });
+    const rewrite = deferred<unknown>();
+    backend.summarizeRecordingGrounded.mockReturnValueOnce(rewrite.promise);
+    render(<RecordingsView />);
+    fireEvent.click(screen.getByText("Weekly sync"));
+    await screen.findByLabelText("Summary");
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate summary" }));
+    await waitFor(() => expect(backend.summarizeRecordingGrounded).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "All meetings" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "All meetings" })).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByText("Weekly sync"));
+    await screen.findByLabelText("Summary");
+    const button = screen.getByRole("button", { name: "Regenerate summary" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveTextContent("Picking lines");
+
+    await act(async () => rewrite.resolve({ summary: "Rewritten while away", citations: [], grounded: true }));
+    expect(await screen.findByText("Rewritten while away")).toBeInTheDocument();
+    expect(button).toBeEnabled();
+    expect(backend.summarizeRecordingGrounded).toHaveBeenCalledTimes(1);
+  });
+
+  it("says a rewrite is still running instead of showing the internal duplicate error", async () => {
+    backend.getRecording.mockResolvedValue({ ...recordings[0], summary: "", actionItems: [] });
+    backend.summarizeRecordingGrounded.mockRejectedValueOnce(new Error(
+      "Error invoking remote method 'nautilus:invoke': Error: SIDECAR_DUPLICATE: summarize_recording_grounded is already running for this target.",
+    ));
+    render(<RecordingsView />);
+    fireEvent.click(screen.getByText("Weekly sync"));
+    await screen.findByLabelText("Summary");
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate summary" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(
+      "Still rewriting this summary. Open the meeting again in a moment to see it.",
+      "info",
+    ));
+    expect(toast).not.toHaveBeenCalledWith(expect.stringContaining("SIDECAR_DUPLICATE"), expect.anything());
+  });
+
+  const duplicate = (command: string) => new Error(
+    `Error invoking remote method 'nautilus:invoke': Error: SIDECAR_DUPLICATE: ${command} is already running for this target.`,
+  );
+  const openThenLeaveAndReopen = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "All meetings" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "All meetings" })).not.toBeInTheDocument());
+    fireEvent.click(screen.getByText("Weekly sync"));
+    await screen.findByLabelText("Summary");
+  };
+  const openWeeklySync = async () => {
+    backend.getRecording.mockResolvedValue({ ...recordings[0], summary: "", actionItems: [] });
+    render(<RecordingsView />);
+    fireEvent.click(screen.getByText("Weekly sync"));
+    await screen.findByLabelText("Summary");
+  };
+  const pulledItems = { items: [{ task: "Pulled while away", citations: [] }], grounded: true };
+
+  it("keeps the action items button busy after the meeting is reopened and shows the result", async () => {
+    const extraction = deferred<unknown>();
+    backend.extractActionItemsGrounded.mockReturnValueOnce(extraction.promise);
+    await openWeeklySync();
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate action items" }));
+    await waitFor(() => expect(backend.extractActionItemsGrounded).toHaveBeenCalledTimes(1));
+    await openThenLeaveAndReopen();
+
+    const button = screen.getByRole("button", { name: "Regenerate action items" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveTextContent("Picking lines");
+
+    await act(async () => extraction.resolve(pulledItems));
+    expect((await screen.findAllByText("Pulled while away")).length).toBeGreaterThan(0);
+    expect(button).toBeEnabled();
+    expect(backend.extractActionItemsGrounded).toHaveBeenCalledTimes(1);
+  });
+
+  it("says action items are still being pulled instead of showing the internal duplicate error", async () => {
+    backend.extractActionItemsGrounded.mockRejectedValueOnce(duplicate("extract_action_items_grounded"));
+    await openWeeklySync();
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate action items" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(
+      "Still working on these action items. Open the meeting again in a moment to see them.",
+      "info",
+    ));
+    expect(toast).not.toHaveBeenCalledWith(expect.stringContaining("SIDECAR_DUPLICATE"), expect.anything());
+  });
+
+  it("keeps the draft button busy after the meeting is reopened and shows the draft", async () => {
+    const summary = deferred<unknown>();
+    backend.summarizeRecordingGrounded.mockReturnValueOnce(summary.promise);
+    backend.extractActionItemsGrounded.mockResolvedValueOnce(pulledItems);
+    await openWeeklySync();
+    fireEvent.click(screen.getByRole("button", { name: "Build a draft" }));
+    await waitFor(() => expect(backend.summarizeRecordingGrounded).toHaveBeenCalledTimes(1));
+    await openThenLeaveAndReopen();
+
+    expect(screen.getByRole("button", { name: /Writing/ })).toBeDisabled();
+
+    await act(async () => summary.resolve({ summary: "Drafted while away", citations: [], grounded: true }));
+    const draft = await screen.findByRole("region", { name: "Enhanced meeting notes draft" });
+    expect(draft).toHaveTextContent("Drafted while away");
+    expect(draft).toHaveTextContent("Pulled while away");
+    expect(screen.getByRole("button", { name: "Build it again" })).toBeEnabled();
+    expect(backend.summarizeRecordingGrounded).toHaveBeenCalledTimes(1);
+    expect(backend.extractActionItemsGrounded).toHaveBeenCalledTimes(1);
+  });
+
+  it("says a draft is still being worked on instead of showing the internal duplicate errors", async () => {
+    backend.summarizeRecordingGrounded.mockRejectedValueOnce(duplicate("summarize_recording_grounded"));
+    backend.extractActionItemsGrounded.mockRejectedValueOnce(duplicate("extract_action_items_grounded"));
+    await openWeeklySync();
+    fireEvent.click(screen.getByRole("button", { name: "Build a draft" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(
+      "Still working on this meeting. Build the draft again in a moment.",
+      "info",
+    ));
+    expect(toast).not.toHaveBeenCalledWith(expect.stringContaining("SIDECAR_DUPLICATE"), expect.anything());
+  });
+
+  it("blames a running draft when a regeneration collides with it", async () => {
+    const summary = deferred<unknown>();
+    backend.summarizeRecordingGrounded.mockReturnValueOnce(summary.promise);
+    backend.extractActionItemsGrounded
+      .mockResolvedValueOnce(pulledItems)
+      .mockRejectedValueOnce(duplicate("extract_action_items_grounded"));
+    await openWeeklySync();
+    fireEvent.click(screen.getByRole("button", { name: "Build a draft" }));
+    await waitFor(() => expect(backend.extractActionItemsGrounded).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate action items" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(
+      "Still working on this meeting's draft. Try again when it finishes.",
+      "info",
+    ));
+    await act(async () => summary.resolve({ summary: "Drafted", citations: [], grounded: true }));
   });
 });

@@ -366,7 +366,7 @@ const SpeakerBadge = memo(function SpeakerBadge({ speakerId, speakerName, isEdit
               setSaveError(null);
               setEditValue(e.target.value);
             }}
-            className="h-6 w-24 text-xs"
+            className="h-6 w-24 text-[13px]"
             aria-label="Speaker name"
             list={offeredNames.length > 0 ? nameListId : undefined}
             autoFocus
@@ -388,7 +388,7 @@ const SpeakerBadge = memo(function SpeakerBadge({ speakerId, speakerName, isEdit
           </Button>
         </div>
         {saveError && (
-          <p role="alert" className="text-xs text-destructive">
+          <p role="alert" className="text-sm text-destructive">
             {saveError}
           </p>
         )}
@@ -1363,7 +1363,7 @@ export const TranscriptViewer = memo(function TranscriptViewer({
               rows={3}
               aria-label={`Edit transcript for ${speakerLabel} at ${timestampLabel}`}
               aria-describedby={editHintId}
-              className="w-full text-sm bg-background border border-gold rounded-md px-2 py-1 resize-none focus:outline-none focus:ring-1 focus:ring-gold"
+              className="w-full text-sm bg-background border border-ring rounded-md px-2 py-1 resize-none focus:outline-none focus:ring-1 focus:ring-ring"
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return;
                 if (e.key === "Escape" && !isSavingEdit) { onCancelEdit(); }
@@ -1373,7 +1373,7 @@ export const TranscriptViewer = memo(function TranscriptViewer({
                 }
               }}
             />
-            <p className="text-xs text-muted-foreground">Unsaved correction</p>
+            <p className="text-[13px] text-muted-foreground">Unsaved correction</p>
             {(editConflict || !sourceAvailable || editReview.kind !== "idle") && <div className="text-sm">
               {!sourceAvailable && editReview.kind === "idle" && <p role="alert">The selected passage is unavailable in this transcript. Your correction is still here to copy.</p>}
               <p>Originally edited text: {originalEditTextRef.current}</p>
@@ -1387,7 +1387,7 @@ export const TranscriptViewer = memo(function TranscriptViewer({
               {onReloadTranscriptForEdit && <Button size="sm" variant="ghost" disabled={editReview.kind === "loading" || isSavingEdit} onClick={() => void reviewSavedText()}>{editReview.kind === "loading" ? "Loading saved text…" : "Review saved text"}</Button>}
             </div>}
             <Button size="sm" variant="ghost" onClick={() => void copyCorrection()}>Copy correction</Button>
-            {editFeedback ? <p role={editFeedback.error ? "alert" : "status"} className="text-xs text-muted-foreground">
+            {editFeedback ? <p role={editFeedback.error ? "alert" : "status"} className="text-sm text-muted-foreground">
               {editFeedback.message}
             </p> : null}
             <div className="flex items-center justify-between gap-2">
@@ -1395,8 +1395,8 @@ export const TranscriptViewer = memo(function TranscriptViewer({
                 Cmd/Ctrl+Enter to save
               </p>
               <div className="flex gap-1">
-                <Button size="sm" variant="ghost" className="h-6 text-xs" disabled={isSavingEdit} onClick={onCancelEdit}>Cancel</Button>
-                <Button size="sm" className="h-6 text-xs" disabled={saveBlocked || !editingText.trim()} onClick={() => { void onSaveEdit(); }}><Check className="h-3 w-3 mr-1" />{isSavingEdit ? "Saving…" : "Save"}</Button>
+                <Button size="sm" variant="ghost" className="h-6 text-[13px]" disabled={isSavingEdit} onClick={onCancelEdit}>Cancel</Button>
+                <Button size="sm" className="h-6 text-[13px]" disabled={saveBlocked || !editingText.trim()} onClick={() => { void onSaveEdit(); }}><Check className="h-3 w-3 mr-1" />{isSavingEdit ? "Saving…" : "Save"}</Button>
               </div>
             </div>
           </div>

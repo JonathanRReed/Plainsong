@@ -135,17 +135,17 @@ function NativeTextModelContents({ model, modelId, onModelChange }: NativeTextMo
     </label>}
     {size && <p className="text-sm text-muted-foreground">{size.description}</p>}
     <p className="text-sm text-muted-foreground">Experimental: meeting quality and speed are still being tested. Check its notes against the transcript.</p>
-    {status && <p className="text-xs text-muted-foreground">{gigabytes(status.downloadBytes)} download · Apache-2.0 · Unloads after each use</p>}
+    {status && <p className="text-sm text-muted-foreground">{gigabytes(status.downloadBytes)} download · Apache-2.0 · Unloads after each use</p>}
     {status?.ready ? <p className="text-sm">Files verified.</p> : status ? <p className="text-sm">{status.runtimePresent ? "Download the model to use it." : "The built-in text model isn't available on this Mac."}</p> : <p className="text-sm">{error ? "Model status unavailable." : "Checking model status…"}</p>}
     {status?.runtimePresent && <div className="space-y-1 text-sm">
       <p>{status.memoryAvailableBytes === null ? "Plainsong couldn't check free memory. Check again before using it." : status.canLoadNow ? "There's enough free memory to load it." : "Not enough free memory right now. Close apps you aren't using, or try again later."}</p>
-      {!status.ready && status.memoryAvailableBytes != null && status.canLoadNow === false && <p className="text-xs text-muted-foreground">You can download the files now and use the model when enough memory is available.</p>}
-      {(status.memoryAvailableBytes !== null || status.memoryRequiredBytes != null) && <p className="text-xs text-muted-foreground">
+      {!status.ready && status.memoryAvailableBytes != null && status.canLoadNow === false && <p className="text-sm text-muted-foreground">You can download the files now and use the model when enough memory is available.</p>}
+      {(status.memoryAvailableBytes !== null || status.memoryRequiredBytes != null) && <p className="text-sm text-muted-foreground">
         {status.memoryAvailableBytes !== null && `${gigabytes(status.memoryAvailableBytes)} free now`}
         {status.memoryAvailableBytes !== null && status.memoryRequiredBytes != null && " · "}
         {status.memoryRequiredBytes != null && `${gigabytes(status.memoryRequiredBytes)} needed`}
       </p>}
-      {status.memoryRequiredBytes != null && <p className="text-xs text-muted-foreground">The amount needed includes the model and leaves room for other apps.</p>}
+      {status.memoryRequiredBytes != null && <p className="text-sm text-muted-foreground">The amount needed includes the model and leaves room for other apps.</p>}
     </div>}
     {status?.runtimePresent && status.runtimeHealth?.state !== "available" && <p
       role={status.runtimeHealth?.state === "completion_unknown" || status.runtimeHealth?.state === "storage_error" ? "alert" : "status"}

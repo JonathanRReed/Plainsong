@@ -9,6 +9,7 @@ import { useSavedPromptChat } from "@/components/prompts/use-saved-prompt-chat";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { RefreshNotice } from "@/components/ui/refresh-notice";
 import { Separator } from "@/components/ui/separator";
 import { useProjects } from "@/hooks/use-projects";
 import { useRecordings } from "@/hooks/use-recordings";
@@ -94,8 +95,26 @@ function openRecording(recording: Recording) {
 }
 
 export function DashboardView() {
-  const { projects } = useProjects();
-  const { recordings, isLoading: recordingsLoading } = useRecordings();
+  const {
+    projects,
+    hasLoaded: projectsHasLoaded,
+    error: projectsError,
+    refreshFailed: projectsRefreshFailed,
+    refetch: refetchProjects,
+  } = useProjects();
+  const {
+    recordings,
+    isLoading: recordingsLoading,
+    hasLoaded: recordingsHasLoaded,
+    error: recordingsError,
+    refreshFailed: recordingsRefreshFailed,
+    refetch: refetchRecordings,
+  } = useRecordings();
+  // A refresh keeps what is on screen; only the first load has placeholders.
+  const recordingsPending = recordingsLoading && !recordingsHasLoaded;
+  const recordingsFailed = Boolean(recordingsError) && !recordingsHasLoaded;
+  // An empty project list already has its own Retry.
+  const projectsStale = projectsRefreshFailed && projects.length > 0;
   const [globalQuery, setGlobalQuery] = useState("");
   const [searchResults, setSearchResults] = useState<Array<{
     recordingId: string;
@@ -134,6 +153,7 @@ export function DashboardView() {
   const [relationshipMemory, setRelationshipMemory] = useState<RelationshipMemory | null>(null);
   const [relationshipMemoryLoading, setRelationshipMemoryLoading] = useState(true);
   const [relationshipMemoryError, setRelationshipMemoryError] = useState<string | null>(null);
+  const [relationshipMemoryAttempt, setRelationshipMemoryAttempt] = useState(0);
   const {
     productReadiness,
     meetingNotesRoute,
@@ -171,11 +191,9 @@ export function DashboardView() {
         if (!cancelled) {
           setRelationshipMemory(result);
         }
-      } catch (error) {
+      } catch {
         if (!cancelled) {
-          setRelationshipMemoryError(
-            error instanceof Error ? error.message : "Relationship memory could not be loaded"
-          );
+          setRelationshipMemoryError("Couldn't load people and companies.");
         }
       } finally {
         if (!cancelled) {
@@ -189,7 +207,7 @@ export function DashboardView() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [relationshipMemoryAttempt]);
 
   // The empty state teaches the hotkey, so it has to be the one the user set.
   const [dictationHotkey, setDictationHotkey] = useState(() => {
@@ -473,10 +491,10 @@ export function DashboardView() {
                       {meetingRecovery ? <p>Meetings: {meetingRecovery.message}</p> : null}
                     </div>
                   ) : null}
-                  {/* Dictation is the header CTA and every view is in the
-                      sidebar, so the hero only carries what those do not:
-                      the meetings entry point and, while a lane is not
-                      ready, the way to set it up. */}
+                  {/* Dictation is the header CTA, so the hero carries the
+                      meetings entry point and, while a lane is not ready, the
+                      way to set it up. Setup sits below the sidebar fold in a
+                      small window, so it is linked here. */}
                   <div className="mt-6 flex flex-wrap gap-2">
                     {!setupLoading && !dictationReady ? (
                       <Button variant="outline" onClick={recoverDictation}>
@@ -494,7 +512,7 @@ export function DashboardView() {
                       <AudioWaveform data-icon="inline-start" />
                       {meetingReady ? "Open meetings" : meetingRecovery ? `Meetings: ${meetingRecovery.action.label}` : "Set up meetings"}
                     </Button>
-                    {!setupLoading && dictationReady && meetingReady && !fullCaptureReady ? (
+                    {!setupLoading && !fullCaptureReady ? (
                       <Button variant="ghost" onClick={() => requestMainView("setup")}>
                         <Rocket data-icon="inline-start" />
                         Finish setup
@@ -505,7 +523,16 @@ export function DashboardView() {
               </CardContent>
             </Card>
 
-            {hasHistory || recordingsLoading ? (
+            {recordingsFailed ? (
+              <Card className="surface-panel-subtle self-start xl:col-span-4">
+                <CardContent role="alert" className="flex flex-col items-start gap-3 p-5">
+                  <h2 className="section-heading">Couldn't load recordings</h2>
+                  <Button type="button" variant="outline" size="sm" onClick={() => void refetchRecordings()}>
+                    Retry
+                  </Button>
+                </CardContent>
+              </Card>
+            ) : hasHistory || recordingsPending ? (
               <Card className="surface-panel-subtle self-start xl:col-span-4">
                 <CardContent className="flex flex-col gap-4 p-5">
                   <h2 className="section-heading">Stored on this Mac</h2>
@@ -517,7 +544,7 @@ export function DashboardView() {
                     ].map((stat) => (
                       <div key={stat.label} className="min-w-0">
                         <p className="text-xl font-semibold tabular-nums">
-                          {recordingsLoading ? "–" : stat.value}
+                          {recordingsPending ? "–" : stat.value}
                         </p>
                         <p className="mt-1 text-sm text-muted-foreground">{stat.label}</p>
                       </div>
@@ -576,13 +603,23 @@ export function DashboardView() {
           ) : null}
 
           <Tabs defaultValue="recent" className="space-y-4">
-            <TabsList>
-              <TabsTrigger value="recent">Recent</TabsTrigger>
-              <TabsTrigger value="projects">Projects</TabsTrigger>
-            </TabsList>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <TabsList>
+                <TabsTrigger value="recent">Recent</TabsTrigger>
+                <TabsTrigger value="projects">Projects</TabsTrigger>
+              </TabsList>
+              {recordingsRefreshFailed || projectsStale ? (
+                <RefreshNotice
+                  onRetry={() => {
+                    if (recordingsRefreshFailed) void refetchRecordings();
+                    if (projectsStale) void refetchProjects();
+                  }}
+                />
+              ) : null}
+            </div>
 
             <TabsContent value="recent" className="space-y-4">
-              {recentGroups.length === 0 ? (
+              {recordingsFailed ? null : recentGroups.length === 0 ? (
                 <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
                   <span className="neume neume-hollow" />
                   <p className="font-serif text-base font-medium">Nothing recorded yet</p>
@@ -628,7 +665,19 @@ export function DashboardView() {
             </TabsContent>
 
             <TabsContent value="projects" className="space-y-4">
-              {projects.length === 0 ? (
+              {projects.length === 0 && projectsError ? (
+                <div role="alert" className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+                  <p className="font-serif text-base font-medium">Couldn't load projects</p>
+                  <Button type="button" variant="outline" size="sm" onClick={() => void refetchProjects()}>
+                    Retry
+                  </Button>
+                </div>
+              ) : projects.length === 0 && !projectsHasLoaded ? (
+                <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
+                  <span className="neume" aria-hidden="true" />
+                  <p className="font-serif text-sm text-muted-foreground">Loading projects…</p>
+                </div>
+              ) : projects.length === 0 ? (
                 <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
                   <span className="neume neume-hollow" />
                   <p className="font-serif text-base font-medium">No projects yet</p>
@@ -797,7 +846,17 @@ export function DashboardView() {
             </CardHeader>
             <CardContent className="space-y-4">
               {relationshipMemoryError ? (
-                <p className="text-sm text-destructive">{relationshipMemoryError}</p>
+                <div role="alert" className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm text-destructive">{relationshipMemoryError}</p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setRelationshipMemoryAttempt((attempt) => attempt + 1)}
+                  >
+                    Retry
+                  </Button>
+                </div>
               ) : null}
               {relationshipMemoryLoading ? (
                 <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
@@ -955,7 +1014,7 @@ export function DashboardView() {
                         >
                           <span className={cn(
                             "flex h-4 w-4 items-center justify-center rounded border transition-colors",
-                            isSelected ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/30"
+                            isSelected ? "border-ring bg-primary text-primary-foreground" : "border-muted-foreground/65"
                           )}>
                             {isSelected && <CheckCircle2 className="h-3 w-3" />}
                           </span>

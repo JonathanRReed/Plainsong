@@ -17,6 +17,13 @@ describe("normalizeDownloadStatus", () => {
     });
   });
 
+  it("parses the running download the engine reports", () => {
+    expect(normalizeDownloadStatus({ downloading: 42 })).toEqual({
+      kind: "downloading",
+      progress: 42,
+    });
+  });
+
   it("parses error object status with string message", () => {
     expect(normalizeDownloadStatus({ Error: "network" })).toEqual({
       kind: "error",

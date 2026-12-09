@@ -160,7 +160,7 @@ export function MeetingTemplateEditorDialog({
               autoFocus
             />
             {isDuplicateName ? (
-              <p className="text-xs text-muted-foreground">
+              <p className="text-sm text-muted-foreground">
                 You already have a template named &ldquo;{name.trim()}&rdquo;. Both
                 will still work, but they&apos;ll look the same in the picker.
               </p>
@@ -181,7 +181,7 @@ export function MeetingTemplateEditorDialog({
               maxLength={MAX_MEETING_TEMPLATE_PROMPT_LENGTH}
               className="resize-y"
             />
-            <p className="text-xs text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               What Plainsong reads when it writes the summary for a meeting
               using this template.
             </p>
@@ -200,13 +200,13 @@ export function MeetingTemplateEditorDialog({
               disabled={isSaving}
               className="resize-y"
             />
-            <p className="text-xs text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               One section heading per line, seeded into a meeting&apos;s notes
               when this template is picked. Up to {MAX_MEETING_TEMPLATE_OUTLINE_SECTIONS}{" "}
               sections.
             </p>
             {outlineOverflow > 0 ? (
-              <p role="alert" className="text-xs text-destructive">
+              <p role="alert" className="text-sm text-destructive">
                 {outlineOverflow} line{outlineOverflow === 1 ? "" : "s"} past the{" "}
                 {MAX_MEETING_TEMPLATE_OUTLINE_SECTIONS}-section limit won&apos;t be saved.
               </p>

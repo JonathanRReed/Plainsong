@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getCommandTimeoutMs } from "../../electron/ipc-command-policy";
 import {
   finalizeMeetingWithinBudget,
   interruptedMeetingMessage,
@@ -229,6 +230,52 @@ describe("IpcBridge shutdown lifecycle", () => {
     bridge.shutdown();
   });
 
+  it.each([true, false])("restarts a dead sidecar after cancelling quit (existing backoff: %s)", async (exitedBeforeQuit) => {
+    const { IpcBridge } = await import("../../electron/ipc-bridge");
+    const child = fakeChildProcess();
+    const replacement = fakeChildProcess();
+    const spawnMock = vi.fn().mockReturnValueOnce(child).mockReturnValue(replacement);
+    replyToSidecarRequests(replacement, () => ({ result: "started" }));
+    const bridge = new IpcBridge("/tmp/plainsong-sidecar", spawnMock);
+    bridge.start();
+    if (exitedBeforeQuit) child.emit("exit", 1, null);
+    bridge.setQuitPending(true);
+    if (!exitedBeforeQuit) child.emit("exit", 1, null);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(spawnMock).toHaveBeenCalledTimes(1);
+    bridge.setQuitPending(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(spawnMock).toHaveBeenCalledTimes(2);
+    await expect(bridge.invokeSidecar("start_dictation", {})).resolves.toBe("started");
+    bridge.shutdown();
+  });
+
+  it("lets the user retry after exhausting automatic restarts without starting duplicates", async () => {
+    const { IpcBridge } = await import("../../electron/ipc-bridge");
+    const children: FakeChild[] = [];
+    const spawnMock = vi.fn(() => {
+      const child = fakeChildProcess();
+      children.push(child);
+      return child;
+    });
+    const bridge = new IpcBridge("/tmp/plainsong-sidecar", spawnMock as unknown as typeof import("node:child_process").spawn);
+    bridge.start();
+    for (const delay of [1_000, 2_000, 4_000, 8_000, 16_000, 60_000]) {
+      children.at(-1)!.emit("exit", 1, null);
+      await vi.advanceTimersByTimeAsync(delay);
+    }
+
+    expect(spawnMock).toHaveBeenCalledTimes(6);
+    expect(bridge.retryAfterFailure()).toBe(true);
+    expect(bridge.retryAfterFailure()).toBe(false);
+    expect(spawnMock).toHaveBeenCalledTimes(7);
+    children.at(-1)!.emit("exit", 1, null);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(spawnMock).toHaveBeenCalledTimes(8);
+    bridge.shutdown();
+  });
+
   it("injects trusted relay credentials without forwarding ambient relay or OAuth keys", async () => {
     const { IpcBridge } = await import("../../electron/ipc-bridge");
     const { buildSidecarEnv } = await import("../../electron/sidecar-env");
@@ -327,6 +374,25 @@ describe("IpcBridge shutdown lifecycle", () => {
     consoleWarn.mockRestore();
   });
 
+  it("keeps the sidecar running if microphone preparation stalls during another capture", async () => {
+    const child = fakeChildProcess();
+    const spawnProcess = vi.fn().mockReturnValue(child);
+    replyToSidecarRequests(child, ({ method }) =>
+      method === "start_dictation"
+        ? { error: { message: "Timed out waiting for dictation microphone stream to start" } }
+        : null,
+    );
+    const { IpcBridge } = await import("../../electron/ipc-bridge");
+    const bridge = new IpcBridge("/tmp/plainsong-sidecar", spawnProcess, {}, () => true);
+    bridge.start();
+    const start = expect(bridge.invoke("start_dictation")).rejects.toThrow(/microphone/i);
+    await vi.advanceTimersByTimeAsync(6_000);
+    await start;
+    expect(child.kill).not.toHaveBeenCalled();
+    expect(spawnProcess).toHaveBeenCalledOnce();
+    bridge.shutdown();
+  });
+
   it("rejects duplicate privileged work before sending a second request", async () => {
     const child = fakeChildProcess();
     const { IpcBridge } = await import("../../electron/ipc-bridge");
@@ -363,6 +429,59 @@ describe("IpcBridge shutdown lifecycle", () => {
     await expect(first).resolves.toBeNull();
     bridge.shutdown();
   });
+
+  it("keeps a restore that reports progress alive and cancels one that goes quiet", async () => {
+    const child = fakeChildProcess();
+    const { IpcBridge } = await import("../../electron/ipc-bridge");
+    const spawnProcess = vi.fn(
+      () => child,
+    ) as unknown as typeof import("node:child_process").spawn;
+    const cancelled: unknown[] = [];
+    replyToSidecarRequests(child, (request) => {
+      if (request.method === "$/cancelRequest") {
+        cancelled.push((request as unknown as { params: { id: string } }).params.id);
+      }
+      return null;
+    });
+    const bridge = new IpcBridge("/tmp/plainsong-sidecar", spawnProcess);
+    bridge.start();
+    let settled: "pending" | "resolved" | Error = "pending";
+    const restore = bridge
+      .invokeSidecar("restore_backup_default", { backupId: "backup_x" })
+      .then(
+        () => {
+          settled = "resolved";
+        },
+        (error: Error) => {
+          settled = error;
+        },
+      );
+    const progress = () =>
+      child.stdout.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          method: "event",
+          params: { event: "backup-restore-progress", payload: { bytes: 1 } },
+        })}\n`,
+      );
+
+    // Forty minutes of steady copying, well past the old fixed deadline.
+    for (let minute = 0; minute < 40; minute += 10) {
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(settled).toBe("pending");
+      progress();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(cancelled).toEqual([]);
+
+    // Then the copy stalls: no progress for the whole idle budget.
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    await restore;
+    expect(settled).toBeInstanceOf(Error);
+    expect((settled as unknown as Error).message).toContain("timed out");
+    expect(cancelled).toHaveLength(1);
+    bridge.shutdown();
+  });
 });
 
 describe("IpcBridge crash-loop containment", () => {
@@ -373,6 +492,126 @@ describe("IpcBridge crash-loop containment", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("marks a hung sidecar unavailable and replaces it once the user retries", async () => {
+    const first = fakeChildProcess();
+    const replacement = fakeChildProcess();
+    const spawnProcess = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(replacement);
+    const requests: string[] = [];
+    let responding = true;
+    replyToSidecarRequests(first, ({ method }) => {
+      requests.push(method);
+      return responding ? { result: {} } : null;
+    });
+    const { IpcBridge } = await import("../../electron/ipc-bridge");
+    const bridge = new IpcBridge("/tmp/plainsong-sidecar", spawnProcess);
+    const onEvent = vi.fn();
+    bridge.onEvent(onEvent);
+    bridge.start();
+    await bridge.invokeSidecar("get_settings");
+    expect(bridge.getRuntimeStatus()).toEqual({ ready: true });
+    responding = false;
+
+    const timeout = expect(bridge.invokeSidecar("get_settings")).rejects.toThrow("Command timed out");
+    const another = expect(bridge.invokeSidecar("get_permission_diagnostics")).rejects.toThrow("Command timed out");
+    await vi.advanceTimersByTimeAsync(getCommandTimeoutMs("get_settings"));
+    await Promise.all([timeout, another]);
+    expect(requests.filter((method) => method === "get_update_status")).toHaveLength(1);
+    expect(bridge.getRuntimeStatus()).toEqual({ ready: true });
+    await vi.advanceTimersByTimeAsync(getCommandTimeoutMs("get_update_status"));
+
+    const unavailable = expect.objectContaining({ ready: false, reason: "unresponsive" });
+    expect(onEvent).toHaveBeenCalledWith("sidecar-runtime-changed", unavailable);
+    first.stdout.write(JSON.stringify({
+      jsonrpc: "2.0", method: "event", params: { event: "unrelated-event", payload: null },
+    }) + "\n");
+    expect(bridge.getRuntimeStatus()).toEqual(unavailable);
+    expect(bridge.canRetryAfterFailure()).toBe(true);
+    expect(first.kill).not.toHaveBeenCalled();
+    expect(bridge.retryAfterFailure()).toBe(true);
+    expect(bridge.retryAfterFailure()).toBe(false);
+    expect(first.kill).toHaveBeenCalledExactlyOnceWith("SIGTERM");
+    expect(spawnProcess).toHaveBeenCalledOnce();
+    first.emit("exit", null, "SIGTERM");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(spawnProcess).toHaveBeenCalledTimes(2);
+    replacement.emit("spawn");
+    expect(bridge.canRetryAfterFailure()).toBe(false);
+    await vi.advanceTimersByTimeAsync(getCommandTimeoutMs("get_settings"));
+    expect(bridge.canRetryAfterFailure()).toBe(true);
+    expect(replacement.kill).not.toHaveBeenCalled();
+    bridge.shutdown();
+  });
+
+  it("does not end a live capture on Retry unless told to", async () => {
+    const child = fakeChildProcess();
+    const spawnProcess = vi.fn().mockReturnValue(child);
+    let responding = true;
+    replyToSidecarRequests(child, () => (responding ? { result: {} } : null));
+    const { IpcBridge } = await import("../../electron/ipc-bridge");
+    const bridge = new IpcBridge("/tmp/plainsong-sidecar", spawnProcess, {}, () => true);
+    bridge.start();
+    await bridge.invokeSidecar("get_settings");
+    responding = false;
+    const timeout = expect(bridge.invokeSidecar("get_settings")).rejects.toThrow("Command timed out");
+    await vi.advanceTimersByTimeAsync(getCommandTimeoutMs("get_settings"));
+    await timeout;
+    await vi.advanceTimersByTimeAsync(getCommandTimeoutMs("get_update_status"));
+
+    expect(bridge.canRetryAfterFailure()).toBe(true);
+    expect(bridge.retryWouldEndCapture()).toBe(true);
+    expect(bridge.retryAfterFailure()).toBe(false);
+    expect(child.kill).not.toHaveBeenCalled();
+    expect(bridge.retryAfterFailure(true)).toBe(true);
+    expect(child.kill).toHaveBeenCalledExactlyOnceWith("SIGTERM");
+    bridge.shutdown();
+  });
+
+  it("keeps a sidecar ready when it answers another request while the probe is outstanding", async () => {
+    const child = fakeChildProcess();
+    const spawnProcess = vi.fn().mockReturnValue(child);
+    replyToSidecarRequests(child, ({ method }) => (method === "get_settings" ? { result: {} } : null));
+    const { IpcBridge } = await import("../../electron/ipc-bridge");
+    const bridge = new IpcBridge("/tmp/plainsong-sidecar", spawnProcess);
+    bridge.start();
+    await bridge.invokeSidecar("get_settings");
+    const slow = expect(bridge.invokeSidecar("get_permission_diagnostics")).rejects.toThrow("Command timed out");
+    await vi.advanceTimersByTimeAsync(getCommandTimeoutMs("get_permission_diagnostics"));
+    await slow;
+    await bridge.invokeSidecar("get_settings");
+    await vi.advanceTimersByTimeAsync(getCommandTimeoutMs("get_update_status"));
+
+    expect(bridge.getRuntimeStatus()).toEqual({ ready: true });
+    bridge.shutdown();
+  });
+
+  it("keeps a responsive sidecar ready when a long transcription times out", async () => {
+    const child = fakeChildProcess();
+    const spawnProcess = vi.fn().mockReturnValue(child);
+    const probe = vi.fn(() => ({ result: {} }));
+    replyToSidecarRequests(child, ({ method }) => {
+      if (method === "get_settings") return { result: {} };
+      if (method === "get_update_status") return probe();
+      return null;
+    });
+    const { IpcBridge } = await import("../../electron/ipc-bridge");
+    const bridge = new IpcBridge("/tmp/plainsong-sidecar", spawnProcess);
+    bridge.start();
+    await bridge.invokeSidecar("get_settings");
+
+    const transcription = "reprocess_dictation";
+    const timeout = expect(bridge.invokeSidecar(transcription)).rejects.toThrow("Command timed out");
+    await vi.advanceTimersByTimeAsync(getCommandTimeoutMs("get_settings"));
+    expect(probe).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(getCommandTimeoutMs(transcription));
+    await timeout;
+    expect(probe).toHaveBeenCalledOnce();
+    expect(bridge.getRuntimeStatus()).toEqual({ ready: true });
+    expect(bridge.canRetryAfterFailure()).toBe(false);
+    expect(child.kill).not.toHaveBeenCalled();
+    expect(spawnProcess).toHaveBeenCalledOnce();
+    bridge.shutdown();
   });
 
   it("stops automatic retries when startup requires credential access", async () => {

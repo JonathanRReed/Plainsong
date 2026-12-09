@@ -175,6 +175,8 @@ export type ShortcutConflictInfo = {
   shortcut: string;
   conflictsWith: string;
   conflictsWithField: ShortcutFieldKey;
+  /** macOS would not register it; nothing else in Plainsong holds the keys. */
+  refused?: boolean;
 };
 
 // Precedence when two configured shortcuts normalize to the same accelerator:
@@ -190,6 +192,14 @@ const SHORTCUT_FIELD_PRECEDENCE: Array<{ key: ShortcutFieldKey; label: string }>
   { key: "repasteLastDictation", label: "Paste last result" },
   { key: "recopyLastDictation", label: "Copy last result" },
 ];
+
+export function refusedShortcutConflict(
+  field: ShortcutFieldKey,
+  shortcut: string,
+): ShortcutConflictInfo {
+  const label = SHORTCUT_FIELD_PRECEDENCE.find((entry) => entry.key === field)?.label ?? field;
+  return { field, label, shortcut, conflictsWith: "another app", conflictsWithField: field, refused: true };
+}
 
 /**
  * One row of the dictation binding table, as this conflict check sees it:

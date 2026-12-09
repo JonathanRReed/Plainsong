@@ -813,7 +813,7 @@ fn remove_database_file_set(db_path: &Path) {
 
 /// Whether the file at `db_path` opens as a plaintext SQLite database.
 #[cfg(feature = "sqlcipher")]
-fn database_reads_as_plaintext(db_path: &Path) -> bool {
+pub(crate) fn database_reads_as_plaintext(db_path: &Path) -> bool {
     Connection::open_with_flags(db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .and_then(|conn| {
             conn.query_row("SELECT count(*) FROM sqlite_master;", [], |row| {
@@ -987,6 +987,18 @@ fn export_keyed_database(conn: &Connection, destination: &Path, key: &str) -> Re
     Ok(version)
 }
 
+/// Where encrypted copies of the database at `db_path` are kept before a
+/// schema migration. Reset removes it with the rest of the library.
+pub(crate) fn migration_snapshot_directory(db_path: &Path) -> Result<PathBuf> {
+    Ok(db_path.with_file_name(format!(
+        "{}.migration-snapshots",
+        db_path
+            .file_name()
+            .context("Database has no filename")?
+            .to_string_lossy()
+    )))
+}
+
 #[cfg(feature = "sqlcipher")]
 fn snapshot_before_schema_upgrade(
     conn: &Connection,
@@ -999,13 +1011,7 @@ fn snapshot_before_schema_upgrade(
     if version >= CURRENT_SCHEMA_VERSION || objects == 0 {
         return Ok(None);
     }
-    let directory = db_path.with_file_name(format!(
-        "{}.migration-snapshots",
-        db_path
-            .file_name()
-            .context("Database has no filename")?
-            .to_string_lossy()
-    ));
+    let directory = migration_snapshot_directory(db_path)?;
     fs::create_dir_all(&directory)?;
     #[cfg(unix)]
     {
@@ -1368,6 +1374,15 @@ impl Database {
             .execute_batch(&format!("VACUUM INTO '{}';", dest_str))
             .context("Failed to snapshot database via VACUUM INTO")?;
         Ok(())
+    }
+
+    /// The file this handle opened, or `None` for an in-memory database.
+    #[cfg(feature = "sqlcipher")]
+    pub(crate) fn file_path(&self) -> Option<PathBuf> {
+        self.conn
+            .path()
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
     }
 
     /// Return the encryption state established by the successful open/rekey path.
@@ -2868,14 +2883,18 @@ impl Database {
 
         self.conn.execute(
             "INSERT OR IGNORE INTO projects (id, name, description, created_at, updated_at)
-             VALUES ('default', 'Inbox', 'Default inbox for new recordings', ?1, ?1)",
-            [Utc::now().to_rfc3339()],
-        )?;
-        self.conn.execute(
-            "INSERT OR IGNORE INTO projects (id, name, description, created_at, updated_at) 
              VALUES ('inbox', 'Inbox', 'Default inbox for new recordings', ?1, ?1)",
             [Utc::now().to_rfc3339()],
         )?;
+        // Earlier builds seeded a second project, `default`, also named Inbox,
+        // and captured meetings into it. Fold it into the one Inbox. Only the
+        // grouping changes, so `updated_at` is left alone.
+        self.conn.execute(
+            "UPDATE recordings SET project_id = 'inbox' WHERE project_id = 'default'",
+            [],
+        )?;
+        self.conn
+            .execute("DELETE FROM projects WHERE id = 'default'", [])?;
 
         self.ensure_table_column("recordings", "summary", "TEXT")?;
         self.ensure_table_column("recordings", "dictation_corrected_text", "TEXT")?;
@@ -10596,11 +10615,6 @@ impl Database {
 
         tx.execute(
             "INSERT INTO projects (id, name, description, created_at, updated_at)
-             VALUES ('default', 'Inbox', 'Default inbox for new recordings', ?1, ?1)",
-            params![&now],
-        )?;
-        tx.execute(
-            "INSERT INTO projects (id, name, description, created_at, updated_at)
              VALUES ('inbox', 'Inbox', 'Default inbox for new recordings', ?1, ?1)",
             params![&now],
         )?;
@@ -11850,6 +11864,21 @@ mod tests {
         std::fs::remove_dir(&staging).unwrap();
     }
 
+    /// The vault decides whether it may forget a key from this probe, so it
+    /// must stop reporting plaintext the moment the encrypted file is in place.
+    #[cfg(feature = "sqlcipher")]
+    #[test]
+    fn plaintext_probe_follows_the_file_the_handle_opened() {
+        let dir = crate::test_fs::TempDir::new("vault-probe");
+        let path = dir.path().join("plainsong.db");
+        let mut db = Database::open_at_path(&path, None).unwrap();
+        let probed = db.file_path().expect("file-backed handle");
+        assert!(database_reads_as_plaintext(&probed));
+        db.change_key("0123456789abcdef0123456789abcdef").unwrap();
+        assert!(!database_reads_as_plaintext(&probed));
+        assert!(!database_reads_as_plaintext(&dir.path().join("missing.db")));
+    }
+
     /// The staging file is cleaned up when the export itself fails partway,
     /// so a retry is not blocked by the previous attempt's leftovers.
     #[cfg(feature = "sqlcipher")]
@@ -11952,6 +11981,55 @@ mod tests {
         assert!(error.to_string().contains("Could not read the database"));
         // A wrong key falls back to the plaintext attempt, which also fails.
         assert!(Database::open_read_only_probing(&path, Some("nope")).is_err());
+    }
+
+    #[test]
+    fn duplicate_inbox_projects_are_merged_without_losing_recordings() {
+        let path = std::env::temp_dir().join(format!(
+            "plainsong-duplicate-inbox-{}.db",
+            uuid::Uuid::new_v4()
+        ));
+        let before = {
+            let mut db = Database::open_at_path(&path, None).unwrap();
+            assert_eq!(project_ids(&db), ["inbox"], "a fresh install has one Inbox");
+            // What an earlier build left behind: a second Inbox that meetings
+            // were captured into.
+            db.conn
+                .execute(
+                    "INSERT OR IGNORE INTO projects (id, name, created_at, updated_at)
+                     VALUES ('default', 'Inbox', '2026-01-01', '2026-01-01')",
+                    [],
+                )
+                .unwrap();
+            db.create_recording(&sample_recording("in-default", "default"))
+                .unwrap();
+            db.create_recording(&sample_recording("in-inbox", "inbox"))
+                .unwrap();
+            db.get_recordings(None).unwrap()
+        };
+
+        let db = Database::open_at_path(&path, None).unwrap();
+        assert_eq!(project_ids(&db), ["inbox"]);
+        let after = db.get_recordings(Some("inbox")).unwrap();
+        assert_eq!(after.len(), 2);
+        for recording in &before {
+            let merged = after.iter().find(|r| r.id == recording.id).unwrap();
+            assert_eq!(merged.title, recording.title);
+            assert_eq!(merged.updated_at, recording.updated_at);
+        }
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    fn project_ids(db: &Database) -> Vec<String> {
+        let mut ids: Vec<String> = db
+            .get_projects()
+            .unwrap()
+            .into_iter()
+            .map(|project| project.id)
+            .collect();
+        ids.sort();
+        ids
     }
 
     #[test]
@@ -15467,7 +15545,7 @@ mod tests {
     }
 
     #[test]
-    fn purge_user_content_clears_every_reset_scoped_table_and_recreates_inboxes() {
+    fn purge_user_content_clears_every_reset_scoped_table_and_recreates_the_inbox() {
         let mut db = in_memory_db();
         db.conn
             .execute_batch(
@@ -15590,25 +15668,14 @@ mod tests {
                     row.get(0)
                 })
                 .unwrap();
-            let expected = if table_name == "projects" { 2 } else { 0 };
+            let expected = if table_name == "projects" { 1 } else { 0 };
             assert_eq!(
                 row_count, expected,
                 "unexpected row count after reset for {table_name}"
             );
         }
 
-        let project_ids = db
-            .conn
-            .prepare("SELECT id FROM projects ORDER BY id")
-            .unwrap()
-            .query_map([], |row| row.get::<_, String>(0))
-            .unwrap()
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .unwrap();
-        assert_eq!(
-            project_ids,
-            vec!["default".to_string(), "inbox".to_string()]
-        );
+        assert_eq!(project_ids(&db), ["inbox"]);
 
         verify_audit_log_append_only_triggers(&db.conn).unwrap();
         db.log_audit_event("after_reset", None, "info").unwrap();

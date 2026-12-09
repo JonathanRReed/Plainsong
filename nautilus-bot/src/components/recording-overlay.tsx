@@ -358,7 +358,7 @@ export function ConsentDialog({
                   <div className="font-medium">
                     {t.label}
                     {t.isCustom ? (
-                      <span className="ml-1.5 rounded-full border border-border bg-muted px-1.5 py-0.5 align-middle font-mono text-[9px] font-medium uppercase tracking-wide text-muted-foreground">
+                      <span className="ml-1.5 rounded-full border border-border bg-muted px-1.5 py-0.5 align-middle font-mono text-xs font-medium uppercase tracking-wide text-muted-foreground">
                         Yours
                       </span>
                     ) : null}
@@ -376,7 +376,7 @@ export function ConsentDialog({
                   {selectedTemplate.description}
                 </p>
               </div>
-              <span className="shrink-0 rounded-full border bg-background px-2 py-1 font-mono text-[11px] font-medium tracking-wide text-muted-foreground">
+              <span className="shrink-0 rounded-full border bg-background px-2 py-1 font-mono text-xs font-medium tracking-wide text-muted-foreground">
                 {captureMode === "me_them" ? "Me + Them" : "Mic only"}
               </span>
             </div>
@@ -384,7 +384,7 @@ export function ConsentDialog({
               {selectedTemplate.notesOutline.slice(0, 4).map((section) => (
                 <span
                   key={section}
-                  className="rounded-full border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground"
+                  className="rounded-full border border-border bg-background px-2 py-1 text-[13px] text-muted-foreground"
                 >
                   {section}
                 </span>
@@ -474,7 +474,7 @@ export function ConsentDialog({
           <button
             type="submit"
             disabled={isStarting || Boolean(startBlockedReason)}
-            className="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-primary text-primary-foreground hover:bg-primary/90 h-10 px-4 py-2"
+            className="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-primary text-primary-foreground hover:bg-primary/90 dark:hover:bg-gold-strong h-10 px-4 py-2"
           >
             {isStarting ? (
               <>

@@ -195,7 +195,7 @@ export function DocumentField({
           }}
           rows={1}
           className={cn(
-            "w-full resize-none overflow-hidden rounded-md border bg-background px-3 py-3 text-sm leading-relaxed placeholder:text-muted-foreground/80 focus:outline-none focus:ring-1 focus:ring-ring",
+            "w-full resize-none overflow-hidden rounded-md border bg-background px-3 py-3 text-sm leading-relaxed placeholder:text-muted-foreground/80 dark:placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring",
             bodyClassName
           )}
         />

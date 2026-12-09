@@ -1,19 +1,20 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { VoiceBeam, type VoiceBeamLevel } from "voice-glow";
 import { useDocumentTheme } from "@/hooks/use-document-theme";
 import { DecorativeBoundary } from "@/components/ui/decorative-boundary";
 
-// House gold, centre first then outward: --brand-warm on dark, the brand gold
-// the waveform glows with, then --brand-warm-strong's deeper bronze. The
-// library parses hex/rgb only, so these mirror the OKLCH tokens.
-const HOUSE_GOLDS = ["#dcb366", "#c89543", "#b5823a", "#96692e"];
-// The band's defaults carry teal and rose fringes; keep the ridge in gold too.
-const HOUSE_BAND = {
-  core: "#f1dcaa",
-  above: "#dcb366",
-  mid: "#c89543",
-  below: "#96692e",
-};
+// House gold comes from the theme's hex glow tokens, centre first then outward.
+// The band's defaults carry teal and rose fringes, so it is set in gold too.
+function houseGolds() {
+  const style = getComputedStyle(document.documentElement);
+  const [core, first, second, third, fourth] = ["core", "1", "2", "3", "4"].map((step) =>
+    style.getPropertyValue(`--voice-glow-${step}`).trim(),
+  );
+  return {
+    colors: [first, second, third, fourth],
+    bandColors: { core, above: first, mid: second, below: fourth },
+  };
+}
 
 function forcedColorsActive(): boolean {
   return (
@@ -53,6 +54,7 @@ export function GoldVoiceGlow({
   className,
 }: GoldVoiceGlowProps) {
   const theme = useDocumentTheme();
+  const { colors, bandColors } = useMemo(houseGolds, [theme]);
   return (
     <DecorativeBoundary fallback={<div className={className}>{children}</div>}>
       <VoiceBeam
@@ -63,8 +65,8 @@ export function GoldVoiceGlow({
         processing={processing}
         theme={theme}
         colorVariant="gold"
-        colors={HOUSE_GOLDS}
-        bandColors={HOUSE_BAND}
+        colors={colors}
+        bandColors={bandColors}
         staticColors
       >
         {children}

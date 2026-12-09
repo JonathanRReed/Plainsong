@@ -48,6 +48,7 @@ import {
   describeMeetingDiarizerDetail,
 } from "@/lib/meeting-diarizer";
 import { cn } from "@/lib/utils";
+import { scrollBehavior } from "@/lib/scroll-behavior";
 import { userFacingErrorMessage } from "@/lib/user-facing-error";
 import { RecordingWaveform, WaveformVisualizer } from "@/components/waveform-visualizer";
 import { AiAnalysisPanel } from "@/components/ai-analysis-panel";
@@ -390,7 +391,7 @@ type MeetingSearchStatus =
 const RECAP_AUTHORSHIP_TREATMENT: Record<RecapAuthorship, string> = {
   plainsong: "border-l-2 border-l-gold-ambient/60 text-muted-foreground",
   user: "text-foreground",
-  unrecorded: "border-l-2 border-l-border text-foreground/70",
+  unrecorded: "border-l-2 border-l-border text-foreground/70 dark:text-muted-foreground",
 };
 
 // The button under these captions is labelled "Regenerate". The only "Refresh"
@@ -874,7 +875,7 @@ function TranscriptStreamLineRow({ line }: { line: TranscriptStreamLine }) {
   if (line.kind === "gap") {
     return (
       <p className="flex items-start gap-2 text-sm leading-relaxed text-rust">
-        <span className="time-spec mt-1.5 font-mono text-xs text-rust/70">
+        <span className="time-spec mt-1.5 font-mono text-xs text-rust">
           {formatDuration(Math.floor(line.startTime))}
         </span>
         <span
@@ -1036,6 +1037,7 @@ function buildMeetingReadyState(args: {
   notes: string;
   transcriptSegments: number;
   status: Recording["status"] | undefined;
+  queuedMessage?: string;
   isLive: boolean;
   summaryGrounded?: boolean;
   actionItemsGrounded?: boolean;
@@ -1048,7 +1050,9 @@ function buildMeetingReadyState(args: {
       label: "Transcription failed",
       tone: "warn",
       detail:
-        "This meeting has no transcript. Retry transcription from the meeting menu before you rely on a summary.",
+        args.transcriptSegments > 0
+          ? "The earlier transcript is still saved. Retry transcription from the meeting menu to try again."
+          : "This meeting has no transcript. Retry transcription from the meeting menu before you rely on a summary.",
     };
   }
   if (args.status === "pending") {
@@ -1059,6 +1063,9 @@ function buildMeetingReadyState(args: {
     };
   }
   if (args.status === "processing") {
+    if (args.queuedMessage) {
+      return { label: "Waiting to transcribe", tone: "muted", detail: args.queuedMessage };
+    }
     return {
       label: "Transcribing",
       tone: "muted",
@@ -1269,6 +1276,40 @@ type SectionUndoEntry = {
   index: number;
 };
 
+type DraftBuild = {
+  notesSnapshot: string;
+  summary: string;
+  summaryCitations: LlmCitation[];
+  actions: string;
+  actionProvenance: Array<{ item: string; citations: LlmCitation[] | null }>;
+  outcomes: [
+    PromiseSettledResult<Awaited<ReturnType<typeof summarizeRecordingGrounded>>>,
+    PromiseSettledResult<Awaited<ReturnType<typeof extractActionItemsGrounded>>>,
+  ];
+};
+
+// Analysis still running, kept outside the view so a reopened meeting knows.
+const summaryRewrites = new Map<string, ReturnType<typeof summarizeRecordingGrounded>>();
+const actionItemRewrites = new Map<string, ReturnType<typeof extractActionItemsGrounded>>();
+const draftBuilds = new Map<string, Promise<DraftBuild>>();
+
+function joinRunning<T>(runs: Map<string, Promise<T>>, recordingId: string, start: () => Promise<T>) {
+  const running = runs.get(recordingId);
+  if (running) return running;
+  const run = start();
+  runs.set(recordingId, run);
+  const forget = () => { runs.delete(recordingId); };
+  void run.then(forget, forget);
+  return run;
+}
+
+function isDuplicateRun(reason: unknown) {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  return stripTransportPrefix(message).startsWith("SIDECAR_DUPLICATE:");
+}
+
+const DRAFT_STILL_RUNNING = "Still working on this meeting's draft. Try again when it finishes.";
+
 export function RecordingsView() {
   const { productReadiness, engineNotice, dismissEngineNotice } =
     useProductReadinessStatus();
@@ -1319,6 +1360,7 @@ export function RecordingsView() {
   const [recordingStatusOverrides, setRecordingStatusOverrides] = useState<
     Record<string, Recording["status"]>
   >({});
+  const [queuedMessages, setQueuedMessages] = useState<Record<string, string>>({});
   const [showConsent, setShowConsent] = useState(false);
   const meetingStartRevisionRef = useRef(0);
   const pendingMeetingStartRef = useRef<{
@@ -2922,6 +2964,7 @@ export function RecordingsView() {
     transcriptFirstAvailableAt?: string | null;
     consentPromptShown?: boolean | null;
     degraded?: boolean | null;
+    queued?: boolean | null;
   };
 
   useEffect(() => {
@@ -3239,7 +3282,7 @@ export function RecordingsView() {
           if (typeof scrollContainer.scrollTo === "function") {
             scrollContainer.scrollTo({
               top: scrollContainer.scrollHeight,
-              behavior: "smooth",
+              behavior: scrollBehavior(),
             });
           } else {
             scrollContainer.scrollTop = scrollContainer.scrollHeight;
@@ -3340,6 +3383,12 @@ export function RecordingsView() {
         ...current,
         [payload.recordingId]: payload.status,
       }));
+      setQueuedMessages((current) => {
+        const message = payload.queued ? payload.message ?? undefined : undefined;
+        if (current[payload.recordingId] === message) return current;
+        const { [payload.recordingId]: _previous, ...rest } = current;
+        return message ? { ...rest, [payload.recordingId]: message } : rest;
+      });
 
       if (payload.status === "completed" || payload.status === "pending" || payload.status === "error") {
         void refetch();
@@ -3448,6 +3497,9 @@ export function RecordingsView() {
     setIsRefreshingSummary(false);
     setIsRefreshingActionItems(false);
     void loadRecordingDetail(recording);
+    if (summaryRewrites.has(recording.id)) void followSummaryRewrite(recording.id);
+    if (actionItemRewrites.has(recording.id)) void followActionItemRewrite(recording.id);
+    if (draftBuilds.has(recording.id)) void followDraftBuild(recording.id);
     const requestToken = meetingChatRequestGuard.beginRequest(recording.id);
     void getMeetingChatMessages(recording.id)
       .then((messages) => {
@@ -3597,7 +3649,7 @@ export function RecordingsView() {
     try {
       const startedId = await startMeeting({
         ...requestedOptions,
-        projectId: "default",
+        projectId: "inbox",
         meetingNotes: seededNotes.trim() || undefined,
         detectedCallId: prefill?.detectedCallId ?? undefined,
         videoService: prefill?.videoService ?? undefined,
@@ -4060,15 +4112,11 @@ export function RecordingsView() {
     }
   };
 
-  const handleRefreshSummary = async () => {
-    if (!selectedRecording) {
-      return;
-    }
-
-    const requestToken = meetingSummaryRequestGuard.beginRequest(selectedRecording.id);
+  const followSummaryRewrite = async (recordingId: string) => {
+    const requestToken = meetingSummaryRequestGuard.beginRequest(recordingId);
     setIsRefreshingSummary(true);
     try {
-      const result = await summarizeRecordingGrounded(selectedRecording.id);
+      const result = await joinRunning(summaryRewrites, recordingId, () => summarizeRecordingGrounded(recordingId));
       if (!meetingSummaryRequestGuard.isCurrent(requestToken)) {
         return;
       }
@@ -4083,7 +4131,7 @@ export function RecordingsView() {
       });
       lastSavedMeetingSummaryRef.current = nextSummary;
       setSelectedRecording((current) =>
-        current?.id === selectedRecording.id
+        current?.id === recordingId
           ? { ...current, summary: nextSummary || undefined, summaryProvenance: result.provenance }
           : current
       );
@@ -4094,6 +4142,10 @@ export function RecordingsView() {
       }
       const message =
         error instanceof Error ? stripTransportPrefix(error.message) || "Couldn't rewrite the summary." : "Couldn't rewrite the summary.";
+      if (isDuplicateRun(error)) {
+        toast(draftBuilds.has(recordingId) ? DRAFT_STILL_RUNNING : "Still rewriting this summary. Open the meeting again in a moment to see it.", "info");
+        return;
+      }
       toast(message, "error");
     } finally {
       if (meetingSummaryRequestGuard.isCurrent(requestToken)) {
@@ -4102,15 +4154,11 @@ export function RecordingsView() {
     }
   };
 
-  const handleRefreshActionItems = async () => {
-    if (!selectedRecording) {
-      return;
-    }
-
-    const requestToken = meetingActionItemsRequestGuard.beginRequest(selectedRecording.id);
+  const followActionItemRewrite = async (recordingId: string) => {
+    const requestToken = meetingActionItemsRequestGuard.beginRequest(recordingId);
     setIsRefreshingActionItems(true);
     try {
-      const result = await extractActionItemsGrounded(selectedRecording.id);
+      const result = await joinRunning(actionItemRewrites, recordingId, () => extractActionItemsGrounded(recordingId));
       if (!meetingActionItemsRequestGuard.isCurrent(requestToken)) {
         return;
       }
@@ -4130,13 +4178,17 @@ export function RecordingsView() {
       );
       lastSavedMeetingActionItemsRef.current = JSON.stringify(nextActionItems);
       setSelectedRecording((current) =>
-        current?.id === selectedRecording.id
+        current?.id === recordingId
           ? { ...current, actionItems: nextActionItems, actionItemsProvenance: result.provenance }
           : current
       );
       toast("Action items pulled from this meeting.", "success");
     } catch (error) {
       if (!meetingActionItemsRequestGuard.isCurrent(requestToken)) {
+        return;
+      }
+      if (isDuplicateRun(error)) {
+        toast(draftBuilds.has(recordingId) ? DRAFT_STILL_RUNNING : "Still working on these action items. Open the meeting again in a moment to see them.", "info");
         return;
       }
       const message =
@@ -4233,10 +4285,10 @@ export function RecordingsView() {
     }
 
     if (scope === "summary") {
-      await handleRefreshSummary();
+      await followSummaryRewrite(selectedRecording.id);
       return;
     }
-    await handleRefreshActionItems();
+    await followActionItemRewrite(selectedRecording.id);
   };
 
   const requestRegeneration = (scope: RegenerateScope, templateId: string | null = null) => {
@@ -4285,32 +4337,48 @@ export function RecordingsView() {
     return () => { active = false; };
   }, [selectedRecording?.id]);
 
-  const handleEnhanceMeetingNotes = async () => {
-    if (!selectedRecording) {
-      return;
-    }
-
+  const followDraftBuild = async (recordingId: string) => {
+    const reopened = draftBuilds.has(recordingId);
     ++enhancedDraftRevision.current;
     setEnhancedDraftSaveStatus("unsaved");
     setEnhancedDraftSaveError(null);
-    const requestToken = meetingEnhanceRequestGuard.beginRequest(selectedRecording.id);
+    const requestToken = meetingEnhanceRequestGuard.beginRequest(recordingId);
     setIsEnhancingMeetingNotes(true);
     try {
-      if (!(await flushReviewNotesBeforeLeaving()) || !(await flushMeetingMetadataBeforeLeaving())) {
-        throw new Error("Save your meeting notes and playbook before building a draft.");
+      if (!reopened) {
+        if (!(await flushReviewNotesBeforeLeaving()) || !(await flushMeetingMetadataBeforeLeaving())) {
+          throw new Error("Save your meeting notes and playbook before building a draft.");
+        }
+        if (!meetingEnhanceRequestGuard.isCurrent(requestToken)) return;
       }
-      if (!meetingEnhanceRequestGuard.isCurrent(requestToken)) return;
-      const notesSnapshot = meetingNotesRef.current;
-      const [summaryOutcome, actionItemsOutcome] = await Promise.allSettled([
-        summarizeRecordingGrounded(selectedRecording.id, undefined, { persist: false }),
-        extractActionItemsGrounded(selectedRecording.id, undefined, { persist: false }),
-      ]);
+      const build = await joinRunning(draftBuilds, recordingId, async () => {
+        const atStart = {
+          notesSnapshot: meetingNotesRef.current,
+          summary: meetingSummary,
+          summaryCitations: meetingSummaryProvenance?.citations ?? [],
+          actions: meetingActionItemsText,
+          actionProvenance: meetingActionItemProvenance,
+        };
+        const outcomes = await Promise.allSettled([
+          summarizeRecordingGrounded(recordingId, undefined, { persist: false }),
+          extractActionItemsGrounded(recordingId, undefined, { persist: false }),
+        ]);
+        return { ...atStart, outcomes };
+      });
       if (!meetingEnhanceRequestGuard.isCurrent(requestToken)) {
         return;
       }
+      const [summaryOutcome, actionItemsOutcome] = build.outcomes;
+      const { notesSnapshot } = build;
       if (summaryOutcome.status === "rejected" && actionItemsOutcome.status === "rejected") {
+        const reasons = [summaryOutcome.reason, actionItemsOutcome.reason]
+          .filter((reason) => !isDuplicateRun(reason));
+        if (reasons.length === 0) {
+          toast("Still working on this meeting. Build the draft again in a moment.", "info");
+          return;
+        }
         throw new Error(
-          [...new Set([summaryOutcome.reason, actionItemsOutcome.reason]
+          [...new Set(reasons
             .map((reason) => (reason instanceof Error ? reason.message : String(reason))
               .replace(/^Error invoking remote method 'sidecar:invoke': (?:Error: )?/, "")
               .replace(/^Error: /, "")))].join("; ")
@@ -4333,18 +4401,20 @@ export function RecordingsView() {
         actionItems: nextActionItems,
         rawNotes: notesSnapshot,
       });
+      // Reopening started a load of the saved draft; this newer one wins.
+      if (reopened) ++enhancedDraftRevision.current;
       setEnhancedMeetingNotesDraft({
         text: draftText,
         generatedAt: new Date().toISOString(),
         rawNotesSnapshot: notesSnapshot,
         summaryCitations:
-          summaryResult?.citations ?? (visibleAnalysisDraft.current.summary === meetingSummary ? meetingSummaryProvenance?.citations ?? [] : []),
+          summaryResult?.citations ?? (visibleAnalysisDraft.current.summary === build.summary ? build.summaryCitations : []),
         actionItemCitations: actionItemsResult
           ? actionItemsResult.items.map((item, index) => ({
               label: nextActionItems[index] ?? item.task,
               citations: item.citations ?? [],
             }))
-          : (visibleAnalysisDraft.current.actions === meetingActionItemsText ? meetingActionItemProvenance : []).map((entry) => ({
+          : (visibleAnalysisDraft.current.actions === build.actions ? build.actionProvenance : []).map((entry) => ({
               label: entry.item,
               citations: entry.citations ?? [],
             })),
@@ -5937,6 +6007,7 @@ export function RecordingsView() {
         notes: meetingNotes,
         transcriptSegments: selectedTranscript?.segments?.length ?? 0,
         status: selectedRecording?.status,
+        queuedMessage: selectedRecording ? queuedMessages[selectedRecording.id] : undefined,
         isLive: selectedRecording?.id === recordingId && isRecording,
         summaryGrounded: summaryProvenance ? !summaryNeedsShareReview : undefined,
         actionItemsGrounded: actionsNeedShareReview ? false : actionItemProvenance.length > 0 && actionItemProvenance.every(
@@ -5952,6 +6023,7 @@ export function RecordingsView() {
       recordingId,
       selectedMeetingActionItems,
       selectedRecording,
+      queuedMessages,
       selectedTranscript?.segments?.length,
       summaryNeedsShareReview,
       actionsNeedShareReview,
@@ -6727,9 +6799,7 @@ export function RecordingsView() {
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() =>
-                          void handleRetranscribeRecording(selectedRecording.id)
-                        }
+                        onClick={() => requestRetranscribeRecording(selectedRecording)}
                       >
                         <RefreshCw className="mr-2 h-4 w-4" />
                         Re-transcribe
@@ -7315,7 +7385,7 @@ export function RecordingsView() {
                                       onEdit={!isEditingActionItems ? (original, replacement) => mutateActionRow(original, replacement) : undefined}
                                       onAdd={!isEditingActionItems ? (replacement) => mutateActionRow(null, replacement) : undefined}
                                       onDelete={!isEditingActionItems ? (original, sourceIndex) => mutateActionRow(original, null, sourceIndex) : undefined} />
-                                    {savingActionCompletion ? <p role="status" className="text-xs text-muted-foreground">Saving task change…</p> : null}
+                                    {savingActionCompletion ? <p role="status" className="text-[13px] text-muted-foreground">Saving task change…</p> : null}
                                     {actionCompletionError ? <p role="alert" className="text-sm text-rust">{actionCompletionError}</p> : null}
                                   </div>
                                 }
@@ -7548,7 +7618,7 @@ export function RecordingsView() {
                                   type="button"
                                   size="sm"
                                   variant="outline"
-                                  onClick={() => void handleEnhanceMeetingNotes()}
+                                  onClick={() => selectedRecording && void followDraftBuild(selectedRecording.id)}
                                   disabled={!selectedRecording || isEnhancingMeetingNotes}
                                 >
                                   {isEnhancingMeetingNotes ? (
@@ -7888,7 +7958,7 @@ export function RecordingsView() {
                               )}
                               {meetingRecallCancelStatus && <p role="status" className="text-sm text-muted-foreground">{meetingRecallCancelStatus}</p>}
                               {meetingRecallError ? (
-                                <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                                <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-rust">
                                   {meetingRecallError}
                                 </div>
                               ) : null}
@@ -8360,7 +8430,7 @@ export function RecordingsView() {
                       repeated here. */}
                   <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-muted-foreground">
                     <details key={selectedRecording?.id} className="min-w-0 flex-1">
-                      <summary className="cursor-pointer text-xs">Transcription details</summary>
+                      <summary className="cursor-pointer text-[13px]">Transcription details</summary>
                       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
                     <span>
                       {selectedTranscriptDetails?.actualProvider ??
@@ -8576,11 +8646,13 @@ export function RecordingsView() {
                     <div className="max-w-md text-sm text-muted-foreground">
                       <div className="flex items-center gap-2 text-foreground">
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        <span className="font-medium">Transcribing</span>
+                        <span className="font-medium">
+                          {queuedMessages[selectedRecording.id] ? "Waiting to transcribe" : "Transcribing"}
+                        </span>
                       </div>
                       <p className="mt-2 leading-relaxed">
-                        No lines have arrived yet. Plainsong keeps checking on its own; refresh if
-                        this pane looks stuck.
+                        {queuedMessages[selectedRecording.id] ??
+                          "No lines have arrived yet. Plainsong keeps checking on its own; refresh if this pane looks stuck."}
                       </p>
                       <div className="mt-3 flex flex-wrap items-center gap-2">
                         <Button
@@ -9328,7 +9400,7 @@ export function RecordingsView() {
                           activeMeeting ?? {
                             id: recordingId,
                             title: "Live meeting",
-                            projectId: "default",
+                            projectId: "inbox",
                             duration: 0,
                             createdAt: fallbackCreatedAt,
                             updatedAt: fallbackCreatedAt,
@@ -9424,14 +9496,14 @@ export function RecordingsView() {
                       aria-label="Live meeting notes"
                       placeholder="Decisions, names, risks, and next steps as the conversation moves."
                       rows={8}
-                      className="w-full resize-none rounded-md border border-border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground/80 focus:outline-none focus:ring-1 focus:ring-gold"
+                      className="w-full resize-none rounded-md border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground/80 dark:placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring"
                     />
                   </div>
                   <div>
                     {/* The label and caption come from the stream itself, so
                         they say how far behind the preview actually is. Nothing
                         here may read as a live caption. */}
-                    <p className="section-heading text-gold-text">{previewDelay.label}</p>
+                    <p className="section-heading text-gold-text dark:text-foreground">{previewDelay.label}</p>
                     <p className="mb-2 mt-2 text-sm text-muted-foreground">
                       {previewDelay.caption}
                     </p>

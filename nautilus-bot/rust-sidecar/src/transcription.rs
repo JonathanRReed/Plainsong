@@ -14,6 +14,37 @@ use regex::Regex;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
+/// A path the reader typed may already hold their own file, so writing over it
+/// takes an explicit yes. Default export names are unique and pass `None`.
+pub fn refuse_unconfirmed_replace(target: Option<&str>, replace: bool) -> Result<()> {
+    if let Some(path) = target {
+        if !replace && std::fs::symlink_metadata(path).is_ok() {
+            anyhow::bail!("EXPORT_TARGET_EXISTS: {path}");
+        }
+    }
+    Ok(())
+}
+
+/// Write an export. A chosen file that the request did not agree to replace
+/// is published without replacement, so a file that appears after
+/// `refuse_unconfirmed_replace` looked (a sync client, another app) is never
+/// overwritten, whenever it appears.
+pub fn publish_export(
+    path: &std::path::Path,
+    bytes: &[u8],
+    chosen: bool,
+    replace: bool,
+) -> Result<()> {
+    if chosen && !replace {
+        if !crate::safe_fs::atomic_write_new(path, bytes)? {
+            anyhow::bail!("EXPORT_TARGET_EXISTS: {}", path.display());
+        }
+        return Ok(());
+    }
+    crate::safe_fs::atomic_write(path, bytes)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn export_with_policy(
     recording: &Recording,
     transcript: Option<&crate::models::Transcript>,
@@ -21,6 +52,7 @@ pub fn export_with_policy(
     target: Option<&str>,
     redaction_level: &str,
     preview: bool,
+    replace: bool,
     context: &ExportContext,
 ) -> Result<crate::models::ExportResponse> {
     // Fail loudly on formats this build cannot produce instead of silently
@@ -64,6 +96,7 @@ pub fn export_with_policy(
         });
     }
 
+    refuse_unconfirmed_replace(target, replace)?;
     let export_path = match target {
         Some(path) => std::path::PathBuf::from(path),
         None => export::get_default_export_path(recording, export_format),
@@ -73,7 +106,7 @@ pub fn export_with_policy(
         crate::safe_fs::ensure_directory_without_links(parent)?;
     }
     let bytes = export::encode_export(export_format, &redacted_content)?;
-    crate::safe_fs::atomic_write(&export_path, &bytes)?;
+    publish_export(&export_path, &bytes, target.is_some(), replace)?;
 
     Ok(crate::models::ExportResponse {
         format: format.to_string(),
@@ -117,12 +150,14 @@ pub fn export(
     transcript: Option<&crate::models::Transcript>,
     format: &str,
     target: Option<&str>,
+    replace: bool,
     context: &ExportContext,
 ) -> Result<String> {
     let export_format = format.parse::<ExportFormat>().map_err(|_| {
         anyhow::anyhow!("Export format '{}' is not supported in this build", format)
     })?;
 
+    refuse_unconfirmed_replace(target, replace)?;
     let export_path = match target {
         Some(path) => PathBuf::from(path),
         None => export::get_default_export_path(recording, export_format),
@@ -134,7 +169,7 @@ pub fn export(
 
     let content = export_recording(recording, transcript, export_format, true, context)?;
     let bytes = export::encode_export(export_format, &content)?;
-    crate::safe_fs::atomic_write(&export_path, &bytes)?;
+    publish_export(&export_path, &bytes, target.is_some(), replace)?;
 
     tracing::info!("Exported recording {} to {:?}", recording.id, export_path);
 
@@ -195,6 +230,51 @@ fn is_date_like(candidate: &str) -> bool {
     DATE_LIKE.is_match(candidate.trim().trim_start_matches(['(', '+']))
 }
 
+/// True for a hyphenated run of ascending years ("2024-2025"). It is kept only
+/// when no phone cue precedes it: a missed phone number cannot be taken back
+/// out of an export.
+fn is_year_run(candidate: &str) -> bool {
+    static YEARS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:19|20)\d\d(?:\s*-\s*(?:19|20)\d\d)+$").expect("valid years regex")
+    });
+    let candidate = candidate.trim_start_matches('(');
+    YEARS.is_match(candidate)
+        && candidate
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|year| !year.is_empty())
+            .is_sorted()
+}
+
+/// True when the words just before a number say it is a phone number.
+fn follows_phone_cue(before: &str) -> bool {
+    static CUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)(?:\b(?:call(?:s|ed|ing)?|phone|tel|telephone|mobile|cell|number|nr|dial|text|fax|whatsapp|ring|reach|contact|sms)\b|#)[^\d\n]{0,24}$",
+        )
+        .expect("valid phone cue regex")
+    });
+    CUE.is_match(before)
+}
+
+/// True for a thousands-grouped amount with its currency beside it
+/// ("2 500 000 euros", "$2 500 000").
+fn is_money_amount(candidate: &str, before: &str, after: &str) -> bool {
+    static GROUPED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\d{1,3}(?:[ \u{a0}]\d{3})+$").expect("valid grouped amount regex")
+    });
+    static CURRENCY_AFTER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^[ \u{a0}]?(?:(?:euros?|eur|dollars?|usd|pounds?|gbp|yen|jpy|francs?|chf|rupees?|inr|kr|sek|nok|dkk)\b|[€$£¥])",
+        )
+        .expect("valid currency regex")
+    });
+    GROUPED.is_match(candidate)
+        && (CURRENCY_AFTER.is_match(after)
+            || before
+                .trim_end_matches([' ', '\u{a0}'])
+                .ends_with(['€', '$', '£', '¥']))
+}
+
 fn redact_basic(content: &str) -> String {
     static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b").expect("valid email regex")
@@ -208,7 +288,22 @@ fn redact_basic(content: &str) -> String {
     let without_email = EMAIL.replace_all(content, "[REDACTED_EMAIL]");
     PHONE
         .replace_all(&without_email, |caps: &regex::Captures<'_>| {
-            redact_phone_candidate(caps.get(0).expect("match 0 always present").as_str())
+            let matched = caps.get(0).expect("match 0 always present");
+            let before = &without_email[..matched.start()];
+            // A cue word can only vouch for the number right after it.
+            let mut from = before.len().saturating_sub(48);
+            while !before.is_char_boundary(from) {
+                from += 1;
+            }
+            let before = &before[from..];
+            let candidate = matched.as_str();
+            if !follows_phone_cue(before)
+                && (is_year_run(candidate)
+                    || is_money_amount(candidate, before, &without_email[matched.end()..]))
+            {
+                return candidate.to_string();
+            }
+            redact_phone_candidate(candidate)
         })
         .to_string()
 }
@@ -353,6 +448,83 @@ mod tests {
     }
 
     #[test]
+    fn redact_basic_preserves_year_ranges() {
+        for input in ["the 2024-2025 plan", "the 2024 - 2025 plan", "(2024-2025)"] {
+            assert_eq!(apply_redaction(input, "basic"), input);
+        }
+    }
+
+    #[test]
+    fn redact_basic_masks_year_shaped_numbers_after_a_phone_cue() {
+        for (input, expected) in [
+            ("Call 2024-2025", "Call [REDACTED_PHONE]"),
+            ("my number is 2024-2025", "my number is [REDACTED_PHONE]"),
+            ("Tel: 2019-2024", "Tel: [REDACTED_PHONE]"),
+            ("phone 2 500 000 euros", "phone [REDACTED_PHONE] euros"),
+        ] {
+            assert_eq!(apply_redaction(input, "basic"), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn redact_basic_preserves_amounts_beside_their_currency() {
+        for input in [
+            "Budget 2 500 000 euros",
+            "a budget of $2 500 000 this year",
+            "we raised 12 000 000 USD",
+            "that costs 1 250 000 kr",
+        ] {
+            assert_eq!(apply_redaction(input, "basic"), input);
+        }
+        for (input, expected) in [
+            ("Budget 2 500 000", "Budget [REDACTED_PHONE]"),
+            ("2 500 000 people", "[REDACTED_PHONE] people"),
+            (
+                "reach me on 600 100 200 euros",
+                "reach me on [REDACTED_PHONE] euros",
+            ),
+        ] {
+            assert_eq!(apply_redaction(input, "basic"), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn redact_basic_still_masks_common_phone_formats() {
+        for phone in [
+            "+1 555 123 4567",
+            "555-123-4567",
+            "555 123 4567",
+            "5551234567",
+            "1-800-555-0199",
+            "800 555 0100",
+            "+44 20 7946 0958",
+            "020 7946 0958",
+            "06 12 34 56 78",
+            "0412 345 678",
+            "612 345 678",
+            "600 123 456",
+            "600 100 200",
+            "612 300 400",
+            "100 200 300",
+            "2024 2025",
+            "34 600 100 000",
+            "8 800 100 000",
+            "2 500 000",
+            "48 600 123 456",
+            "98765 43210",
+            "2345 6789",
+            "2025-2019",
+            "+100 200 300",
+        ] {
+            assert_eq!(
+                apply_redaction(&format!("call {phone} today"), "basic"),
+                "call [REDACTED_PHONE] today",
+                "{phone}"
+            );
+        }
+    }
+
+    #[test]
     fn redact_basic_redacts_phone_adjacent_to_date() {
         let out = apply_redaction("on 2026-07-13 555-123-4567", "basic");
         assert_eq!(out, "on 2026-07-13 [REDACTED_PHONE]");
@@ -423,6 +595,7 @@ mod tests {
                 None,
                 level,
                 true,
+                false,
                 &ExportContext::default(),
             )
             .expect("JSON preview");
@@ -476,6 +649,7 @@ mod tests {
                 "json",
                 Some(destination.to_str().expect("UTF-8 export path")),
                 level,
+                false,
                 false,
                 &ExportContext::default(),
             )
@@ -533,6 +707,7 @@ mod tests {
                 None,
                 level,
                 true,
+                false,
                 &ExportContext::default(),
             )
             .expect("srt preview");
@@ -553,6 +728,73 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_appears_after_the_check_is_not_replaced() {
+        let root = crate::test_fs::TempDir::new("export-reserve");
+        let destination = root
+            .path()
+            .canonicalize()
+            .expect("canonical root")
+            .join("notes.md");
+        // The earlier check saw no file; a sync client wrote one since.
+        refuse_unconfirmed_replace(destination.to_str(), false).expect("nothing there yet");
+        std::fs::write(&destination, "synced from another Mac").expect("late arrival");
+
+        let error = publish_export(&destination, b"export", true, false)
+            .expect_err("a late arrival needs a yes too");
+        assert!(error.to_string().starts_with("EXPORT_TARGET_EXISTS:"));
+        assert_eq!(
+            std::fs::read_to_string(&destination).expect("read back"),
+            "synced from another Mac"
+        );
+
+        publish_export(&destination, b"export", true, true).expect("replacing was agreed to");
+        assert_eq!(
+            std::fs::read(&destination).expect("read replaced"),
+            b"export"
+        );
+
+        let fresh = destination.with_file_name("fresh.md");
+        publish_export(&fresh, b"export", true, false).expect("a free name is written");
+        assert_eq!(std::fs::read(&fresh).expect("read fresh"), b"export");
+    }
+
+    #[test]
+    fn a_chosen_file_is_not_replaced_unless_the_request_says_so() {
+        let root = crate::test_fs::TempDir::new("export-replace");
+        let destination = root
+            .path()
+            .canonicalize()
+            .expect("canonical root")
+            .join("notes.md");
+        std::fs::write(&destination, "my own notes").expect("seed existing file");
+        let write = |replace| {
+            export_with_policy(
+                &test_recording(),
+                None,
+                "markdown",
+                destination.to_str(),
+                "none",
+                false,
+                replace,
+                &ExportContext::default(),
+            )
+        };
+
+        let error = write(false).expect_err("an existing file needs a yes first");
+        assert!(error.to_string().starts_with("EXPORT_TARGET_EXISTS:"));
+        assert_eq!(
+            std::fs::read_to_string(&destination).expect("read back"),
+            "my own notes"
+        );
+
+        write(true).expect("replacing was agreed to");
+        assert_ne!(
+            std::fs::read_to_string(&destination).expect("read replaced"),
+            "my own notes"
+        );
+    }
+
+    #[test]
     fn export_with_policy_rejects_unsupported_format() {
         let recording = test_recording();
         let error = export_with_policy(
@@ -562,6 +804,7 @@ mod tests {
             None,
             "none",
             true,
+            false,
             &ExportContext::default(),
         )
         .expect_err("unknown format must not silently fall back");
@@ -589,6 +832,7 @@ mod tests {
             None,
             "text",
             Some(destination.to_str().expect("utf-8 test path")),
+            true,
             &ExportContext::default(),
         )
         .expect("safe export");

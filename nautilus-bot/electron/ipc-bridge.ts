@@ -2,7 +2,11 @@ import { ipcMain, type IpcMainInvokeEvent } from "electron/main";
 import { spawn, ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
-import { getCommandTimeoutMs, getCommandWorkKey } from "./ipc-command-policy";
+import {
+  getCommandProgressEvent,
+  getCommandTimeoutMs,
+  getCommandWorkKey,
+} from "./ipc-command-policy";
 import { diagnosticLogBuffer } from "./diagnostic-log-buffer";
 import { buildSidecarEnv } from "./sidecar-env";
 import { trustedSenderFrameUrl } from "./trusted-sender";
@@ -54,6 +58,7 @@ type PendingRequest = {
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
   timeout: ReturnType<typeof setTimeout>;
+  onTimeout: () => void;
 };
 
 type EventCallback = (eventName: string, payload: unknown) => void;
@@ -97,7 +102,7 @@ export function sidecarError(rawMessage: string): SidecarError {
  * - `crash`: the process exited on its own, without being signalled.
  * - `killed`: something outside this bridge signalled it.
  * - `spawn_failed`: it never started.
- * - `unresponsive`: this bridge killed it because it stopped answering.
+ * - `unresponsive`: a health check or microphone startup timed out.
  *
  * The renderer previously received only the human-readable string and had to
  * match on its wording to tell these apart, which broke silently whenever a
@@ -202,6 +207,8 @@ const ALLOWED_RENDERER_COMMANDS = new Set<string>([
   "extract_action_items",
   "extract_action_items_grounded",
   "force_stop_dictation",
+  "discard_dictation",
+  "undo_discarded_dictation",
   "get_pending_dictation_recovery",
   "recover_pending_dictation",
   "discard_pending_dictation_recovery",
@@ -234,6 +241,7 @@ const ALLOWED_RENDERER_COMMANDS = new Set<string>([
   "get_dictation_insights",
   "get_dictation_overlay_state",
   "hold_dictation_overlay_review",
+  "release_dictation_overlay_review",
   "get_dictation_shortcut_capability_status",
   "get_embedding_status",
   "get_live_preview_engine_status",
@@ -405,7 +413,9 @@ const ALLOWED_RENDERER_COMMANDS = new Set<string>([
   "verify_system_audio_setup",
 ]);
 
-const CAPTURE_START_COMMANDS = new Set(["start_dictation", "start_recording"]);
+const CAPTURE_START_COMMANDS = new Set(["start_dictation", "refresh_hands_free_input", "start_recording"]);
+// The Rust fallback has no state locks and exercises the normal command dispatcher.
+const SIDECAR_HEALTH_COMMAND = "get_update_status";
 
 export function isRendererCommandAllowed(command: string): boolean {
   return ALLOWED_RENDERER_COMMANDS.has(command);
@@ -438,8 +448,16 @@ export class IpcBridge {
   private firstResponseSeen = false;
   private sidecarGeneration = 0;
   private runtimeStatus: SidecarRuntimeStatus = Object.freeze({ ready: false });
+  private healthProbeProcess: ChildProcess | null = null;
+  private repliesSeen = 0;
+  private unresponsiveProcess: ChildProcess | null = null;
 
-  constructor(sidecarPath: string, spawnProcess: typeof spawn = spawn, private readonly trustedStartupEnvironment: Readonly<Record<string, string>> = {}) {
+  constructor(
+    sidecarPath: string,
+    spawnProcess: typeof spawn = spawn,
+    private readonly trustedStartupEnvironment: Readonly<Record<string, string>> = {},
+    private readonly isCaptureActive = () => false,
+  ) {
     this.sidecarPath = sidecarPath;
     this.spawnProcess = spawnProcess;
   }
@@ -511,6 +529,36 @@ export class IpcBridge {
 
   getRuntimeStatus(): SidecarRuntimeStatus {
     return this.runtimeStatus;
+  }
+
+  canRetryAfterFailure(): boolean {
+    const reason = this.runtimeStatus.reason;
+    return !this.shuttingDown && !this.quitPending && reason !== undefined &&
+      reason !== "credential_required" && (
+        !this.process ||
+        (this.process === this.unresponsiveProcess && !this.process.killed && this.pendingTerminationReason === null)
+      );
+  }
+
+  /** True when Retry would signal a running process under a live dictation or meeting. */
+  retryWouldEndCapture(): boolean {
+    return this.process !== null && this.isCaptureActive();
+  }
+
+  retryAfterFailure(endCapture = false): boolean {
+    if (!this.canRetryAfterFailure() || (this.retryWouldEndCapture() && !endCapture)) {
+      return false;
+    }
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
+    this.restartAttempts = 0;
+    if (this.process) {
+      return this.stopUnresponsiveSidecar(this.process);
+    }
+    this.spawnSidecar();
+    return true;
   }
 
   retryWithCredentialAccess(): void {
@@ -650,8 +698,11 @@ export class IpcBridge {
       // reset the counter on every cycle and restarted forever. The counter is
       // cleared in handleSidecarMessage() on the first well-formed JSON-RPC
       // reply, which is the earliest evidence the sidecar is actually usable.
-      if (this.restartAttempts > 0) {
-        void this.invokeSidecar("get_settings", {}).catch((error) => {
+      const child = this.process;
+      if (child && this.restartAttempts > 0 && !this.shuttingDown) {
+        void this.requestSidecar("get_settings", {}, () => {
+          if (!this.firstResponseSeen) this.markSidecarUnresponsive(child);
+        }).catch((error) => {
           if (!this.shuttingDown) {
             console.warn(`[sidecar] replacement health probe failed: ${error}`);
           }
@@ -673,6 +724,7 @@ export class IpcBridge {
     message: string,
   ): void {
     this.sidecarHealthy = false;
+    this.unresponsiveProcess = null;
     this.runtimeStatus = Object.freeze({
       ready: false,
       reason,
@@ -687,25 +739,7 @@ export class IpcBridge {
       this.restartTimer = null;
     }
 
-    if (
-      reason !== "credential_required" &&
-      !this.shuttingDown &&
-      !this.quitPending &&
-      this.restartAttempts < this.maxRestarts
-    ) {
-      const delay = Math.min(1000 * 2 ** this.restartAttempts, 30000);
-      this.restartAttempts++;
-      console.log(`[sidecar] restarting in ${delay}ms (attempt ${this.restartAttempts}/${this.maxRestarts})`);
-      this.restartTimer = setTimeout(() => {
-        this.restartTimer = null;
-        if (this.shuttingDown || this.quitPending) {
-          return;
-        }
-        this.spawnSidecar();
-      }, delay);
-    } else if (this.restartAttempts >= this.maxRestarts) {
-      console.error("[sidecar] max restarts reached, giving up");
-    }
+    this.scheduleRestart();
     const pendingCount = this.pending.size;
     for (const [, pending] of this.pending) {
       clearTimeout(pending.timeout);
@@ -718,17 +752,41 @@ export class IpcBridge {
     this.terminatedCallback?.(message);
   }
 
+  private scheduleRestart(): void {
+    if (this.process || this.restartTimer || !this.canRetryAfterFailure()) {
+      return;
+    }
+    if (this.restartAttempts >= this.maxRestarts) {
+      console.error("[sidecar] max restarts reached, giving up");
+      return;
+    }
+    const delay = Math.min(1000 * 2 ** this.restartAttempts, 30000);
+    console.log(`[sidecar] restarting in ${delay}ms (attempt ${this.restartAttempts + 1}/${this.maxRestarts})`);
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      if (!this.process && this.canRetryAfterFailure()) {
+        this.restartAttempts++;
+        this.spawnSidecar();
+      }
+    }, delay);
+  }
+
   private handleSidecarMessage(msg: JsonRpcResponse, generation: number): void {
     if (generation !== this.sidecarGeneration) {
       return;
     }
     const answersPendingRequest = typeof msg.id === "string" && this.pending.has(msg.id);
+    if (answersPendingRequest) this.repliesSeen += 1;
     if (!this.firstResponseSeen && answersPendingRequest) {
       this.firstResponseSeen = true;
       this.firstResponseCallback?.();
     }
-    if (!this.sidecarHealthy) {
+    if (
+      !this.sidecarHealthy && !this.pendingTerminationReason &&
+      (this.runtimeStatus.reason !== "unresponsive" || answersPendingRequest)
+    ) {
       this.sidecarHealthy = true;
+      this.unresponsiveProcess = null;
       this.runtimeStatus = Object.freeze({ ready: true });
       this.eventCallback?.("sidecar-runtime-changed", this.runtimeStatus);
     }
@@ -741,6 +799,7 @@ export class IpcBridge {
 
     if (msg.method === "event" && msg.params) {
       const { event, payload } = msg.params;
+      this.extendDeadlinesOnProgress(event);
       if (event.startsWith("window:")) {
         this.windowCommandCallback?.(event.replace("window:", ""), payload);
       } else {
@@ -770,6 +829,41 @@ export class IpcBridge {
     this.process.stdin.write(JSON.stringify(request) + "\n");
   }
 
+  private armCommandTimeout(
+    id: string,
+    command: string,
+    reject: (reason: unknown) => void,
+    onTimeout: () => void,
+  ): ReturnType<typeof setTimeout> {
+    return setTimeout(() => {
+      const pending = this.pending.get(id);
+      if (pending) {
+        this.pending.delete(id);
+        try {
+          this.sendToSidecar({
+            jsonrpc: "2.0",
+            id: randomUUID(),
+            method: "$/cancelRequest",
+            params: { id },
+          });
+        } catch {
+          // The timeout still rejects even if the sidecar has already exited.
+        }
+        reject(new Error(`Command timed out after ${getCommandTimeoutMs(command)}ms: ${command}`));
+        onTimeout();
+      }
+    }, getCommandTimeoutMs(command));
+  }
+
+  private extendDeadlinesOnProgress(event: string): void {
+    for (const [id, pending] of this.pending) {
+      if (getCommandProgressEvent(pending.command) === event) {
+        clearTimeout(pending.timeout);
+        pending.timeout = this.armCommandTimeout(id, pending.command, pending.reject, pending.onTimeout);
+      }
+    }
+  }
+
   invokeSidecar(command: string, args?: unknown): Promise<unknown> {
     if (
       this.shuttingDown ||
@@ -782,26 +876,14 @@ export class IpcBridge {
         new Error("Sidecar startup requires credential access before commands can run"),
       );
     }
+    return this.requestSidecar(command, args, () => this.probeSidecarAfterTimeout());
+  }
+
+  private requestSidecar(command: string, args: unknown, onTimeout: () => void): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const id = randomUUID();
-      const timeout = setTimeout(() => {
-        const pending = this.pending.get(id);
-        if (pending) {
-          this.pending.delete(id);
-          try {
-            this.sendToSidecar({
-              jsonrpc: "2.0",
-              id: randomUUID(),
-              method: "$/cancelRequest",
-              params: { id },
-            });
-          } catch {
-            // The timeout still rejects even if the sidecar has already exited.
-          }
-          reject(new Error(`Command timed out after ${getCommandTimeoutMs(command)}ms: ${command}`));
-        }
-      }, getCommandTimeoutMs(command));
-      this.pending.set(id, { command, args, resolve, reject, timeout });
+      const timeout = this.armCommandTimeout(id, command, reject, onTimeout);
+      this.pending.set(id, { command, args, resolve, reject, timeout, onTimeout });
       try {
         this.sendToSidecar({ jsonrpc: "2.0", id, method: command, params: args ?? {} });
       } catch (e) {
@@ -811,6 +893,36 @@ export class IpcBridge {
         reject(e);
       }
     });
+  }
+
+  private probeSidecarAfterTimeout(): void {
+    const child = this.process;
+    if (
+      !child || !this.firstResponseSeen || !this.sidecarHealthy || this.healthProbeProcess === child ||
+      this.shuttingDown || this.quitPending || this.pendingTerminationReason
+    ) return;
+
+    this.healthProbeProcess = child;
+    const clearProbe = () => {
+      if (this.healthProbeProcess === child) this.healthProbeProcess = null;
+    };
+    const repliesBeforeProbe = this.repliesSeen;
+    void this.requestSidecar(SIDECAR_HEALTH_COMMAND, {}, () => {
+      // A service that answered anything since the probe began is busy, not hung.
+      if (this.repliesSeen === repliesBeforeProbe) this.markSidecarUnresponsive(child);
+    }).then(clearProbe, clearProbe);
+  }
+
+  private markSidecarUnresponsive(child: ChildProcess): void {
+    if (this.process !== child || this.shuttingDown || this.pendingTerminationReason) return;
+    this.sidecarHealthy = false;
+    this.unresponsiveProcess = child;
+    this.runtimeStatus = Object.freeze({
+      ready: false,
+      reason: "unresponsive",
+      message: "The audio service stopped responding.",
+    });
+    this.eventCallback?.("sidecar-runtime-changed", this.runtimeStatus);
   }
 
   async invoke(command: string, args?: unknown): Promise<unknown> {
@@ -830,6 +942,9 @@ export class IpcBridge {
             "microphone stream preparation timed out",
             remainingMs,
           ),
+        undefined,
+        () => !this.shuttingDown && !this.quitPending && !this.isCaptureActive() &&
+          !Array.from(this.pending.values()).some(({ command }) => CAPTURE_START_COMMANDS.has(command)),
       );
     } finally {
       if (workKey) this.inFlightWorkKeys.delete(workKey);
@@ -870,21 +985,21 @@ export class IpcBridge {
     recoveryBudgetMs: number,
   ): Promise<void> {
     const sidecarProcess = this.process;
-    if (!sidecarProcess || sidecarProcess.killed) {
+    if (!sidecarProcess || sidecarProcess.killed || this.pendingTerminationReason) {
       throw new Error("The audio sidecar is not available to restart");
     }
     console.warn(`[sidecar] recycling unhealthy process: ${reason}`);
-    // We are about to SIGTERM it, which would otherwise look like "killed".
-    // The reason we are killing it is that it stopped responding.
-    this.pendingTerminationReason = "unresponsive";
-    const replacement = this.waitForReplacementSidecar(
-      sidecarProcess,
-      Math.max(1, Math.min(4_000, recoveryBudgetMs)),
-    );
-    if (!sidecarProcess.kill("SIGTERM")) {
+    if (!this.stopUnresponsiveSidecar(sidecarProcess)) {
       throw new Error("Failed to stop the unhealthy audio sidecar");
     }
-    await replacement;
+    await this.waitForReplacementSidecar(sidecarProcess, Math.max(1, Math.min(4_000, recoveryBudgetMs)));
+  }
+
+  private stopUnresponsiveSidecar(child: ChildProcess): boolean {
+    this.pendingTerminationReason = "unresponsive";
+    if (child.kill("SIGTERM")) return true;
+    this.pendingTerminationReason = null;
+    return false;
   }
 
   private registerIpcHandler(): void {
@@ -962,10 +1077,15 @@ export class IpcBridge {
   }
 
   setQuitPending(pending: boolean): void {
+    if (this.quitPending === pending) {
+      return;
+    }
     this.quitPending = pending;
     if (pending && this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
+    } else if (!pending) {
+      this.scheduleRestart();
     }
   }
 }

@@ -224,7 +224,7 @@ export function ActionItemList({
                     <blockquote className="manuscript text-sm leading-relaxed">“{quote.quote}”</blockquote>
                     {quote.speaker || quote.time ? (
                       <p className="text-xs text-muted-foreground">
-                        {quote.speaker ? <span className="font-medium text-foreground/80">{quote.speaker}</span> : null}
+                        {quote.speaker ? <span className="font-medium text-foreground/80 dark:text-foreground">{quote.speaker}</span> : null}
                         {quote.speaker && quote.time ? " · " : null}
                         {quote.time ? <span className="time-spec">{quote.time}</span> : null}
                       </p>
@@ -249,16 +249,16 @@ export function ActionItemList({
             {item.dueDate ? <ActionItemChip label="Due" value={item.dueDate} /> : null}
             <div className="ml-auto inline-flex shrink-0 items-center gap-2">
             {onEdit && <button type="button" disabled={disabled || savingEdit || editor !== null || deleting !== null}
-              aria-label={`Edit task: ${item.task}`} className="rounded px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+              aria-label={`Edit task: ${item.task}`} className="rounded px-2 py-1 text-[13px] text-muted-foreground hover:text-foreground"
               onClick={(event) => { returnFocusRef.current = { button: event.currentTarget, key: sourceKey }; setEditor({ original: item.text, task: item.task, owner: item.owner ?? "", dueDate: item.dueDate ?? "", error: null }); }}>Edit task</button>}
             {onDelete && <button type="button" disabled={disabled || savingEdit || editor !== null || deleting !== null}
-              aria-label={`Delete task: ${item.task}`} className="rounded px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+              aria-label={`Delete task: ${item.task}`} className="rounded px-2 py-1 text-[13px] text-muted-foreground hover:text-foreground"
               onClick={(event) => { returnFocusRef.current = { button: event.currentTarget, key: sourceKey }; setDeleting({ original: item.text, sourceIndex, error: null }); }}>Delete task</button>}
             <button type="button" aria-label={`Copy task: ${item.task}`}
               title="Copy task with its owner and due date"
               disabled={pendingCopy !== null}
               onClick={() => { void copyTask(item.text, index); }}
-              className="inline-flex min-h-6 items-center gap-1 rounded px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+              className="inline-flex min-h-6 items-center gap-1 rounded px-1 text-[13px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
               <Copy className="h-3.5 w-3.5" aria-hidden="true" />
               {pendingCopy?.scope === scope && pendingCopy.index === index ? "Copying…" : "Copy task"}
             </button>
@@ -271,7 +271,7 @@ export function ActionItemList({
             ) : null}
             {copyFeedback?.scope === scope && copyFeedback.index === index && copyFeedback.text === item.text && <p
               role={copyFeedback.error ? "alert" : "status"}
-              className={`w-full text-xs ${copyFeedback.error ? "text-rust" : "text-muted-foreground"}`}>
+              className={`w-full text-[13px] ${copyFeedback.error ? "text-rust" : "text-muted-foreground"}`}>
               {copyFeedback.error ? "Could not copy this task. Select its text and copy it manually." : "Task copied."}
             </p>}
           </li>
@@ -290,7 +290,7 @@ export function ActionItemList({
               onSubmit={(event) => { event.preventDefault(); void saveEdit(); }}>
               {(["task", "owner", "dueDate"] as const).map((field) => <label key={field} className="block text-sm">
                 {field === "dueDate" ? "Due date" : field === "task" ? "Task" : "Owner"}
-                <input className="block w-full rounded border border-border bg-background p-2" disabled={savingEdit} autoFocus={field === "task"}
+                <input className="block w-full rounded border bg-background p-2" disabled={savingEdit} autoFocus={field === "task"}
                   value={editor[field]} onChange={(event) => setEditor({ ...editor, [field]: event.target.value, error: null })} />
               </label>)}
               {editor.error && <p role="alert" className="text-sm text-rust">{editor.error}</p>}

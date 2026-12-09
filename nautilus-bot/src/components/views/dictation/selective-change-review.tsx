@@ -19,7 +19,7 @@ function ChangePassage({ change, text, removed, label }: { change: DictationChan
         still reads as a sentence instead of naming an empty slot. */}
     {!text && removed
       ? <del aria-label={`${label} removed text`} className="text-muted-foreground line-through decoration-2">{removed}</del>
-      : <mark aria-label={`${label} changed text`} className="rounded-sm bg-muted px-0.5 font-semibold underline decoration-2 underline-offset-2">{text || <span className="text-xs italic">No text</span>}</mark>}
+      : <mark aria-label={`${label} changed text`} className="rounded-sm bg-muted px-0.5 font-semibold underline decoration-2 underline-offset-2">{text || <span className="text-[13px] italic">No text</span>}</mark>}
     {change.contextAfter}
     {change.contextAfterTruncated && <span aria-label="Later context omitted">…</span>}
   </pre>;
@@ -51,14 +51,14 @@ export function SelectiveChangeReview({ original, current, onChange, disabled = 
     <details className="rounded-md border bg-muted/20 p-3">
       <summary ref={summary} className="cursor-pointer text-sm font-medium">Restore individual changes</summary>
       <div className="mt-3 space-y-3">
-        <p className="text-xs text-muted-foreground">Restore one change from the original text while keeping your other edits. Underlined text is the change; nearby words provide context. Review the words before saving.</p>
-        {coarseReview && <p className="text-xs text-muted-foreground">This long dictation is reviewed as one changed passage. Restoring it replaces every edit shown in that passage.</p>}
+        <p className="text-sm text-muted-foreground">Restore one change from the original text while keeping your other edits. Underlined text is the change; nearby words provide context. Review the words before saving.</p>
+        {coarseReview && <p className="text-sm text-muted-foreground">This long dictation is reviewed as one changed passage. Restoring it replaces every edit shown in that passage.</p>}
         {changes.map((change, index) => (
           <div key={`${change.start}:${change.end}:${index}`} className="space-y-2 rounded-md border bg-background p-3">
-            <p className="text-xs font-medium">Change {index + 1}</p>
+            <p className="text-[13px] font-medium">Change {index + 1}</p>
             <div className="grid gap-2 sm:grid-cols-2">
-              <div><p className="text-xs text-muted-foreground">{originalLabel}</p><ChangePassage change={change} text={change.original} removed="" label={originalLabel} /></div>
-              <div><p className="text-xs text-muted-foreground">{currentLabel}</p><ChangePassage change={change} text={change.current} removed={change.original} label={currentLabel} /></div>
+              <div><p className="text-[13px] text-muted-foreground">{originalLabel}</p><ChangePassage change={change} text={change.original} removed="" label={originalLabel} /></div>
+              <div><p className="text-[13px] text-muted-foreground">{currentLabel}</p><ChangePassage change={change} text={change.current} removed={change.original} label={currentLabel} /></div>
             </div>
             <Button type="button" variant="outline" size="sm" disabled={disabled}
               aria-label={`Restore change ${index + 1}`}
@@ -74,7 +74,7 @@ export function SelectiveChangeReview({ original, current, onChange, disabled = 
           </div>
         ))}
         {canUndo && <div className="flex flex-wrap items-center gap-2">
-          <p role="status" className="text-xs text-muted-foreground">Change restored in the editor.</p>
+          <p role="status" className="text-sm text-muted-foreground">Change restored in the editor.</p>
           <Button ref={undoButton} type="button" variant="ghost" size="sm" disabled={disabled} onClick={event => {
             if (!undo) return;
             const trigger = event.currentTarget;

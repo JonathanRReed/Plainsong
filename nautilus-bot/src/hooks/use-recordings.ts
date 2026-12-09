@@ -11,6 +11,8 @@ export function useRecordings(projectId?: string) {
   const [isLoading, setIsLoading] = useState(() => !cache.peekRecordings(projectId));
   const [hasLoaded, setHasLoaded] = useState(() => cache.peekRecordings(projectId) !== null);
   const [error, setError] = useState<string | null>(null);
+  // Unlike `error`, stays set while the next attempt runs, until one succeeds.
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const requestRevisionRef = useRef(0);
   const scopeRef = useRef({ projectId });
   if (scopeRef.current.projectId !== projectId) scopeRef.current = { projectId };
@@ -40,9 +42,11 @@ export function useRecordings(projectId?: string) {
       if (!isCurrent()) return;
       setRecordings(data);
       setHasLoaded(true);
+      setRefreshFailed(false);
     } catch (err) {
       if (!isCurrent()) return;
       setError(userFacingErrorMessage(err, "Couldn't load recordings. Try again."));
+      setRefreshFailed(true);
     } finally {
       if (isCurrent()) setIsLoading(false);
     }
@@ -52,6 +56,7 @@ export function useRecordings(projectId?: string) {
     const cached = cache.peekRecordings(projectId);
     setRecordings(cached ?? []);
     setHasLoaded(cached !== null);
+    setRefreshFailed(false);
     void fetchRecordings();
   }, [cache, projectId, fetchRecordings]);
 
@@ -99,6 +104,7 @@ export function useRecordings(projectId?: string) {
     isLoading,
     hasLoaded,
     error,
+    refreshFailed: refreshFailed && hasLoaded,
     refetch,
   };
 }

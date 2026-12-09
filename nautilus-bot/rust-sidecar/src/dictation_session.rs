@@ -136,6 +136,28 @@ pub(crate) fn dictation_recovery_location(
     }
 }
 
+/// The recovery buttons the pill shows for a finished session, decided here so
+/// no surface interprets the outcome on its own. `paste` inserts into whatever
+/// is in front when clicked, so it is never offered after a paste that may
+/// already have landed.
+pub(crate) fn dictation_outcome_actions(
+    outcome: &str,
+    final_text_is_empty: bool,
+) -> Vec<&'static str> {
+    if final_text_is_empty {
+        return Vec::new();
+    }
+    match outcome {
+        "pasted" | "replaced" | "copied" | "copied_replacement" | "previewed" | "ready"
+        | "undone" | "aborted" | "empty" => Vec::new(),
+        "error" | NEWER_CLIPBOARD_KEPT_OUTCOME => vec!["paste", "copy"],
+        // The words are on the clipboard and a slow app may still take the
+        // Cmd+V already sent, so a second insert is never offered.
+        "copied_instead" => Vec::new(),
+        _ => vec!["copy"],
+    }
+}
+
 pub(crate) fn resolve_dictation_delivery_outcome(facts: DictationDeliveryFacts<'_>) -> String {
     if facts.pasted {
         if !facts.confirmed {
@@ -522,6 +544,16 @@ pub(crate) fn finalize_dictation_result_text(
     }
 }
 
+/// Whether the delivered words are fitted to the text around the caret. A
+/// replacement of the last insert goes where that insert was, after undo put
+/// the caret back, so it is fitted the same way the insert was.
+pub(crate) fn dictation_result_fits_to_cursor(command_applied: Option<&str>) -> bool {
+    matches!(
+        command_applied,
+        None | Some("backtrack_replace_phrase" | "backtrack_replace_last_insert")
+    )
+}
+
 pub(crate) fn should_insert_dictation_result(
     final_text: &str,
     command_applied: Option<&str>,
@@ -569,7 +601,7 @@ pub(crate) type PartialTaskHandles = (
     u32,
 );
 
-async fn claim_dictation_start_session(
+pub(crate) async fn claim_dictation_start_session(
     runtime_state: &Mutex<DictationSessionState>,
     session_tracker: &Mutex<DictationSessionTracker>,
     start_options: &Mutex<models::DictationStartOptions>,
@@ -595,6 +627,11 @@ async fn claim_dictation_start_session(
     tracker.stopping_session_id = None;
     tracker.cancellation_requested_session_id = None;
     tracker.delivery_started_session_id = None;
+    tracker.committed_session_id = None;
+    tracker.finishing_audio = None;
+    tracker.undo_audio = None;
+    // A new dictation ends any Undo still on offer.
+    tracker.discard_hold = None;
     tracker.started_at = Some(std::time::Instant::now());
     tracker.started_at_epoch_ms = Some(session_started_at_ms);
     tracker.startup_latency_ms = None;
@@ -1547,6 +1584,14 @@ pub(crate) async fn start_dictation_for_sidecar(
                         "captureReady": false,
                     }),
                 );
+                // A session's error is closed here, not by Electron.
+                schedule_dictation_overlay_idle_reset(
+                    state,
+                    handle,
+                    session_id,
+                    "error",
+                    DICTATION_IDLE_RESET_ERROR_MS,
+                );
             }
             return Err(error);
         }
@@ -1734,6 +1779,7 @@ pub(crate) async fn start_dictation_for_sidecar(
     // The first-sample flag and the start-sound delay for the input that
     // opened, read under the audio lock alongside the partial handles.
     let mut first_sample_flag: Option<Arc<std::sync::atomic::AtomicU64>> = None;
+    let mut input_device_name = None;
     let mut start_sound_delay_ms = 0u64;
 
     // What to tell the user when capture is refused for a meeting reason
@@ -1810,6 +1856,7 @@ pub(crate) async fn start_dictation_for_sidecar(
                     handle.emit_event("audio-input-advisory", advisory.to_string());
                 }
                 first_sample_flag = Some(audio.dictation_first_sample_handle());
+                input_device_name = Some(resolved_input.device_name.clone());
                 start_sound_delay_ms = audio::dictation_start_sound_delay_ms(
                     resolved_input.transport_type.as_deref(),
                     &resolved_input.device_name,
@@ -2075,6 +2122,7 @@ pub(crate) async fn start_dictation_for_sidecar(
         "captureReady": true,
         "startSoundDelayMs": start_sound_delay_ms,
         "meetingAside": dictation_during_meeting,
+        "inputDevice": input_device_name,
     });
     let first_sample_arrived = |flag: &Option<Arc<std::sync::atomic::AtomicU64>>| {
         flag.as_ref()
@@ -2254,6 +2302,9 @@ pub(crate) async fn reset_dictation_session_runtime(
         tracker.stopping_session_id = None;
         tracker.cancellation_requested_session_id = None;
         tracker.delivery_started_session_id = None;
+        tracker.committed_session_id = None;
+        tracker.finishing_audio = None;
+        tracker.undo_audio = None;
         tracker.started_at = None;
         tracker.started_at_epoch_ms = None;
         tracker.startup_latency_ms = None;
@@ -2323,6 +2374,9 @@ async fn reset_dictation_session_runtime_if_owned(
     tracker.stopping_session_id = None;
     tracker.cancellation_requested_session_id = None;
     tracker.delivery_started_session_id = None;
+    tracker.committed_session_id = None;
+    tracker.finishing_audio = None;
+    tracker.undo_audio = None;
     tracker.started_at = None;
     tracker.started_at_epoch_ms = None;
     tracker.startup_latency_ms = None;
@@ -2668,6 +2722,7 @@ pub(crate) fn record_recent_dictation_result(
             app_target: app_target.map(str::to_string),
             app_bundle_id: app_bundle_id.map(str::to_string),
             at_ms: chrono::Utc::now().timestamp_millis(),
+            session_paste_claimed: false,
         },
     );
     handle.emit_event(
@@ -2826,7 +2881,17 @@ fn select_recent_dictation_result(
     results: &[RecentDictationResult],
     params: &serde_json::Value,
 ) -> Result<RecentDictationResult, String> {
-    let result = if params
+    // A pill names its own session: it never reaches another session's words,
+    // or a cancelled one's.
+    let result = if let Some(session_id) = params.get("sessionId") {
+        let session_id = session_id
+            .as_u64()
+            .ok_or_else(|| "The dictation session must be a positive integer.".to_string())?;
+        results.iter().find(|row| {
+            row.owner_session_id == Some(session_id)
+                && row.state == DictationRecoveryState::Completed
+        })
+    } else if params
         .get("completedOnly")
         .and_then(serde_json::Value::as_bool)
         == Some(true)
@@ -2858,18 +2923,78 @@ fn select_recent_dictation_result(
     Ok(result)
 }
 
-/// Hotkeys select completed results; tray entries use an index and expected text.
+/// A pill pastes its session's words once; a second click, or a click racing
+/// the first, is refused. The paste-last shortcut and the tray are deliberate
+/// and stay repeatable.
+pub(crate) fn claim_recent_dictation_session_paste(
+    results: &mut [RecentDictationResult],
+    params: &serde_json::Value,
+) -> Result<(), String> {
+    let Some(session_id) = params.get("sessionId").and_then(serde_json::Value::as_u64) else {
+        return Ok(());
+    };
+    let row = results
+        .iter_mut()
+        .find(|row| {
+            row.owner_session_id == Some(session_id)
+                && row.state == DictationRecoveryState::Completed
+        })
+        .ok_or_else(|| "No recent dictation result is available to reuse.".to_string())?;
+    if row.session_paste_claimed {
+        return Err("This dictation was already pasted.".to_string());
+    }
+    row.session_paste_claimed = true;
+    Ok(())
+}
+
+/// Gives a pill its one paste back after an attempt that sent nothing.
+pub(crate) fn release_recent_dictation_session_paste(
+    results: &mut [RecentDictationResult],
+    params: &serde_json::Value,
+) {
+    let Some(session_id) = params.get("sessionId").and_then(serde_json::Value::as_u64) else {
+        return;
+    };
+    for row in results.iter_mut().filter(|row| {
+        row.owner_session_id == Some(session_id) && row.state == DictationRecoveryState::Completed
+    }) {
+        row.session_paste_claimed = false;
+    }
+}
+
+/// A pill is told nothing was sent, so its Paste here comes back. The shortcut
+/// and the tray have no try to give back and report the error.
+pub(crate) fn unsent_paste_reply(
+    params: &serde_json::Value,
+    error: String,
+) -> Result<serde_json::Value, String> {
+    if params.get("sessionId").is_none() {
+        return Err(error);
+    }
+    Ok(serde_json::json!({ "pasted": false, "copied": false, "sent": false, "error": error }))
+}
+
+/// Hotkeys select completed results; tray entries use an index and expected
+/// text; a pill names its session and expected text.
 pub(crate) fn reuse_recent_dictation_result(
     state: &AppState,
     params: &serde_json::Value,
     paste: bool,
 ) -> Result<serde_json::Value, String> {
     let result = {
-        let results = state
+        let mut results = state
             .recent_dictation_results
             .lock()
             .map_err(|_| "Dictation recovery is unavailable.".to_string())?;
-        select_recent_dictation_result(&results, params)?
+        let result = match select_recent_dictation_result(&results, params) {
+            Ok(result) => result,
+            Err(error) if paste => return unsent_paste_reply(params, error),
+            Err(error) => return Err(error),
+        };
+        if paste {
+            claim_recent_dictation_session_paste(&mut results, params)?;
+        }
+        result
     };
 
     if !paste {
@@ -2877,7 +3002,13 @@ pub(crate) fn reuse_recent_dictation_result(
         return Ok(serde_json::json!({ "pasted": false, "copied": true }));
     }
 
-    let (target_app, target_app_bundle_id) = resolve_recent_dictation_repaste_target();
+    // A named app is brought forward if the user switches away after this
+    // read, so Paste here names none and goes to whatever is in front.
+    let (target_app, target_app_bundle_id) = if params.get("sessionId").is_some() {
+        (None, None)
+    } else {
+        resolve_recent_dictation_repaste_target()
+    };
     let outcome = crate::text_insert::paste_manual_current(
         &state.accessibility_trust_observed,
         &result.text,
@@ -2887,6 +3018,20 @@ pub(crate) fn reuse_recent_dictation_result(
             target_app_bundle_id.clone(),
         ),
     );
+    if params.get("sessionId").is_some() && crate::text_insert::manual_paste_sent_nothing(&outcome)
+    {
+        let mut results = state
+            .recent_dictation_results
+            .lock()
+            .map_err(|_| "Dictation recovery is unavailable.".to_string())?;
+        release_recent_dictation_session_paste(&mut results, params);
+        return unsent_paste_reply(
+            params,
+            outcome
+                .error
+                .unwrap_or_else(|| "No paste was sent.".to_string()),
+        );
+    }
     if !outcome.pasted && !outcome.copied {
         return Err(outcome
             .error
@@ -3151,6 +3296,9 @@ pub(crate) async fn stop_dictation_for_sidecar(
     let mut selection_used = false;
 
     let preview_only = !should_deliver_dictation_text(dictation_options.delivery_mode);
+    // An undo of a discard runs this path on held audio. A refused insert
+    // then leaves the clipboard alone.
+    let restoring_discard = stop_reason == crate::dictation_discard::UNDO_STOP_REASON;
     let requested_insertion_mode = if preview_only {
         "preview".to_string()
     } else {
@@ -3229,6 +3377,16 @@ pub(crate) async fn stop_dictation_for_sidecar(
     let was_meeting_aside = state.audio_capture.lock().await.is_meeting_aside();
     let (audio_stop_result, preview_handoff, ()) = tokio::join!(
         async {
+            if let Some((audio, end)) =
+                crate::dictation_discard::take_undo_audio(state, session_id).await
+            {
+                return Ok((
+                    audio,
+                    end.hit_max_duration,
+                    end.max_duration_seconds,
+                    end.interrupted,
+                ));
+            }
             let aside_clock = state.audio_capture.lock().await.aside_tail_clock();
             let tail_incomplete = if let Some((tap, start, tail_frames)) = aside_clock {
                 let deadline = tokio::time::Instant::now() + Duration::from_millis(400);
@@ -3293,6 +3451,14 @@ pub(crate) async fn stop_dictation_for_sidecar(
         match audio_stop_result {
             Ok(result) => result,
             Err(error) => {
+                // A discard or cancel that took the capture first owns the
+                // outcome; this is not a failure.
+                if !dictation_processing_owned_by(
+                    &*state.dictation_session_tracker.lock().await,
+                    session_id,
+                ) {
+                    return Ok(String::new());
+                }
                 return Err(fail_dictation_stop(
                     state,
                     handle,
@@ -3339,7 +3505,36 @@ pub(crate) async fn stop_dictation_for_sidecar(
     // Before recognition, put the stopped audio on disk. It is deleted when
     // this function returns with the outcome recorded (the checkpoint's drop),
     // so only a process that dies before then leaves it for the next launch.
-    let mut checkpoint = crate::dictation_checkpoint::begin_dictation_checkpoint(&audio_bytes);
+    {
+        let mut tracker = state.dictation_session_tracker.lock().await;
+        if !dictation_processing_owned_by(&tracker, session_id) {
+            return Ok(String::new());
+        }
+        // Kept in memory too, so a discard while this session is processed
+        // can still offer Undo. Cleared with the session.
+        tracker.finishing_audio = Some(crate::dictation_discard::SessionAudio::new(
+            session_id,
+            audio_bytes.clone(),
+            crate::dictation_discard::CaptureEnd {
+                hit_max_duration,
+                max_duration_seconds,
+                interrupted: capture_interrupted,
+            },
+        ));
+    }
+    // Written without the claim, so a discard, a cancel or the next
+    // dictation never waits on the disk.
+    let staged = crate::dictation_checkpoint::stage_dictation_checkpoint(audio_bytes.clone()).await;
+    let mut checkpoint = {
+        let tracker = state.dictation_session_tracker.lock().await;
+        // Published under the claim a discard or cancel takes, so neither can
+        // miss it. A session ended meanwhile publishes nothing, and dropping
+        // the staged file deletes it.
+        if !dictation_processing_owned_by(&tracker, session_id) {
+            return Ok(String::new());
+        }
+        staged.and_then(crate::dictation_checkpoint::publish_dictation_checkpoint)
+    };
     if checkpoint.is_some() {
         state
             .audio_capture
@@ -3353,14 +3548,16 @@ pub(crate) async fn stop_dictation_for_sidecar(
         && drain_pending_dictation_live_preview(&state.dictation_live_preview, session_id).await
             == DictationLivePreviewStop::Pending
     {
-        if !dictation_processing_owned_by(
-            &*state.dictation_session_tracker.lock().await,
-            session_id,
-        ) {
-            return Ok(String::new());
-        }
         let reason = "Couldn't finish this dictation while the live text was still processing.";
-        let recovery = keep_failed_dictation_audio(&mut checkpoint, handle, true, reason);
+        let recovery = {
+            let mut tracker = state.dictation_session_tracker.lock().await;
+            if !dictation_processing_owned_by(&tracker, session_id) {
+                return Ok(String::new());
+            }
+            // Audio kept for retry is not withheld by a later discard.
+            tracker.committed_session_id = Some(session_id);
+            keep_failed_dictation_audio(&mut checkpoint, handle, true, reason)
+        };
         return Err(fail_dictation_stop(
             state,
             handle,
@@ -3640,21 +3837,21 @@ pub(crate) async fn stop_dictation_for_sidecar(
             let name =
                 provider_type.speech_model_name(actual_model_id.as_deref().unwrap_or_default());
             let user_message = format!("Couldn't transcribe with {name}. {detail}");
-            if !dictation_processing_owned_by(
-                &*state.dictation_session_tracker.lock().await,
-                session_id,
-            ) {
-                return Ok(String::new());
-            }
-            let user_message = format!(
-                "{user_message}{}",
+            let kept = {
+                let mut tracker = state.dictation_session_tracker.lock().await;
+                if !dictation_processing_owned_by(&tracker, session_id) {
+                    return Ok(String::new());
+                }
+                // Audio kept for retry is not withheld by a later discard.
+                tracker.committed_session_id = Some(session_id);
                 keep_failed_dictation_audio(
                     &mut checkpoint,
                     handle,
                     preview_was_pending,
-                    &error.to_string()
+                    &error.to_string(),
                 )
-            );
+            };
+            let user_message = format!("{user_message}{kept}");
             return Err(fail_dictation_stop_with_recovery(
                 state,
                 handle,
@@ -3673,7 +3870,11 @@ pub(crate) async fn stop_dictation_for_sidecar(
     };
 
     if let Some(checkpoint) = checkpoint.as_mut() {
-        checkpoint.advance(crate::dictation_checkpoint::DictationCheckpointStage::Recognized);
+        // Renamed under the claim, so a discard's delete cannot miss it.
+        let tracker = state.dictation_session_tracker.lock().await;
+        if dictation_processing_owned_by(&tracker, session_id) {
+            checkpoint.advance(crate::dictation_checkpoint::DictationCheckpointStage::Recognized);
+        }
     }
 
     // Built is what the dictionary offered; applied is what the route that
@@ -4583,12 +4784,18 @@ pub(crate) async fn stop_dictation_for_sidecar(
     // text land anyway would be a lie, and force_stop has already reset the
     // runtime and emitted its terminal phase, so there is nothing left to
     // clean up here.
-    if !dictation_processing_owned_by(&*state.dictation_session_tracker.lock().await, session_id) {
-        tracing::info!(
-            "Dictation session {} was cancelled before insertion; discarding the result",
-            session_id
-        );
-        return Ok(String::new());
+    {
+        let mut tracker = state.dictation_session_tracker.lock().await;
+        if !dictation_processing_owned_by(&tracker, session_id) {
+            tracing::info!(
+                "Dictation session {} was cancelled before insertion; discarding the result",
+                session_id
+            );
+            return Ok(String::new());
+        }
+        // From here the words are saved and delivered: a discard can no
+        // longer withhold them. Force-stop keeps its own boundary below.
+        tracker.committed_session_id = Some(session_id);
     }
 
     let startup_latency_ms = {
@@ -4953,14 +5160,18 @@ pub(crate) async fn stop_dictation_for_sidecar(
             secure_field: None,
             error: Some(error),
         };
-        let (fallback, clipboard_kept) = apply_refused_delivery_fallback(
-            state,
-            session_id,
-            refusal,
-            &final_text,
-            crate::text_insert::clipboard_change_count(),
-        )
-        .await;
+        let (fallback, clipboard_kept) = if restoring_discard {
+            (refusal, false)
+        } else {
+            apply_refused_delivery_fallback(
+                state,
+                session_id,
+                refusal,
+                &final_text,
+                crate::text_insert::clipboard_change_count(),
+            )
+            .await
+        };
         let newer_clipboard_kept = clipboard_kept;
         copied = fallback.copied;
         if copied {
@@ -5235,10 +5446,11 @@ pub(crate) async fn stop_dictation_for_sidecar(
                                     .map(|owner| Arc::clone(&owner.guard))
                             })
                             .flatten();
-                        let match_surrounding_text = command_applied.is_none()
-                            && settings_snapshot
-                                .transcription
-                                .dictation_match_surrounding_text;
+                        let match_surrounding_text =
+                            dictation_result_fits_to_cursor(command_applied.as_deref())
+                                && settings_snapshot
+                                    .transcription
+                                    .dictation_match_surrounding_text;
                         match tokio::task::spawn_blocking(move || {
                             let mut steps = crate::dictation_timing::DeliveryStepClock::start();
                             // A click on the pill's Stop button, the menu bar
@@ -5375,14 +5587,18 @@ pub(crate) async fn stop_dictation_for_sidecar(
             // Plainsong changed the clipboard during delivery (the user copied
             // something). A refused paste that staged the words and put the
             // user's clipboard back still counts as untouched.
-            let (paste_outcome, clipboard_kept) = apply_refused_delivery_fallback(
-                state,
-                session_id,
-                paste_outcome,
-                &final_text,
-                clipboard_count_before_delivery,
-            )
-            .await;
+            let (paste_outcome, clipboard_kept) = if restoring_discard {
+                (paste_outcome, false)
+            } else {
+                apply_refused_delivery_fallback(
+                    state,
+                    session_id,
+                    paste_outcome,
+                    &final_text,
+                    clipboard_count_before_delivery,
+                )
+                .await
+            };
             let newer_clipboard_kept = clipboard_kept;
             insert_latency_ms = Some(
                 insert_started_at
@@ -5752,6 +5968,12 @@ pub(crate) async fn stop_dictation_for_sidecar(
 
     let recovery_location =
         dictation_recovery_location(copied, final_text.is_empty(), persist_to_history);
+    let done_actions = dictation_outcome_actions(&outcome, final_text.is_empty());
+    let done_hold_ms = if submit_after_insert_sent == Some(false) {
+        DICTATION_IDLE_RESET_ERROR_MS
+    } else {
+        dictation_overlay_idle_reset_delay_with_warnings_ms(&outcome, &warnings)
+    };
     let done_message = dictation_done_message(
         &outcome,
         final_text.is_empty(),
@@ -5773,6 +5995,12 @@ pub(crate) async fn stop_dictation_for_sidecar(
         overlay.preview = Some(final_text.clone());
         overlay.stop_reason = Some(stop_reason.to_string());
         overlay.outcome = Some(outcome.clone());
+        overlay.actions = done_actions
+            .iter()
+            .map(|action| action.to_string())
+            .collect();
+        overlay.history_saved = Some(persist_to_history);
+        overlay.hold_ms = Some(done_hold_ms);
     }
     let payload = build_dictation_text_ready_payload(
         session_id,
@@ -5907,6 +6135,12 @@ pub(crate) async fn stop_dictation_for_sidecar(
             "recoveryLocation".to_string(),
             serde_json::json!(recovery_location),
         );
+        object.insert("actions".to_string(), serde_json::json!(done_actions));
+        object.insert(
+            "historySaved".to_string(),
+            serde_json::json!(persist_to_history),
+        );
+        object.insert("holdMs".to_string(), serde_json::json!(done_hold_ms));
     }
     handle.emit_event("dictation-state-changed", done_state_event);
     // The outcome is recorded and published: the audio checkpoint has done
@@ -5936,17 +6170,7 @@ pub(crate) async fn stop_dictation_for_sidecar(
     // A delivery failure lands here too, and it needs the longer error window:
     // the words exist only in dictation history, so 1.8s is not enough time to
     // notice that nothing arrived and act on it.
-    schedule_dictation_overlay_idle_reset(
-        state,
-        handle,
-        session_id,
-        stop_reason,
-        if submit_after_insert_sent == Some(false) {
-            DICTATION_IDLE_RESET_ERROR_MS
-        } else {
-            dictation_overlay_idle_reset_delay_with_warnings_ms(&outcome, &warnings)
-        },
-    );
+    schedule_dictation_overlay_idle_reset(state, handle, session_id, stop_reason, done_hold_ms);
 
     Ok(final_text)
 }
@@ -6007,7 +6231,36 @@ pub(crate) fn hold_dictation_overlay_review(
         return false;
     }
     overlay.review_held = true;
+    overlay.idle_reset_epoch = overlay.idle_reset_epoch.wrapping_add(1);
     true
+}
+
+/// The pointer left a held result: release it and return how long the fresh
+/// countdown runs. `None` when this session's result is not held.
+pub(crate) fn release_dictation_overlay_review(
+    overlay: &mut DictationOverlayState,
+    session_id: u64,
+) -> Option<u64> {
+    if session_id == 0
+        || overlay.session_id != Some(session_id)
+        || overlay.dismissed
+        || !overlay.review_held
+        || !matches!(overlay.phase.as_str(), "done" | "error")
+    {
+        return None;
+    }
+    overlay.review_held = false;
+    overlay.idle_reset_epoch = overlay.idle_reset_epoch.wrapping_add(1);
+    Some(overlay.hold_ms.unwrap_or(DICTATION_IDLE_RESET_ERROR_MS))
+}
+
+/// A close timer applies only if no hold or release came after it was set.
+pub(crate) fn try_reset_scheduled_dictation_overlay(
+    overlay: &mut DictationOverlayState,
+    scheduled_for: u64,
+    epoch: u64,
+) -> bool {
+    overlay.idle_reset_epoch == epoch && try_reset_dictation_overlay(overlay, scheduled_for)
 }
 
 pub(crate) fn try_reset_dictation_overlay(
@@ -6036,6 +6289,11 @@ pub(crate) fn schedule_dictation_overlay_idle_reset(
     delay_ms: u64,
 ) {
     let overlay_state = Arc::clone(&state.dictation_overlay_state);
+    let session_tracker = Arc::clone(&state.dictation_session_tracker);
+    let epoch = overlay_state
+        .lock()
+        .map(|overlay| overlay.idle_reset_epoch)
+        .unwrap_or_default();
     let idle_handle = handle.clone();
     let idle_stop_reason = stop_reason.to_string();
     tokio::spawn(async move {
@@ -6043,11 +6301,15 @@ pub(crate) fn schedule_dictation_overlay_idle_reset(
 
         let reset = overlay_state
             .lock()
-            .map(|mut overlay| try_reset_dictation_overlay(&mut overlay, session_id))
+            .map(|mut overlay| {
+                try_reset_scheduled_dictation_overlay(&mut overlay, session_id, epoch)
+            })
             .unwrap_or(false);
         if !reset {
             return;
         }
+        // The pill is gone, and with it any Undo it offered.
+        crate::dictation_discard::drop_discarded_dictation(&session_tracker, session_id).await;
         idle_handle.emit_event(
             "dictation-state-changed",
             serde_json::json!({
@@ -6912,6 +7174,29 @@ mod dictation_idle_reset_tests {
 #[cfg(test)]
 mod recent_dictation_result_tests {
     #[test]
+    fn a_replacement_of_the_last_insert_is_fitted_to_the_caret_like_the_insert_it_replaces() {
+        for command in [
+            None,
+            Some("backtrack_replace_phrase"),
+            Some("backtrack_replace_last_insert"),
+        ] {
+            assert!(
+                super::dictation_result_fits_to_cursor(command),
+                "{command:?}"
+            );
+        }
+        for command in ["newline", "replace_selection_text", "append_to_selection"] {
+            assert!(
+                !super::dictation_result_fits_to_cursor(Some(command)),
+                "{command}"
+            );
+        }
+        assert_eq!(
+            crate::text::cursor_fit::fit_to_cursor("we need the reports.", "I think", ""),
+            " we need the reports."
+        );
+    }
+    #[test]
     fn asides_never_create_searchable_dictation_history() {
         for save_to_inbox in [false, true] {
             for preset in ["immediate", "forever", "three_months"] {
@@ -6929,12 +7214,13 @@ mod recent_dictation_result_tests {
     }
 
     use super::{
-        cancel_recent_dictation_result, dictation_history_final_text,
-        forget_recent_dictation_results, link_recent_dictation_result_to_history,
-        push_recent_dictation_result, recent_dictation_text_for_session,
+        cancel_recent_dictation_result, claim_recent_dictation_session_paste,
+        dictation_history_final_text, forget_recent_dictation_results,
+        link_recent_dictation_result_to_history, push_recent_dictation_result,
+        recent_dictation_text_for_session, release_recent_dictation_session_paste,
         retire_resolved_command_recovery, select_recent_dictation_result,
-        should_persist_completed_dictation, DictationRecoveryState, RecentDictationResult,
-        RECENT_DICTATION_RESULT_LIMIT,
+        should_persist_completed_dictation, unsent_paste_reply, DictationRecoveryState,
+        RecentDictationResult, RECENT_DICTATION_RESULT_LIMIT,
     };
 
     fn result(text: &str) -> RecentDictationResult {
@@ -6946,6 +7232,7 @@ mod recent_dictation_result_tests {
             app_target: None,
             app_bundle_id: None,
             at_ms: 0,
+            session_paste_claimed: false,
         }
     }
 
@@ -7119,6 +7406,91 @@ mod recent_dictation_result_tests {
     }
 
     #[test]
+    fn a_pill_reaches_only_its_own_session_and_pastes_it_once() {
+        let mut older = result("older words");
+        older.owner_session_id = Some(4);
+        let mut newer = result("newer words");
+        newer.owner_session_id = Some(5);
+        let mut rows = Vec::new();
+        push_recent_dictation_result(&mut rows, older);
+        push_recent_dictation_result(&mut rows, newer);
+
+        let older_pill = serde_json::json!({ "sessionId": 4, "expectedText": "older words" });
+        assert_eq!(
+            select_recent_dictation_result(&rows, &older_pill)
+                .unwrap()
+                .text,
+            "older words"
+        );
+        assert!(select_recent_dictation_result(
+            &rows,
+            &serde_json::json!({ "sessionId": 4, "expectedText": "newer words" })
+        )
+        .is_err());
+        // No fallback to another session's words.
+        assert!(select_recent_dictation_result(
+            &rows,
+            &serde_json::json!({ "sessionId": 9, "expectedText": "older words" })
+        )
+        .is_err());
+        cancel_recent_dictation_result(&mut rows, 5);
+        assert!(select_recent_dictation_result(
+            &rows,
+            &serde_json::json!({ "sessionId": 5, "expectedText": "newer words" })
+        )
+        .is_err());
+
+        assert!(claim_recent_dictation_session_paste(&mut rows, &older_pill).is_ok());
+        assert!(claim_recent_dictation_session_paste(&mut rows, &older_pill).is_err());
+        // The paste-last shortcut and the tray are deliberate and still reach it.
+        assert!(claim_recent_dictation_session_paste(
+            &mut rows,
+            &serde_json::json!({ "completedOnly": true })
+        )
+        .is_ok());
+        assert_eq!(
+            select_recent_dictation_result(&rows, &serde_json::json!({ "completedOnly": true }))
+                .unwrap()
+                .text,
+            "older words"
+        );
+    }
+
+    #[test]
+    fn a_paste_that_sent_nothing_gives_the_pill_its_try_back() {
+        let mut row = result("my words");
+        row.owner_session_id = Some(5);
+        let mut rows = vec![row];
+        let pill = serde_json::json!({ "sessionId": 5, "expectedText": "my words" });
+
+        assert!(claim_recent_dictation_session_paste(&mut rows, &pill).is_ok());
+        release_recent_dictation_session_paste(&mut rows, &pill);
+        assert!(claim_recent_dictation_session_paste(&mut rows, &pill).is_ok());
+
+        let reply = unsent_paste_reply(&pill, "No paste was sent.".into()).unwrap();
+        assert_eq!(reply["sent"], false);
+        assert_eq!(reply["pasted"], false);
+        // The shortcut and the tray have no try to give back and still fail.
+        let tray = serde_json::json!({ "index": 0 });
+        assert_eq!(
+            unsent_paste_reply(&tray, "No paste was sent.".into()),
+            Err("No paste was sent.".to_string())
+        );
+    }
+
+    #[test]
+    fn a_session_paste_is_claimed_before_anything_is_inserted() {
+        let body = reuse_recent_dictation_result_body();
+        let claim = body
+            .find("claim_recent_dictation_session_paste(")
+            .expect("re-paste must claim a session-scoped paste");
+        let paste = body
+            .find("paste_manual_current(")
+            .expect("re-paste inserts through paste_manual_current");
+        assert!(claim < paste);
+    }
+
+    #[test]
     fn final_publication_replaces_only_its_owned_raw_row() {
         for final_text in ["B raw words", "B polished bytes.\n"] {
             let mut a = result("A final");
@@ -7186,6 +7558,20 @@ mod recent_dictation_result_tests {
         assert!(
             !body.contains("result.app_bundle_id"),
             "the stored session's bundle id must not be reactivated by the recovery hotkey"
+        );
+    }
+
+    /// A named app is brought forward with `open` if the user has switched away
+    /// since it was read. Paste here names none: it goes to whatever is in
+    /// front when it is sent.
+    #[test]
+    fn paste_here_names_no_app_so_none_can_be_brought_forward() {
+        let body = reuse_recent_dictation_result_body();
+        assert!(body.contains("if params.get(\"sessionId\").is_some() {\n        (None, None)"));
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            crate::text_insert::reactivate_target_application(None, None),
+            Ok(crate::text_insert::TargetActivation::Unchanged)
         );
     }
 
@@ -7574,6 +7960,36 @@ mod live_delivery_tests {
             Some("recent_dictations")
         );
         assert_eq!(dictation_recovery_location(false, true, true), None);
+    }
+
+    #[test]
+    fn the_pill_offers_paste_and_copy_only_where_they_cannot_double_insert() {
+        let actions = |outcome: &str| dictation_outcome_actions(outcome, false);
+        assert!(actions("pasted").is_empty());
+        assert!(actions("replaced").is_empty());
+        assert_eq!(actions("error"), ["paste", "copy"]);
+        assert!(actions("copied_instead").is_empty());
+        // A paste that may have landed must not be offered again.
+        assert_eq!(actions("paste_dispatched"), ["copy"]);
+        assert_eq!(
+            actions(dictation_secure_field::SECURE_FIELD_REASON_CODE),
+            ["copy"]
+        );
+        assert_eq!(actions(NEWER_CLIPBOARD_KEPT_OUTCOME), ["paste", "copy"]);
+        for unchanged in [
+            "copied",
+            "copied_replacement",
+            "previewed",
+            "ready",
+            "undone",
+            "aborted",
+            "empty",
+        ] {
+            assert!(actions(unchanged).is_empty(), "{unchanged}");
+        }
+        assert_eq!(actions("something_new"), ["copy"]);
+        // No words, nothing to paste or copy.
+        assert!(dictation_outcome_actions("error", true).is_empty());
     }
 
     #[test]

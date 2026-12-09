@@ -56,6 +56,22 @@ describe("AppCommandPalette", () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  // jsdom applies no Tailwind CSS, so resolve each disabled variant into the
+  // attribute selector it compiles to and check it against the rendered item.
+  it("does not style an enabled item as disabled", () => {
+    renderPalette(true);
+
+    const items = screen.getAllByRole("option");
+    expect(items.length).toBeGreaterThan(0);
+    for (const item of items) {
+      const applied = Array.from(item.classList).filter((name) => {
+        const variant = /^data-(?:disabled|\[(disabled(?:=[^\]]+)?)\]):/.exec(name);
+        return variant !== null && item.matches(`[data-${variant[1] ?? "disabled"}]`);
+      });
+      expect(applied).toEqual([]);
+    }
+  });
+
   it("runs a selected-text action and shows a success toast", async () => {
     transformSelectedText.mockResolvedValue({
       commandKey: "bulletize_selection",

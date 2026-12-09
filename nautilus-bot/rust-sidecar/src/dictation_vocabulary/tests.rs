@@ -475,6 +475,9 @@ fn contact_names_put_unusual_spellings_first_and_leave_room() {
 
 #[test]
 fn contact_names_are_trimmed_and_capped_when_set() {
+    let _names = NAME_LIST_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     set_contact_names(vec![" Aoife ".to_string(), String::new(), "x".repeat(65)]);
     assert_eq!(contact_name_count(), 1);
     set_contact_names(Vec::new());
@@ -793,6 +796,9 @@ fn calendar_contacts_and_dictionary_share_caps_without_losing_source_priority() 
 
 #[test]
 fn calendar_names_are_memory_only_sanitized_and_cleared_independently() {
+    let _names = NAME_LIST_TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     set_calendar_names(
         vec![
             " Siobhan ".into(),

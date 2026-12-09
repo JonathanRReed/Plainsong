@@ -2,6 +2,7 @@ import { useState, type ChangeEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
+import { RefreshNotice } from "@/components/ui/refresh-notice";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -13,8 +14,17 @@ import { requestMainView } from "@/lib/navigation";
 import { AlertCircle, ChevronRight, Folder, Loader2, Plus } from "lucide-react";
 
 export function ProjectsView() {
-  const { projects, isLoading, error, createProject, refetch } = useProjects();
-  const { recordings } = useRecordings();
+  const { projects, isLoading, hasLoaded, error, refreshFailed, createProject, refetch } = useProjects();
+  const loadingFirstProjects = isLoading && !hasLoaded;
+  // A failed refresh keeps the grid; only a failed first load replaces it.
+  const loadFailed = Boolean(error) && !hasLoaded;
+  const {
+    recordings,
+    hasLoaded: recordingsHasLoaded,
+    error: recordingsError,
+    refreshFailed: recordingsRefreshFailed,
+    refetch: refetchRecordings,
+  } = useRecordings();
   const [showNewProject, setShowNewProject] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
   const [newProjectDescription, setNewProjectDescription] = useState("");
@@ -64,7 +74,7 @@ export function ProjectsView() {
               to render `error` alone, so a load failure showed the user
               "[electron] window.electronAPI not available, is the preload
               script loaded?" and nothing else. */}
-          {error ? (
+          {loadFailed ? (
             <div
               role="alert"
               className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rust/30 bg-rust/10 px-4 py-3"
@@ -91,14 +101,25 @@ export function ProjectsView() {
             </div>
           ) : null}
 
-          {isLoading ? (
+          {refreshFailed || (recordingsRefreshFailed && projects.length > 0) ? (
+            <div className="mb-4 flex justify-end">
+              <RefreshNotice
+                onRetry={() => {
+                  if (refreshFailed) void refetch();
+                  if (recordingsRefreshFailed) void refetchRecordings();
+                }}
+              />
+            </div>
+          ) : null}
+
+          {loadingFirstProjects ? (
             <div className="flex flex-col items-center justify-center gap-2 py-20 text-center">
               <span className="neume" />
               <p className="font-serif text-sm text-muted-foreground">Loading projects…</p>
             </div>
           ) : null}
 
-          {!isLoading && !error && projects.length === 0 ? (
+          {!loadingFirstProjects && !loadFailed && projects.length === 0 ? (
             <EmptyState
               icon={<Folder className="h-8 w-8 text-muted-foreground" />}
               title="No projects yet"
@@ -110,7 +131,7 @@ export function ProjectsView() {
             />
           ) : null}
 
-          {!isLoading && !error && projects.length > 0 ? (
+          {!loadingFirstProjects && !loadFailed && projects.length > 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {projects.map((project) => (
                 <Card key={project.id}>
@@ -121,7 +142,11 @@ export function ProjectsView() {
                         <div className="min-w-0">
                           <CardTitle className="text-lg">{project.name}</CardTitle>
                           <p className="text-sm text-muted-foreground">
-                            {recordingCountByProject[project.id] ?? 0} recordings
+                            {recordingsHasLoaded
+                              ? `${recordingCountByProject[project.id] ?? 0} recordings`
+                              : recordingsError
+                                ? "Recording count unavailable"
+                                : "Counting recordings…"}
                           </p>
                         </div>
                       </div>

@@ -150,6 +150,7 @@ const LONG_COMMANDS = new Set<string>([
   "extract_action_items",
   "extract_action_items_grounded",
   "force_stop_dictation",
+  "discard_dictation",
   "open_installed_nautilus_app",
   "open_permission_settings",
   "repair_cursor_insert_permissions",
@@ -175,6 +176,8 @@ const LONG_COMMANDS = new Set<string>([
   "stop_dictation",
   "stop_recording",
   "test_system_audio_capture",
+  // Runs the whole stop path again on the held audio.
+  "undo_discarded_dictation",
   "unlock_vault",
   "verify_backup_cloud_connection",
   "verify_dictation_setup",
@@ -199,6 +202,18 @@ export function getCommandTimeoutMs(command: string): number {
     return FAST_COMMAND_TIMEOUT_MS;
   }
   return DEFAULT_COMMAND_TIMEOUT_MS;
+}
+
+// Commands whose deadline counts from the last progress event the sidecar
+// sent for them instead of from the start. A restore from a slow drive can
+// copy for longer than any fixed budget, and killing it mid-copy only throws
+// the work away; a restore that stops making progress still times out.
+const PROGRESS_EVENT_BY_COMMAND = new Map<string, string>([
+  ["restore_backup_default", "backup-restore-progress"],
+]);
+
+export function getCommandProgressEvent(command: string): string | null {
+  return PROGRESS_EVENT_BY_COMMAND.get(command) ?? null;
 }
 
 function stringArgument(args: unknown, names: string[]): string | null {

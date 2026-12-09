@@ -42,3 +42,33 @@ it.each(["hover", "focus"])("pauses success expiry during %s and resumes the rem
   act(() => vi.advanceTimersByTime(1));
   expect(screen.queryByText("Saved")).not.toBeInTheDocument();
 });
+it("shows the close button on an error toast without hovering", () => {
+  render(<ToastProvider><Harness /></ToastProvider>);
+  fireEvent.click(screen.getByText("Error"));
+  expect(screen.getByLabelText("Dismiss notification")).not.toHaveClass("opacity-0");
+});
+it("collapses repeats of the same message and keeps different ones apart", () => {
+  function Repeats() {
+    const { toast } = useToast();
+    return <>
+      <button onClick={() => toast("Couldn't save", "error")}>Save fails</button>
+      <button onClick={() => toast("Couldn't copy", "error")}>Copy fails</button>
+    </>;
+  }
+  render(<ToastProvider><Repeats /></ToastProvider>);
+  fireEvent.click(screen.getByText("Save fails"));
+  fireEvent.click(screen.getByText("Save fails"));
+  fireEvent.click(screen.getByText("Save fails"));
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  fireEvent.click(screen.getByText("Copy fails"));
+  expect(screen.getAllByRole("alert")).toHaveLength(2);
+});
+it("gives a repeated success message its full time again", () => {
+  vi.useFakeTimers();
+  render(<ToastProvider><Harness /></ToastProvider>);
+  fireEvent.click(screen.getByText("Success"));
+  act(() => vi.advanceTimersByTime(3000));
+  fireEvent.click(screen.getByText("Success"));
+  act(() => vi.advanceTimersByTime(3000));
+  expect(screen.getAllByText("Saved")).toHaveLength(1);
+});

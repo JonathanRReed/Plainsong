@@ -98,6 +98,17 @@ impl Default for PunctuationConfig {
     }
 }
 
+/// A negation or auxiliary whose verb comes after it.
+fn keeps_following_verb(word: &str) -> bool {
+    word.ends_with("n't")
+        || [
+            "not", "never", "no", "cannot", "do", "does", "did", "will", "would", "shall",
+            "should", "can", "could", "may", "might", "must", "is", "are", "was", "were", "am",
+            "have", "has", "had", "to",
+        ]
+        .contains(&word)
+}
+
 /// Intelligent punctuator
 pub struct IntelligentPunctuator {
     config: PunctuationConfig,
@@ -167,11 +178,30 @@ impl IntelligentPunctuator {
 
         let mut result = text.to_string();
 
-        // Add period before sentence starters if preceded by content
+        // Add period before sentence starters if preceded by content. Not
+        // after a negation or an auxiliary still waiting for its verb: "Do
+        // not however send" split there reads "Do not. However send".
         for starter in sentence_starters {
             let pattern = format!(" {} ", starter);
             let replacement = format!(". {} ", self.capitalize_word(starter));
-            result = result.replace(&pattern, &replacement);
+            let mut rewritten = String::with_capacity(result.len());
+            let mut copied_until = 0;
+            for (at, _) in result.match_indices(&pattern) {
+                let previous = result[..at]
+                    .rsplit(char::is_whitespace)
+                    .next()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .replace('’', "'");
+                if keeps_following_verb(&previous) {
+                    continue;
+                }
+                rewritten.push_str(&result[copied_until..at]);
+                rewritten.push_str(&replacement);
+                copied_until = at + pattern.len();
+            }
+            rewritten.push_str(&result[copied_until..]);
+            result = rewritten;
         }
 
         // Ensure there's a space after sentence-ending periods. Only split
@@ -709,7 +739,7 @@ fn normalize_spoken_quotes(text: &str) -> String {
     replace_spoken_token(&output, "close quote", "\"")
 }
 
-fn normalize_spoken_punctuation(text: &str) -> String {
+fn normalize_spoken_punctuation(text: &str, english_rules: bool) -> String {
     let replacements = [
         ("dash", " - "),
         ("open parenthesis", "("),
@@ -729,10 +759,15 @@ fn normalize_spoken_punctuation(text: &str) -> String {
         ("semicolon", ";"),
     ];
 
-    replacements.iter().fold(
-        normalize_spoken_quotes(text),
-        |current, (phrase, replacement)| replace_spoken_token(&current, phrase, replacement),
-    )
+    // These are everyday words in other languages ("colon" in French, "comma" in
+    // Italian, "period" in Swedish), so they are commands only under English rules.
+    replacements
+        .iter()
+        .filter(|(phrase, _)| english_rules || !matches!(*phrase, "colon" | "comma" | "period"))
+        .fold(
+            normalize_spoken_quotes(text),
+            |current, (phrase, replacement)| replace_spoken_token(&current, phrase, replacement),
+        )
 }
 
 /// Collapses `word..` into `word.` while leaving ellipses and relative paths
@@ -1495,7 +1530,7 @@ pub fn smart_format_dictation_text_for_language(
     };
     let code_flags =
         join_spoken_identifiers(&code_flags, app_style == DictationAppCategory::CodeEditor);
-    let normalized = normalize_spoken_punctuation(&code_flags);
+    let normalized = normalize_spoken_punctuation(&code_flags, english_rules);
     // The speaker said "period", "comma" and the like, so a spoken "new
     // paragraph" in the same dictation is a command too (see
     // `layout::convert_spoken_breaks`).
@@ -1829,6 +1864,59 @@ mod tests {
                 "conjunction was wrongly promoted to a sentence start: {result:?}"
             );
         }
+    }
+
+    #[test]
+    fn discourse_markers_never_split_a_negation_or_auxiliary_from_its_verb() {
+        for (input, expected) in [
+            (
+                "Do not however send the invoice.",
+                "Do not however send the invoice.",
+            ),
+            (
+                "We will never therefore ship it.",
+                "We will never therefore ship it.",
+            ),
+            ("I don't however agree.", "I don't however agree."),
+            ("I cannot however attend.", "I cannot however attend."),
+            ("We will however ship it.", "We will however ship it."),
+        ] {
+            assert_eq!(
+                smart_format_dictation_text_for_app(input, "voice", None),
+                expected,
+                "{input}"
+            );
+        }
+        assert_eq!(
+            smart_format_dictation_text_for_app("It rained however we shipped it.", "voice", None),
+            "It rained. However we shipped it."
+        );
+    }
+
+    #[test]
+    fn english_spoken_punctuation_words_stay_words_outside_english() {
+        for input in ["Le colon arrive demain.", "Il comma tre è chiaro."] {
+            assert_eq!(
+                smart_format_dictation_text_for_language(
+                    input,
+                    "voice",
+                    DictationAppCategory::Other,
+                    false,
+                    false
+                ),
+                input
+            );
+        }
+        assert_eq!(
+            smart_format_dictation_text_for_language(
+                "note colon ship it",
+                "voice",
+                DictationAppCategory::Other,
+                false,
+                true
+            ),
+            "Note: ship it"
+        );
     }
 
     #[test]

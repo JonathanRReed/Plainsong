@@ -36,6 +36,7 @@ import {
   Menu,
   net,
   Notification,
+  powerMonitor,
   protocol,
   screen,
   session,
@@ -53,6 +54,7 @@ import {
   playDictationSound,
   type DictationSound,
 } from "./dictation-sounds";
+import { electronClosesDictationError } from "./dictation-feedback";
 import { createMediaMuteController } from "./media-mute";
 import { createNativeMediaMuteBackend } from "./media-mute-runtime";
 import { describeTrayStatus, nextTrayRecoveryResults } from "./tray-status";
@@ -129,16 +131,20 @@ import { describeLoginItem, type LoginItemReading } from "./login-item";
 import {
   convertShortcutToAccelerator,
   findConflictingShortcuts,
+  refusedShortcutConflict,
   type ShortcutConflictInfo,
 } from "./shortcut-registration";
 import {
   clampOverlaySize,
+  recentreSavedOverlayAnchor,
+  resolveCentredOverlayResize,
   resolveDockedOverlayBounds,
   resolveInitialOverlayAnchor,
   resolveOverlayBounds,
   resolveOverlayDockOnRelease,
   resolveSavedOverlayAnchor,
   withOverlayDisplayMode,
+  type OverlayCentre,
   type OverlayDock,
   type OverlayKind,
   type OverlayPlacement,
@@ -147,6 +153,7 @@ import {
 import {
   allowUpdaterDowngrade,
   effectiveUpdaterChannel,
+  pinnedUpdaterChannel,
   isMonotonicUpdateCandidate,
   macosUpdateRelauncherArgs,
   resolveUpdaterChannel,
@@ -218,6 +225,7 @@ import { trustedSenderFrameUrl } from "./trusted-sender";
 import {
   finalizeMeetingWithinBudget,
   interruptedMeetingMessage,
+  lifecycleEventForFinishedTranscription,
   nextActiveMeetingPhase,
   nextActiveMeetingRecordingId,
   resolveMeetingStopId,
@@ -508,6 +516,9 @@ const FORCED_QUIT_TIMEOUT_MS = 5_000;
 const DICTATION_SHORTCUT_FAILURE_VISIBLE_MS = 8_000;
 let nativeShortcutController: NativeShortcutController | null = null;
 let nativeShortcutAvailable = false;
+let nativeShortcutRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let nativeShortcutRetryAttempts = 0;
+let nativeShortcutAccessibilityGranted: boolean | null = null;
 let appliedNativeShortcutConfig: string | null = null;
 // Bindings the helper reported down and has not reported up. A helper
 // restart owes each of these a synthetic release, otherwise a hold that was
@@ -521,6 +532,8 @@ let pendingNativeShortcutSettings: AppSettings | null = null;
 // helper survives settings saves that don't change its shortcut, so its
 // onEvent closure must not act on the settings captured at spawn time.
 let latestShortcutSettings: AppSettings = {};
+let handsFreeInputCheckTimer: ReturnType<typeof setInterval> | null = null;
+let handsFreeInputRefresh: Promise<void> | null = null;
 let shortcutConflicts: ShortcutConflictInfo[] = [];
 // Per-binding problems from the last registration pass (a mouse button with
 // no helper, two bindings on one trigger, ...). Mirrored to the Settings
@@ -782,6 +795,27 @@ function buildTrayMenu(): Menu {
 
   return Menu.buildFromTemplate([
     { label: status.statusLine, enabled: false },
+    ...(ipcBridge?.canRetryAfterFailure() ? [{
+      label: "Retry Audio Service",
+      click: () => {
+        void (async () => {
+          if (ipcBridge?.retryWouldEndCapture()) {
+            const { response } = await dialog.showMessageBox({
+              type: "warning",
+              message: "Restart the audio service during a capture?",
+              detail:
+                "A dictation or meeting is still open. Restarting ends it now, and anything not yet saved may be lost.",
+              buttons: ["Keep Waiting", "Restart Anyway"],
+              defaultId: 0,
+              cancelId: 0,
+            });
+            if (response !== 1) return;
+          }
+          ipcBridge?.retryAfterFailure(true);
+          refreshTray();
+        })();
+      },
+    }] : []),
     { type: "separator" },
     {
       // The accelerator is display-only here: the real binding is registered
@@ -799,10 +833,9 @@ function buildTrayMenu(): Menu {
             label: "Cancel Dictation",
             enabled: ready,
             click: () =>
-              invokeFromTray(
-                "force_stop_dictation",
-                typeof dictationSessionId === "number" ? { sessionId: dictationSessionId } : {},
-              ),
+              typeof dictationSessionId === "number"
+                ? invokeFromTray("discard_dictation", { sessionId: dictationSessionId })
+                : invokeFromTray("force_stop_dictation", {}),
           },
         ]
       : []),
@@ -910,6 +943,7 @@ function currentTrayMenuKey(status: ReturnType<typeof describeTrayStatus>): stri
     loginItemReading,
     bootstrapComplete,
     ipcBridge !== null,
+    ipcBridge?.canRetryAfterFailure(),
     latestShortcutSettings.shortcuts?.toggleDictation ?? null,
     recentDictationResults.map((result) => result.text),
     dictationPermissionSummary,
@@ -1012,7 +1046,11 @@ function resendOverlayEventWhenReady(
 function broadcastRendererEvent(eventName: string, payload: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {
     const requests = mainWindowRequests.get(win);
-    if (requests && (eventName === "main-view-requested" || eventName === "meeting-call-capture-requested")) {
+    if (requests && (
+      eventName === "main-view-requested" ||
+      eventName === "meeting-call-capture-requested" ||
+      eventName === "meeting-start-requested"
+    )) {
       requests.request(eventName, payload);
       continue;
     }
@@ -1406,7 +1444,8 @@ async function installUpdateInElectron(): Promise<void> {
     },
     quitApp: () => updaterQuitHandoff.requestQuit(() => app.quit()),
     onFailure: (error, state) => {
-      updateReadyToInstall = state.downloaded;
+      // On macOS downloadUpdate reuses the cached archive and starts native staging again.
+      updateReadyToInstall = state.downloaded && (process.platform !== "darwin" || state.staged);
       const message =
         error instanceof Error ? error.message : "Failed to install update";
       setUpdateStatus({
@@ -1450,7 +1489,7 @@ function loadOverlayPlacements(): void {
       if (!entry || typeof entry !== "object") {
         continue;
       }
-      const { bottom, left, displayMode } = entry as Record<string, unknown>;
+      const { bottom, left, width, displayMode } = entry as Record<string, unknown>;
       // A dragged anchor and a chosen display mode are saved independently:
       // an entry may legitimately carry only one of them.
       const hasAnchor = typeof bottom === "number" && typeof left === "number";
@@ -1460,6 +1499,7 @@ function loadOverlayPlacements(): void {
       }
       overlayPlacements.set(kind, {
         ...(hasAnchor ? { bottom, left } : {}),
+        ...(hasAnchor && typeof width === "number" ? { width } : {}),
         ...(hasDisplayMode ? { displayMode } : {}),
       });
     }
@@ -1514,13 +1554,11 @@ function resolveOverlayAnchor(
   kind: OverlayKind,
   size: { width: number; height: number },
 ): { anchor: { bottom: number; left: number }; workArea: OverlayWorkArea } {
-  const savedAnchor = resolveSavedOverlayAnchor(
-    overlayPlacements.get(kind),
-    getWorkAreas(),
-  );
+  const placement = overlayPlacements.get(kind);
+  const savedAnchor = resolveSavedOverlayAnchor(placement, getWorkAreas());
   if (savedAnchor) {
     return {
-      anchor: savedAnchor,
+      anchor: recentreSavedOverlayAnchor(savedAnchor, placement?.width, size.width),
       workArea: screen.getDisplayNearestPoint({
         x: Math.round(savedAnchor.left),
         y: Math.round(savedAnchor.bottom),
@@ -1558,6 +1596,8 @@ let dictationPillDock: OverlayDock = "bottom";
 // "bottom") moves it to its bottom placement instead of growing in place
 // against the side.
 let dictationOverlayPlacedDocked = false;
+// Where the bottom HUD was last centred; see resolveCentredOverlayResize.
+let dictationOverlayCentre: OverlayCentre | null = null;
 let dictationDragSettleTimer: NodeJS.Timeout | null = null;
 // Overlays the user has started dragging since they were last placed. Set by
 // `will-move`, which Electron emits only for a move the user makes: setBounds
@@ -1610,11 +1650,11 @@ function positionOverlayOnActiveDisplay(win: BrowserWindow): void {
       dictationOverlayPlacedDocked = false;
     }
     const { anchor, workArea } = resolveOverlayAnchor(kind, { width, height });
-    applyOverlayBounds(
-      win,
-      kind,
-      resolveOverlayBounds({ workArea, size: { width, height }, anchor }),
-    );
+    const bounds = resolveOverlayBounds({ workArea, size: { width, height }, anchor });
+    if (kind === "dictation") {
+      dictationOverlayCentre = { centre: anchor.left + width / 2, x: bounds.x, width: bounds.width };
+    }
+    applyOverlayBounds(win, kind, bounds);
   } catch (error) {
     console.error("[main] Failed to position overlay on active display:", error);
   }
@@ -1662,6 +1702,17 @@ function resizeOverlayKeepingBottomEdge(
         kind,
         resolveOverlayBounds({ ...placement, size: clamped }),
       );
+      return;
+    }
+    if (kind === "dictation") {
+      const resized = resolveCentredOverlayResize({
+        workArea,
+        size: clampOverlaySize(kind, size),
+        current,
+        remembered: dictationOverlayCentre,
+      });
+      dictationOverlayCentre = resized.remembered;
+      applyOverlayBounds(win, kind, resized.bounds);
       return;
     }
     applyOverlayBounds(
@@ -1835,7 +1886,6 @@ function requestMeetingRecording(call?: CallCaptureRequest): void {
     broadcastRendererEvent("meeting-call-capture-requested", call);
     return;
   }
-  broadcastRendererEvent("main-view-requested", { view: "recordings" });
   broadcastRendererEvent("meeting-start-requested", {});
 }
 
@@ -1944,6 +1994,7 @@ function createOverlayWindow(kind: OverlayKind): BrowserWindow {
       ...overlayPlacements.get(kind),
       bottom: bounds.y + bounds.height,
       left: bounds.x,
+      ...(kind === "dictation" ? { width: bounds.width } : {}),
     });
     scheduleOverlayPlacementSave();
     if (kind === "dictation") {
@@ -2303,7 +2354,10 @@ async function handleLocalCommand(
       await installUpdateInElectron();
       return { handled: true, result: null };
     case "get_update_status":
-      return { handled: true, result: updateStatus };
+      return {
+        handled: true,
+        result: { ...updateStatus, pinnedChannel: pinnedUpdaterChannel(app.getVersion()) },
+      };
     case "get_dictation_shortcut_capability_status":
       return {
         handled: true,
@@ -2777,7 +2831,7 @@ const dictationEscapeFallback = createDictationEscapeFallback({
   register: (accelerator, callback) => globalShortcut.register(accelerator, callback),
   unregister: (accelerator) => globalShortcut.unregister(accelerator),
   cancel: (sessionId) => ipcBridge
-    ? ipcBridge.invoke("force_stop_dictation", { sessionId })
+    ? ipcBridge.invoke("discard_dictation", { sessionId })
     : Promise.reject(new Error("IPC bridge is not ready")),
   onError: (error) => surfaceDictationShortcutFailure("dictation cancel", error),
 });
@@ -3055,7 +3109,10 @@ async function handleDictationVadSignal(payload: unknown): Promise<void> {
     // be seeded from the monitor's pre-roll ring. The sidecar stops the monitor
     // on every start, so the ring is always fresh; without the flag a hotkey
     // press would splice the two seconds before the press onto the transcript.
-    await dictationShortcutSignalRuntime.startHandsFree({ handsFreeTrigger: true });
+    await dictationShortcutSignalRuntime.startHandsFree({
+      ...resolveDictationShortcutStartOptions(latestShortcutSettings.transcription?.dictationProfile, null),
+      handsFreeTrigger: true,
+    });
     return;
   }
 }
@@ -3158,6 +3215,70 @@ function applyDeferredNativeShortcutConfig(reason: string): void {
   startNativeShortcutControllerIfNeeded(pending);
 }
 
+function refreshNativeShortcutPermission(result: unknown): void {
+  if (process.platform !== "darwin" || isQuitting || !result || typeof result !== "object") {
+    return;
+  }
+  const diagnostics = result as { accessibilityTrusted?: boolean; accessibilityReady?: boolean };
+  const granted = diagnostics.accessibilityTrusted ?? diagnostics.accessibilityReady ?? false;
+  // The first reading is a baseline: the helper may still be starting.
+  const newlyGranted = granted && nativeShortcutAccessibilityGranted === false;
+  nativeShortcutAccessibilityGranted = granted;
+  if (!newlyGranted) {
+    return;
+  }
+  nativeShortcutRetryAttempts = 0;
+  if (nativeShortcutRetryTimer) {
+    clearTimeout(nativeShortcutRetryTimer);
+    nativeShortcutRetryTimer = null;
+  }
+  if (!nativeShortcutAvailable) {
+    void applyElectronGlobalShortcuts("accessibility granted", latestShortcutSettings);
+  }
+}
+
+function scheduleNativeShortcutRetry(uptimeMs: number): void {
+  if (isQuitting || nativeShortcutRetryTimer) {
+    return;
+  }
+  if (uptimeMs >= 30_000) {
+    nativeShortcutRetryAttempts = 0;
+  }
+  if (nativeShortcutRetryAttempts >= 2) {
+    return;
+  }
+  const delay = 1000 * 2 ** nativeShortcutRetryAttempts;
+  nativeShortcutRetryAttempts++;
+  nativeShortcutRetryTimer = setTimeout(() => {
+    nativeShortcutRetryTimer = null;
+    if (!isQuitting && !nativeShortcutAvailable) {
+      void applyElectronGlobalShortcuts("native helper recovery", latestShortcutSettings);
+    }
+  }, delay);
+  nativeShortcutRetryTimer.unref();
+}
+
+function refreshHandsFreeInput(reopen: boolean): void {
+  if (!ipcBridge || isQuitting || !latestShortcutSettings.transcription?.dictationHandsFreeEnabled) {
+    return;
+  }
+  if (handsFreeInputRefresh) {
+    if (reopen) {
+      void handsFreeInputRefresh.then(() => refreshHandsFreeInput(true));
+    }
+    return;
+  }
+  if (!ipcBridge.getRuntimeStatus().ready) {
+    return;
+  }
+  handsFreeInputRefresh = ipcBridge.invokeSidecar("refresh_hands_free_input", { reopen })
+    .then(() => {})
+    .catch((error) => console.warn("[hands-free] input refresh failed", error))
+    .finally(() => {
+      handsFreeInputRefresh = null;
+    });
+}
+
 function startNativeShortcutControllerIfNeeded(settings: AppSettings): void {
   // Every binding the helper can watch goes into its table. Validation here
   // assumes the helper is present (that is what is being started); a mouse or
@@ -3207,6 +3328,7 @@ function startNativeShortcutControllerIfNeeded(settings: AppSettings): void {
   cancelNativeShortcutOwner("helper restart");
   disposeNativeShortcutController();
 
+  const startedAt = Date.now();
   const controller = startNativeMacosShortcutController({
     platform: process.platform,
     helperPath: getNativeShortcutHelperPath(),
@@ -3225,6 +3347,7 @@ function startNativeShortcutControllerIfNeeded(settings: AppSettings): void {
       console.warn("[shortcuts] native shortcut helper became unavailable", status);
       cancelNativeShortcutOwner("helper unavailable");
       setNativeShortcutAvailable(false);
+      scheduleNativeShortcutRetry(Date.now() - startedAt);
     },
   });
 
@@ -3247,7 +3370,17 @@ async function applyElectronGlobalShortcuts(reason: string, startupSettings?: Ap
     return;
   }
 
+  if (isQuitting) {
+    return;
+  }
   latestShortcutSettings = settings;
+  if (settings.transcription?.dictationHandsFreeEnabled && !handsFreeInputCheckTimer) {
+    handsFreeInputCheckTimer = setInterval(() => refreshHandsFreeInput(false), 2000);
+    handsFreeInputCheckTimer.unref();
+  } else if (!settings.transcription?.dictationHandsFreeEnabled && handsFreeInputCheckTimer) {
+    clearInterval(handsFreeInputCheckTimer);
+    handsFreeInputCheckTimer = null;
+  }
   startNativeShortcutControllerIfNeeded(settings);
 
   // The dictation binding table (B4). Issues are computed against the helper
@@ -3322,6 +3455,8 @@ async function applyElectronGlobalShortcuts(reason: string, startupSettings?: Ap
   dictationEscapeFallback.sync(null, false);
   globalShortcut.unregisterAll();
   syncDictationCancelShortcut();
+  const refusedIssues: DictationBindingIssue[] = [];
+  const refusedFields: ShortcutConflictInfo[] = [];
 
   for (const { binding, accelerator } of fallbackBindings) {
     const registered = globalShortcut.register(accelerator, () => {
@@ -3336,6 +3471,14 @@ async function applyElectronGlobalShortcuts(reason: string, startupSettings?: Ap
         bindingId: binding.id,
         accelerator,
       });
+      // The native helper delivers the shortcut itself when it is running.
+      if (!nativeShortcutAvailable) {
+        refusedIssues.push({
+          bindingId: binding.id,
+          code: "refused_by_system",
+          message: "macOS didn't accept this shortcut. Another app may be using it. Pick a different one.",
+        });
+      }
     } else {
       console.log("[shortcuts] registered dictation shortcut", {
         reason,
@@ -3352,6 +3495,7 @@ async function applyElectronGlobalShortcuts(reason: string, startupSettings?: Ap
     });
 
     if (!registered) {
+      refusedFields.push(refusedShortcutConflict("openWindow", openWindowShortcut));
       console.error("[shortcuts] failed to register open window shortcut", {
         reason,
         openWindowShortcut,
@@ -3378,12 +3522,25 @@ async function applyElectronGlobalShortcuts(reason: string, startupSettings?: Ap
     });
 
     if (!registered) {
+      refusedFields.push(refusedShortcutConflict(field, accelerator));
       console.error("[shortcuts] failed to register dictation recovery shortcut", {
         reason,
         field,
         accelerator,
       });
     }
+  }
+
+  if (refusedIssues.length > 0) {
+    dictationBindingIssues = [...dictationBindingIssues, ...refusedIssues];
+    broadcastRendererEvent("dictation-shortcut-capability-changed", {
+      nativeShortcutAvailable,
+      bindingIssues: dictationBindingIssues,
+    });
+  }
+  if (refusedFields.length > 0) {
+    shortcutConflicts = [...conflicts, ...refusedFields];
+    broadcastRendererEvent("shortcut-conflicts-changed", { conflicts: shortcutConflicts });
   }
 
   refreshTray();
@@ -3815,7 +3972,7 @@ function createMainWindow(): BrowserWindow {
     width: process.platform === "darwin" ? 1000 : 1200,
     height: process.platform === "darwin" ? 700 : 800,
     ...suspendedMainBounds,
-    backgroundColor: "#171715",
+    backgroundColor: "#080403",
     minWidth: 900,
     minHeight: 600,
     titleBarStyle: "hiddenInset",
@@ -4064,7 +4221,10 @@ async function flushRendererDraftsBeforeQuit(): Promise<boolean> {
 const updaterQuitHandoff = createUpdaterQuitHandoff();
 const meetingQuitDraftCoordinator = createMeetingQuitDraftCoordinator({
   flushRendererDrafts: flushRendererDraftsBeforeQuit,
-  onQuitCancelled: (error) => updaterQuitHandoff.cancelled(error),
+  onQuitCancelled: (error) => {
+    meetingTranscriptionQuitGuard.onQuitCancelled();
+    updaterQuitHandoff.cancelled(error);
+  },
   finalizeMeeting: finalizeActiveMeetingBeforeQuit,
   reissueQuit: () => app.quit(),
   setQuitPending: (pending) => ipcBridge?.setQuitPending(pending),
@@ -4124,8 +4284,8 @@ const dictationQuitGuard = createDictationQuitGuard({
 });
 
 const meetingTranscriptionQuitGuard = createMeetingTranscriptionQuitGuard({
-  ask: async () => {
-    const content = meetingTranscriptionQuitPromptContent();
+  ask: async (timedOut) => {
+    const content = meetingTranscriptionQuitPromptContent(timedOut);
     app.focus({ steal: true });
     const options = {
       type: "warning" as const,
@@ -4172,7 +4332,7 @@ app.on("before-quit", (event) => {
   const hasDraftWindows = [mainWindow, findWindowByLabel(OVERLAY_LABELS.recording)]
     .some((win) => !!win && !win.isDestroyed());
   const mayShutDown = meetingQuitDraftCoordinator.beforeQuit({
-    activeMeetingId: ipcBridge ? activeMeetingRecordingId : null,
+    activeMeetingId: ipcBridge && activeMeetingPhase !== "processing" ? activeMeetingRecordingId : null,
     needsRendererFlush: hasDraftWindows,
   });
   if (!mayShutDown) {
@@ -4194,6 +4354,8 @@ app.on("before-quit", (event) => {
 
   updaterQuitHandoff.complete();
   isQuitting = true;
+  if (nativeShortcutRetryTimer) clearTimeout(nativeShortcutRetryTimer);
+  if (handsFreeInputCheckTimer) clearInterval(handsFreeInputCheckTimer);
   if (overlayWarmupTimer) {
     clearTimeout(overlayWarmupTimer);
     overlayWarmupTimer = null;
@@ -4317,14 +4479,39 @@ function recordAutomationAudit(action: string, outcome: string): void {
  * second. The overlay is shown here rather than waiting for the sidecar's own
  * show command so the notice is up before the microphone is.
  */
-function announceLinkStartedRecording(): void {
-  if (showDictationOverlayEnabled) {
-    showOverlayWindow(getOrCreateOverlayWindow("dictation"));
-  }
-  broadcastRendererEvent("dictation-source-notice", {
+async function announceLinkStartedRecording(): Promise<void> {
+  const overlay = getOrCreateOverlayWindow("dictation");
+  const wasLoading = overlay.webContents.isLoadingMainFrame();
+  showOverlayWindow(overlay);
+  const notice = {
     source: "deep_link",
     message: LINK_RECORDING_NOTICE,
     durationMs: LINK_RECORDING_NOTICE_MS,
+  };
+  if (wasLoading) {
+    resendOverlayEventWhenReady(overlay, "dictation-source-notice", notice);
+    // A pill that is still loading cannot show the notice. Hold the
+    // microphone until it can; a load that stalls does not hold it for long.
+    await overlayLoaded(overlay, LINK_NOTICE_LOAD_WAIT_MS);
+    await new Promise((resolve) => setTimeout(resolve, OVERLAY_EVENT_SETTLE_MS));
+  }
+  broadcastRendererEvent("dictation-source-notice", notice);
+}
+
+const LINK_NOTICE_LOAD_WAIT_MS = 2_000;
+
+// A record link whose notice is still going up. Another record link joins it
+// instead of starting twice, and a stop link cancels it.
+let pendingLinkStart: { cancelled: boolean } | null = null;
+
+/** Resolves once the overlay's page has loaded, or after `waitMs` if it stalls. */
+function overlayLoaded(overlay: BrowserWindow, waitMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, waitMs);
+    overlay.webContents.once("did-finish-load", () => {
+      clearTimeout(timer);
+      resolve();
+    });
   });
 }
 
@@ -4345,7 +4532,19 @@ async function performDeepLink(command: DeepLinkCommand): Promise<string> {
         // the one command that opens the microphone. Show the HUD with the
         // reason on it before the capture starts, so the microphone never
         // comes on without something on screen saying why.
-        announceLinkStartedRecording();
+        if (pendingLinkStart) {
+          return "ignored_already_starting";
+        }
+        const pending = { cancelled: false };
+        pendingLinkStart = pending;
+        try {
+          await announceLinkStartedRecording();
+        } finally {
+          if (pendingLinkStart === pending) pendingLinkStart = null;
+        }
+        if (pending.cancelled) {
+          return "cancelled_before_start";
+        }
       }
       await ipcBridge.invoke(
         live ? "stop_dictation" : "start_dictation",
@@ -4356,6 +4555,10 @@ async function performDeepLink(command: DeepLinkCommand): Promise<string> {
     case "stop": {
       if (!ipcBridge) {
         return "failed_no_sidecar";
+      }
+      if (pendingLinkStart) {
+        pendingLinkStart.cancelled = true;
+        return "performed";
       }
       if (!isDictationLive()) {
         return "ignored_not_dictating";
@@ -4581,9 +4784,12 @@ async function bootstrap() {
     status => broadcastRendererEvent("chatgpt-account-changed", status));
   chatgptPlanRelay = await startChatGPTPlanRelay({ session: chatgptSession,
     status: () => chatgptPlanController!.relayStatus(), models: () => chatgptPlanController!.relayModels() });
-  ipcBridge = new IpcBridge(sidecarPath, spawn, chatgptPlanRelay.sidecarEnvironment);
+  ipcBridge = new IpcBridge(sidecarPath, spawn, chatgptPlanRelay.sidecarEnvironment, () =>
+    activeMeetingRecordingId !== null || dictationSessionCanCancel(dictationPhase) || dictationPhase === "delivering",
+  );
   ipcBridge.onSpawned(() => {
     recordLaunchMilestone("sidecar-spawned");
+    refreshTray();
     // A restarted sidecar starts with no names; the first spawn sends none
     // because the saved settings have not been read yet.
     if (dictationContactNamesEnabled) syncDictationContactNames(true);
@@ -4650,9 +4856,14 @@ async function bootstrap() {
       meetingTranscriptionQuitGuard.onMeetingPhase(activeMeetingPhaseForQuit());
       refreshTray();
     }
+    meetingTranscriptionQuitGuard.onSidecarLost();
   });
 
+  powerMonitor.on("resume", () => refreshHandsFreeInput(true));
   ipcBridge.onEvent((eventName: string, payload: unknown) => {
+    if (eventName === "sidecar-runtime-changed") {
+      refreshTray();
+    }
     if (
       eventName === "recording-playback-revoked" &&
       payload &&
@@ -4661,6 +4872,29 @@ async function bootstrap() {
       // Vault locked: the sidecar already deleted the plaintext, so the token
       // must stop resolving here as well. The renderer gets the same event.
       playbackTokens.release((payload as { token?: unknown }).token);
+    }
+
+    if (eventName === "recording-status-changed" && payload && typeof payload === "object") {
+      const { recordingId, status } = payload as { recordingId?: unknown; status?: unknown };
+      if (typeof recordingId === "string" && typeof status === "string") {
+        meetingTranscriptionQuitGuard.onRecordingStatus(recordingId, status);
+        const finished = lifecycleEventForFinishedTranscription(
+          activeMeetingRecordingId,
+          activeMeetingPhase,
+          recordingId,
+          status,
+        );
+        if (finished) {
+          activeMeetingRecordingId = nextActiveMeetingRecordingId(
+            activeMeetingRecordingId,
+            finished,
+            activeMeetingPhase,
+          );
+          activeMeetingPhase = nextActiveMeetingPhase(activeMeetingPhase, activeMeetingRecordingId, finished);
+          meetingTranscriptionQuitGuard.onMeetingPhase(activeMeetingPhaseForQuit());
+          refreshTray();
+        }
+      }
     }
 
     if (eventName === "settings-changed" && payload && typeof payload === "object") {
@@ -4768,7 +5002,7 @@ async function bootstrap() {
       // "recording" through any path (VAD auto-stop, overlay stop, Escape).
       dictationShortcutSignalRuntime.onPhase(dictationPhase);
       syncDictationCancelShortcut();
-      if (dictationPhase === "error") {
+      if (dictationPhase === "error" && electronClosesDictationError(payload)) {
         scheduleDictationErrorReset();
       }
     }
@@ -4845,9 +5079,11 @@ async function bootstrap() {
     }
   });
 
-  ipcBridge.onCommandResolved((command, args) => {
+  ipcBridge.onCommandResolved((command, args, result) => {
     if (command === "apply_global_shortcuts_now") {
       void applyElectronGlobalShortcuts(command);
+    } else if (command === "get_permission_diagnostics" || command === "request_dictation_permissions") {
+      refreshNativeShortcutPermission(result);
     } else if (
       command === "update_recording_notes"
       && typeof args === "object"
@@ -4870,9 +5106,9 @@ async function bootstrap() {
     console.error("[main] Failed to read window ui settings:", error);
   }
 
-  // createMainWindow() runs after the settings read and applies the
-  // window-level settings itself, so every creation path gets them.
-  mainWindow = createMainWindow();
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    mainWindow = createMainWindow();
+  }
   loadOverlayPlacements();
   // A hotkey can still create the pill on demand. Warming its hidden renderer
   // waits for the main view, with a fallback if that view fails to load.

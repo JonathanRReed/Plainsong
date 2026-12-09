@@ -14,17 +14,17 @@ export const DICTATION_DELIVERY_FEEDBACK = {
   pasted: { label: "Inserted", tone: "success", sound: "done" },
   replaced: { label: "Replaced", tone: "success", sound: "done" },
   paste_dispatched: {
-    label: "Check text", tone: "quiet", sound: "attention",
-    detail: "Plainsong couldn't confirm the text landed. If it's missing, use Copy result in Plainsong.",
+    label: "Check the app", tone: "quiet", sound: "attention",
+    detail: "Plainsong couldn't confirm the text landed. If it's missing, use Copy.",
   },
   copied: { label: "Copied", tone: "quiet", sound: "attention" },
   copied_replacement: { label: "Copied", tone: "quiet", sound: "attention" },
   copied_instead: {
-    label: "Copied, press ⌘V", tone: "quiet", sound: "attention",
+    label: "Copied", tone: "quiet", sound: "attention",
     detail: "Couldn't insert, so the text is on your clipboard. Press Cmd+V to paste it.",
   },
   secure_field: {
-    label: "Secure field", tone: "alert", sound: "error",
+    label: "Not inserted, secure field", tone: "alert", sound: "error",
     detail: "Not inserted: the field is a password or secure input. Copy the words from Plainsong.",
   },
   // Refused, and the clipboard fallback skipped because the user copied
@@ -35,6 +35,8 @@ export const DICTATION_DELIVERY_FEEDBACK = {
   },
   error: { label: "Not inserted", tone: "alert", sound: "error" },
   aborted: { label: "Cancelled", tone: "quiet", sound: null },
+  // Withheld, and Undo can still bring it back while the pill is up.
+  discarded: { label: "Discarded", tone: "quiet", sound: null },
   previewed: { label: "Ready", tone: "quiet", sound: "attention" },
   ready: { label: "Ready", tone: "quiet", sound: "attention" },
   empty: { label: "No speech", tone: "quiet", sound: null },
@@ -46,4 +48,15 @@ export function dictationDeliveryFeedback(outcome: unknown): DeliveryFeedback {
     return DICTATION_DELIVERY_FEEDBACK[outcome as keyof typeof DICTATION_DELIVERY_FEEDBACK];
   }
   return { label: "Not inserted", tone: "alert", sound: "error" };
+}
+
+/**
+ * Whether Electron closes a dictation error on its own timer. A session's
+ * error belongs to the sidecar, which keeps it up while the pointer holds it;
+ * a shortcut or start failure with no session has no sidecar timer behind it.
+ */
+export function electronClosesDictationError(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object") return false;
+  const { phase, sessionId } = payload as { phase?: unknown; sessionId?: unknown };
+  return phase === "error" && typeof sessionId !== "number";
 }

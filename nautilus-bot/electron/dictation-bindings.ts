@@ -383,7 +383,8 @@ export type DictationBindingIssueCode =
   | "unknown_mode"
   | "invalid_accelerator"
   | "reserved_combo"
-  | "unsupported_lone_modifier";
+  | "unsupported_lone_modifier"
+  | "refused_by_system";
 
 export type DictationBindingIssue = {
   bindingId: string;

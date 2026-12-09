@@ -62,7 +62,7 @@ function Stat({
       >
         {value === null ? "–" : format(counted)}
       </p>
-      <p className="text-xs text-muted-foreground">{detail}</p>
+      <p className="text-[13px] text-muted-foreground">{detail}</p>
     </div>
   );
 }

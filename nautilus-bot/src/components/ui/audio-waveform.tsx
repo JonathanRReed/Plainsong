@@ -91,7 +91,7 @@ export function AudioWaveform({
   // Canvas can't read CSS custom properties, so resolve var(--token) refs (and
   // fall back to warm brand colors) to concrete strings at draw time — keeps
   // strokes warm and theme-aware instead of raw white / cool defaults.
-  const resolveColor = (input?: string, fallback = "rgba(200,149,67,0.5)") => {
+  const resolveColor = (input?: string, fallback = "CanvasText") => {
     if (typeof window === "undefined") return fallback;
     const value = input?.trim() ?? "";
     const varMatch = value.match(/^var\((--[\w-]+)\)$/);
@@ -126,7 +126,7 @@ export function AudioWaveform({
     const forcedColors =
       typeof window.matchMedia === "function" &&
       window.matchMedia("(forced-colors: active)").matches;
-    const inkFallback = resolveColor("var(--foreground)", "rgba(241,237,228,0.9)");
+    const inkFallback = resolveColor("var(--foreground)");
     const barFill = resolveColor(barColor, inkFallback);
     const goldGlow = resolveColor(glowColor, barFill);
 

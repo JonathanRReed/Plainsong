@@ -71,6 +71,7 @@ pub mod dictation_correction_capture;
 #[cfg(test)]
 mod dictation_delivery_field_tests;
 mod dictation_dictionary_csv;
+mod dictation_discard;
 #[cfg(all(test, feature = "asr-transcribe-cpp"))]
 mod dictation_e2e_harness;
 mod dictation_fidelity;
@@ -86,6 +87,8 @@ pub mod dictation_secure_field;
 mod dictation_session;
 mod dictation_sounds_like;
 mod dictation_stage_ownership;
+#[cfg(test)]
+mod dictation_stop_harness;
 mod dictation_submit;
 mod dictation_text;
 pub mod dictation_timing;
@@ -943,7 +946,7 @@ fn describe_dictation_cursor_insert_status(
 type DictationCommandAction = crate::dictation_parity::DictationCommandAction;
 use crate::dictation_parity::apply_contextual_phrase_replacement;
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct DictationSessionTracker {
     next_session_id: u64,
     active_session_id: Option<u64>,
@@ -969,6 +972,16 @@ struct DictationSessionTracker {
     cancellation_requested_session_id: Option<u64>,
     /// Delivery has crossed its final cancellation boundary.
     delivery_started_session_id: Option<u64>,
+    /// The stop path has begun saving and delivering this session, or kept
+    /// its audio after a failure: a discard can no longer withhold it.
+    committed_session_id: Option<u64>,
+    /// The audio of the session being finished, in memory, so a discard
+    /// while it is processed can hold it for Undo. Cleared with the session.
+    finishing_audio: Option<dictation_discard::SessionAudio>,
+    /// A discarded dictation that Undo can still restore. Memory only.
+    discard_hold: Option<dictation_discard::DiscardedDictation>,
+    /// The audio an undo hands to the stop path of the session restoring it.
+    undo_audio: Option<dictation_discard::SessionAudio>,
 }
 
 impl DictationSessionTracker {
@@ -1022,6 +1035,9 @@ struct RecentDictationResult {
     app_target: Option<String>,
     app_bundle_id: Option<String>,
     at_ms: i64,
+    /// A pill already pasted these words; it may not paste them again.
+    #[serde(skip)]
+    session_paste_claimed: bool,
 }
 
 /// How many results the recovery list keeps. Three is what fits in a menu-bar
@@ -1319,6 +1335,16 @@ struct DictationOverlayState {
     /// This dictation takes its audio from a recording meeting (an aside),
     /// so the pill says so after a remount too.
     meeting_aside: bool,
+    /// The finished session's recovery buttons, whether its words were saved
+    /// to history, and how long its result stays up, as the done event sent
+    /// them.
+    actions: Vec<String>,
+    history_saved: Option<bool>,
+    hold_ms: Option<u64>,
+    /// Bumped by every hold and release, so a close timer scheduled before
+    /// either one cannot fire early.
+    #[serde(skip)]
+    idle_reset_epoch: u64,
 }
 
 impl Default for DictationOverlayState {
@@ -1361,6 +1387,10 @@ impl Default for DictationOverlayState {
             expected_transcribe_ms: None,
             expected_polish_ms: None,
             meeting_aside: false,
+            actions: Vec::new(),
+            history_saved: None,
+            hold_ms: None,
+            idle_reset_epoch: 0,
         }
     }
 }
@@ -1369,6 +1399,9 @@ impl DictationOverlayState {
     fn clear_warnings(&mut self) {
         self.warnings.clear();
         self.review_held = false;
+        self.actions.clear();
+        self.history_saved = None;
+        self.hold_ms = None;
     }
 }
 
@@ -3341,14 +3374,100 @@ where
     Ok(snapshot_path)
 }
 
+const DATABASE_SNAPSHOT_PREFIX: &str = "nautilus-db-snapshot-";
+
+/// A backup copies its snapshot in its first moments and never reads it
+/// again, so a snapshot this old cannot belong to a backup still running.
+const STALE_DATABASE_SNAPSHOT_AGE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// The temporary database copy behind one full backup. It is removed when the
+/// backup attempt ends, however it ends, including a request abandoned
+/// mid-copy.
+struct TemporaryDatabaseSnapshot(std::path::PathBuf);
+
+impl TemporaryDatabaseSnapshot {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TemporaryDatabaseSnapshot {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_file(&self.0) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(
+                    "Failed to remove temporary database snapshot {}: {}",
+                    self.0.display(),
+                    error
+                );
+            }
+        }
+    }
+}
+
+/// True only for the names `snapshot_live_database` writes.
+fn is_database_snapshot_name(name: &str) -> bool {
+    name.strip_prefix(DATABASE_SNAPSHOT_PREFIX)
+        .and_then(|rest| rest.strip_suffix(".db"))
+        .is_some_and(|id| {
+            uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.hyphenated().to_string() == id)
+        })
+}
+
+/// Removes database snapshots an earlier run left in `dir` when it crashed or
+/// quit mid-backup: regular files (not links) named exactly as
+/// `snapshot_live_database` names them and last written longer ago than
+/// `older_than`. Nothing else in `dir` is touched.
+fn sweep_stale_database_snapshots(dir: &std::path::Path, older_than: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry
+            .file_name()
+            .to_str()
+            .is_some_and(is_database_snapshot_name)
+        {
+            continue;
+        }
+        let path = entry.path();
+        let stale = std::fs::symlink_metadata(&path).is_ok_and(|metadata| {
+            metadata.file_type().is_file()
+                && metadata
+                    .modified()
+                    .ok()
+                    .and_then(|modified| modified.elapsed().ok())
+                    .is_some_and(|age| age >= older_than)
+        });
+        if stale {
+            match std::fs::remove_file(&path) {
+                Ok(()) => tracing::info!("Removed stale database snapshot {}", path.display()),
+                Err(error) => tracing::warn!(
+                    "Failed to remove stale database snapshot {}: {}",
+                    path.display(),
+                    error
+                ),
+            }
+        }
+    }
+}
+
 /// Write a transactionally-consistent snapshot of the live database to a temp
-/// file for inclusion in a full backup. The caller must delete the returned
-/// path after the backup attempt, whether publication succeeds or fails.
-async fn snapshot_live_database(state: &AppState) -> Result<std::path::PathBuf, String> {
-    let snapshot_path =
-        std::env::temp_dir().join(format!("nautilus-db-snapshot-{}.db", uuid::Uuid::new_v4()));
+/// file for inclusion in a full backup. Dropping the result deletes the file.
+async fn snapshot_live_database(state: &AppState) -> Result<TemporaryDatabaseSnapshot, String> {
+    let temp_dir = std::env::temp_dir();
+    let sweep_dir = temp_dir.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        sweep_stale_database_snapshots(&sweep_dir, STALE_DATABASE_SNAPSHOT_AGE)
+    })
+    .await;
+    let snapshot_path = temp_dir.join(format!(
+        "{DATABASE_SNAPSHOT_PREFIX}{}.db",
+        uuid::Uuid::new_v4()
+    ));
     let db = state.db.lock().await;
     create_database_snapshot_at(snapshot_path, |path| db.backup_to(path))
+        .map(TemporaryDatabaseSnapshot)
 }
 
 /// Reload a restored settings file through the normal SettingsManager loading
@@ -4461,6 +4580,11 @@ async fn reset_app_state_for_sidecar(
     let data_dir = crate::paths::data_dir().ok_or_else(|| {
         "Could not determine the application data directory for reset".to_string()
     })?;
+    // Recovery audio and pre-migration database copies hold the same content the
+    // purge removes. They go first, so a folder that cannot be removed stops the
+    // reset while every recording is still intact.
+    remove_reset_owned_data_directories(&data_dir)
+        .map_err(|error| format!("Reset stopped before deleting any recording. {error}"))?;
     let deleted_runtime_audio_directory = remove_decrypted_runtime_audio_directory(&data_dir)?;
 
     let recordings_with_audio = {
@@ -5005,6 +5129,7 @@ pub fn spawn_storage_retention_maintenance(
     state: Arc<AppState>,
     handle: crate::sidecar_handle::SidecarHandle,
 ) {
+    dictation_checkpoint::spawn_dictation_recovery_expiry();
     let compression_state = Arc::clone(&state);
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(60));
@@ -5130,6 +5255,42 @@ async fn reconcile_hands_free_monitor(
         silero_model_path,
     ) {
         tracing::warn!("Failed to start hands-free idle monitor: {}", error);
+    }
+}
+
+/// Spaces out the 2 s hands-free poll when reopening the microphone does not
+/// stick, so a failing input is not opened over and over.
+pub(crate) struct HandsFreeRetry {
+    last: Option<std::time::Instant>,
+    delay: Duration,
+}
+
+impl HandsFreeRetry {
+    const FIRST: Duration = Duration::from_secs(2);
+    const LONGEST: Duration = Duration::from_secs(60);
+
+    pub(crate) const fn new() -> Self {
+        Self {
+            last: None,
+            delay: Self::FIRST,
+        }
+    }
+
+    pub(crate) fn allow(&mut self, now: std::time::Instant) -> bool {
+        if let Some(last) = self.last {
+            let since = now.saturating_duration_since(last);
+            if since < self.delay {
+                return false;
+            }
+            // Needing another reopen soon after the last one means it did not hold.
+            self.delay = if since < self.delay + Duration::from_secs(10) {
+                (self.delay * 2).min(Self::LONGEST)
+            } else {
+                Self::FIRST
+            };
+        }
+        self.last = Some(now);
+        true
     }
 }
 

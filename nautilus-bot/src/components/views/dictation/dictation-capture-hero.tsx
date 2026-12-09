@@ -167,7 +167,7 @@ export function DictationCaptureHero({
                       aria-hidden="true"
                       className="absolute inset-[10px] rounded-full border border-gold/20 opacity-60"
                     />
-                    <Mic className="relative h-10 w-10 text-gold" />
+                    <Mic className="relative h-10 w-10 text-gold-text" />
                   </>
                 ) : isBusy ? (
                   <RefreshCw className="h-10 w-10 animate-spin text-foreground" />
@@ -203,7 +203,7 @@ export function DictationCaptureHero({
                       className={cn(
                         "relative transition-colors",
                         iconClass,
-                        hotkeyPressed ? "text-gold" : "text-muted-foreground",
+                        hotkeyPressed ? "text-gold-text" : "text-muted-foreground",
                       )}
                     />
                   </>
@@ -324,7 +324,7 @@ export function DictationCaptureHero({
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="ml-1 h-7 px-2 text-xs"
+                    className="ml-1 h-7 px-2 text-[13px]"
                     disabled={isCaptureLive || isBusy}
                     onClick={onChooseSpeechModel}
                   >
@@ -332,7 +332,7 @@ export function DictationCaptureHero({
                   </Button>
                 )}
                 {speechModelDetail && (
-                  <dd className="mt-1 text-xs text-muted-foreground">{speechModelDetail}</dd>
+                  <dd className="mt-1 text-sm text-muted-foreground">{speechModelDetail}</dd>
                 )}
               </div>
             )}
@@ -341,7 +341,7 @@ export function DictationCaptureHero({
                 <dt className="inline text-muted-foreground">After recording </dt>
                 <dd className="inline font-medium">{textProcessingLabel}</dd>
                 {textProcessingDetail && (
-                  <dd className="mt-1 text-xs text-muted-foreground">{textProcessingDetail}</dd>
+                  <dd className="mt-1 text-sm text-muted-foreground">{textProcessingDetail}</dd>
                 )}
               </div>
             )}

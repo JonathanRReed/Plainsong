@@ -18,6 +18,8 @@ use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use tokio::process::Command;
 
 const SETTINGS_BACKUP_FILENAME: &str = "settings.json";
@@ -198,6 +200,110 @@ impl std::fmt::Display for RestoreRolledBack {
 }
 
 impl std::error::Error for RestoreRolledBack {}
+
+#[derive(Debug)]
+struct RestoreCancelled;
+
+impl std::fmt::Display for RestoreCancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Restore cancelled")
+    }
+}
+
+impl std::error::Error for RestoreCancelled {}
+
+/// Shared by a running restore and the request that started it. The request
+/// cancels; the restore notices while it verifies and stages the backup and
+/// rolls back before any live file has changed. The byte count only grows, so
+/// a watcher can tell a slow restore from a stalled one.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RestoreControl {
+    cancelled: Arc<AtomicBool>,
+    copied_bytes: Arc<AtomicU64>,
+    #[cfg(test)]
+    cancel_after_bytes: Option<u64>,
+}
+
+impl RestoreControl {
+    #[cfg(test)]
+    fn cancel_after_bytes(limit: u64) -> Self {
+        Self {
+            cancel_after_bytes: Some(limit),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn copied_bytes(&self) -> u64 {
+        self.copied_bytes.load(Ordering::SeqCst)
+    }
+
+    fn check(&self) -> Result<()> {
+        if self.is_cancelled() {
+            return Err(anyhow::Error::new(RestoreCancelled));
+        }
+        Ok(())
+    }
+
+    fn record(&self, bytes: u64) -> Result<()> {
+        let _total = self.copied_bytes.fetch_add(bytes, Ordering::SeqCst) + bytes;
+        #[cfg(test)]
+        if self.cancel_after_bytes.is_some_and(|limit| _total >= limit) {
+            self.cancel();
+        }
+        self.check()
+    }
+}
+
+/// Runs a restore on its own task, so abandoning the request that started it
+/// (an IPC deadline or a cancel) cannot drop the restore halfway through.
+/// Abandoning the request cancels the restore instead, and the restore rolls
+/// back to the previous library on its own.
+pub(crate) async fn run_restore_detached<T, F>(
+    control: RestoreControl,
+    restore: F,
+) -> std::result::Result<T, String>
+where
+    F: std::future::Future<Output = std::result::Result<T, String>> + Send + 'static,
+    T: Send + 'static,
+{
+    struct CancelOnDrop(Option<RestoreControl>);
+    impl Drop for CancelOnDrop {
+        fn drop(&mut self) {
+            if let Some(control) = self.0.take() {
+                control.cancel();
+            }
+        }
+    }
+    let mut cancel_on_drop = CancelOnDrop(Some(control));
+    let result = tokio::spawn(restore).await;
+    cancel_on_drop.0 = None;
+    result.map_err(|error| format!("Restore stopped unexpectedly: {error}"))?
+}
+
+struct ProgressReader<'a, R> {
+    inner: R,
+    control: Option<&'a RestoreControl>,
+}
+
+impl<R: std::io::Read> std::io::Read for ProgressReader<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.inner.read(buffer)?;
+        if let Some(control) = self.control {
+            control
+                .record(read as u64)
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+        }
+        Ok(read)
+    }
+}
 
 pub(crate) fn restore_error_rolled_back(error: &anyhow::Error) -> bool {
     error
@@ -434,6 +540,7 @@ impl BackupManager {
         let backup_dir = self.resolved_backup_dir()?;
         crate::safe_fs::ensure_directory_without_links(&backup_dir)
             .context("Backup destination contains a linked or invalid directory component")?;
+        sweep_abandoned_partial_generations(&backup_dir).await;
 
         let database_source = if matches!(backup_type, BackupType::Full | BackupType::Incremental) {
             validated_database_snapshot(data_dir, db_snapshot).await?
@@ -462,6 +569,7 @@ impl BackupManager {
                 partial_path.display()
             )
         })?;
+        let mut partial_guard = PartialGeneration::claim(partial_path.clone());
 
         let build_result = async {
             let mut components = Vec::new();
@@ -577,7 +685,10 @@ impl BackupManager {
         .await;
 
         let (size_bytes, items_count) = match build_result {
-            Ok(result) => result,
+            Ok(result) => {
+                partial_guard.published();
+                result
+            }
             Err(error) => {
                 if let Err(cleanup_error) = remove_path_if_exists(&partial_path).await {
                     tracing::warn!(
@@ -615,6 +726,7 @@ impl BackupManager {
         backup_id: &str,
         data_dir: &Path,
         database: &mut crate::db::Database,
+        control: &RestoreControl,
     ) -> Result<PendingBackupRestore> {
         let settings_path = crate::settings::settings_file_path()?;
         self.restore_backup_to_targets_with_database(
@@ -622,6 +734,7 @@ impl BackupManager {
             data_dir,
             &settings_path,
             Some(database),
+            control,
         )
         .await
     }
@@ -633,8 +746,31 @@ impl BackupManager {
         data_dir: &Path,
         settings_path: &Path,
     ) -> Result<PendingBackupRestore> {
-        self.restore_backup_to_targets_with_database(backup_id, data_dir, settings_path, None)
-            .await
+        self.restore_backup_to_targets_with_control(
+            backup_id,
+            data_dir,
+            settings_path,
+            &RestoreControl::default(),
+        )
+        .await
+    }
+
+    #[cfg(test)]
+    async fn restore_backup_to_targets_with_control(
+        &self,
+        backup_id: &str,
+        data_dir: &Path,
+        settings_path: &Path,
+        control: &RestoreControl,
+    ) -> Result<PendingBackupRestore> {
+        self.restore_backup_to_targets_with_database(
+            backup_id,
+            data_dir,
+            settings_path,
+            None,
+            control,
+        )
+        .await
     }
 
     async fn restore_backup_to_targets_with_database(
@@ -643,10 +779,13 @@ impl BackupManager {
         data_dir: &Path,
         settings_path: &Path,
         database: Option<&mut crate::db::Database>,
+        control: &RestoreControl,
     ) -> Result<PendingBackupRestore> {
         let backup_dir = self.resolved_backup_dir()?;
         let backup_path = resolve_existing_backup_path(&backup_dir, backup_id)?;
-        let manifest = validate_complete_backup(&backup_path, Some(backup_id)).await?;
+        let manifest =
+            validate_complete_backup_with_control(&backup_path, Some(backup_id), Some(control))
+                .await?;
         if manifest.database_protection == Some(BackupDatabaseProtection::VaultKeyRequired) {
             return Err(anyhow::anyhow!(
                 "This backup contains a vault-encrypted database whose Keychain-only key was not included. Portable vault restore is unsupported in v1, and no live data was changed."
@@ -671,6 +810,7 @@ impl BackupManager {
             &manifest.files,
             manifest.recording_path_format,
             database,
+            control,
         )
         .await?;
 
@@ -1317,6 +1457,154 @@ impl Drop for PendingBackupRestore {
     }
 }
 
+/// A hidden partial generation this process is building. It holds an
+/// advisory lock on the folder so a sweep never removes a generation that is
+/// still being written, and removes the folder if the backup is dropped
+/// before publication (a quit or a cancelled request).
+struct PartialGeneration {
+    path: Option<PathBuf>,
+    _lock: Option<std::fs::File>,
+}
+
+impl PartialGeneration {
+    fn claim(path: PathBuf) -> Self {
+        let lock = match lock_partial_generation(&path) {
+            Ok(lock) => lock,
+            Err(error) => {
+                tracing::warn!(
+                    "Could not lock partial backup generation {}: {}",
+                    path.display(),
+                    error
+                );
+                None
+            }
+        };
+        Self {
+            path: Some(path),
+            _lock: lock,
+        }
+    }
+
+    fn published(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for PartialGeneration {
+    fn drop(&mut self) {
+        let Some(path) = self.path.take() else {
+            return;
+        };
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.file_type().is_dir() => {
+                if let Err(error) = std::fs::remove_dir_all(&path) {
+                    tracing::warn!(
+                        "Failed to remove partial backup generation {}: {}",
+                        path.display(),
+                        error
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// True only for the hidden names `create_backup_with_sources` gives a
+/// generation it is building: `.<type>_<YYYYMMDD>_<HHMMSS>_<8 hex>.partial-<8 hex>`.
+fn is_partial_generation_name(name: &str) -> bool {
+    fn digits(value: &str, len: usize) -> bool {
+        value.len() == len && value.bytes().all(|byte| byte.is_ascii_digit())
+    }
+    fn hex(value: &str) -> bool {
+        value.len() == 8
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    }
+    let Some(rest) = name.strip_prefix('.') else {
+        return false;
+    };
+    let Some((backup_id, suffix)) = rest.split_once(".partial-") else {
+        return false;
+    };
+    let parts: Vec<&str> = backup_id.split('_').collect();
+    hex(suffix)
+        && parts.len() == 4
+        && matches!(parts[0], "backup" | "incremental" | "settings")
+        && digits(parts[1], 8)
+        && digits(parts[2], 6)
+        && hex(parts[3])
+}
+
+/// Opens a partial generation folder without following links and takes an
+/// exclusive advisory lock. `Ok(None)` means another backup holds it.
+fn lock_partial_generation(path: &Path) -> Result<Option<std::fs::File>> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC);
+    }
+    let folder = options
+        .open(path)
+        .with_context(|| format!("Failed to open partial generation {}", path.display()))?;
+    match folder.try_lock() {
+        Ok(()) => Ok(Some(folder)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+/// Removes hidden partial generations an earlier run left behind when it
+/// crashed or quit mid-backup. Only direct children of the backup folder that
+/// carry this code's partial naming, are real folders (not links), and are
+/// not locked by a backup still in progress are removed. Finished backups and
+/// anything else in the folder are left alone.
+async fn sweep_abandoned_partial_generations(backup_dir: &Path) {
+    let backup_dir = backup_dir.to_path_buf();
+    let result = tokio::task::spawn_blocking(move || -> Result<()> {
+        for entry in std::fs::read_dir(&backup_dir)? {
+            let entry = entry?;
+            let file_name = entry.file_name();
+            if !file_name.to_str().is_some_and(is_partial_generation_name) {
+                continue;
+            }
+            let path = entry.path();
+            let is_folder = std::fs::symlink_metadata(&path)
+                .is_ok_and(|metadata| metadata.file_type().is_dir());
+            if !is_folder {
+                continue;
+            }
+            match lock_partial_generation(&path) {
+                Ok(Some(_lock)) => {
+                    if let Err(error) = std::fs::remove_dir_all(&path) {
+                        tracing::warn!(
+                            "Failed to remove abandoned partial backup {}: {}",
+                            path.display(),
+                            error
+                        );
+                    } else {
+                        tracing::info!("Removed abandoned partial backup {}", path.display());
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!("Left partial backup {} in place: {}", path.display(), error)
+                }
+            }
+        }
+        Ok(())
+    })
+    .await;
+    match result {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!("Partial backup sweep stopped: {error}"),
+        Err(error) => tracing::warn!("Partial backup sweep did not run: {error}"),
+    }
+}
+
 fn backup_manifest_path(backup_path: &Path) -> PathBuf {
     backup_path.join(BACKUP_MANIFEST_FILENAME)
 }
@@ -1430,7 +1718,11 @@ async fn classify_database_protection(path: &Path) -> Result<BackupDatabaseProte
     .context("Failed to join database protection inspection")?
 }
 
-fn build_file_inventory_entry(path: &Path, relative: String) -> Result<BackupFileInventory> {
+fn build_file_inventory_entry(
+    path: &Path,
+    relative: String,
+    control: Option<&RestoreControl>,
+) -> Result<BackupFileInventory> {
     let metadata = std::fs::symlink_metadata(path)
         .with_context(|| format!("Failed to inspect inventory file {}", path.display()))?;
     if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
@@ -1452,6 +1744,9 @@ fn build_file_inventory_entry(path: &Path, relative: String) -> Result<BackupFil
         }
         hasher.update(&buffer[..read]);
         size_bytes += read as u64;
+        if let Some(control) = control {
+            control.record(read as u64)?;
+        }
     }
     Ok(BackupFileInventory {
         path: relative.replace('\\', "/"),
@@ -1461,7 +1756,15 @@ fn build_file_inventory_entry(path: &Path, relative: String) -> Result<BackupFil
 }
 
 async fn build_file_inventory(backup_path: &Path) -> Result<Vec<BackupFileInventory>> {
+    build_file_inventory_with_control(backup_path, None).await
+}
+
+async fn build_file_inventory_with_control(
+    backup_path: &Path,
+    control: Option<&RestoreControl>,
+) -> Result<Vec<BackupFileInventory>> {
     let root = backup_path.to_path_buf();
+    let control = control.cloned();
     tokio::task::spawn_blocking(move || {
         let mut files = Vec::new();
         for entry in walkdir::WalkDir::new(&root).follow_links(false) {
@@ -1499,6 +1802,7 @@ async fn build_file_inventory(backup_path: &Path) -> Result<Vec<BackupFileInvent
             files.push(build_file_inventory_entry(
                 entry.path(),
                 relative.to_string(),
+                control.as_ref(),
             )?);
         }
         files.sort_by(|left, right| left.path.cmp(&right.path));
@@ -1653,6 +1957,14 @@ async fn validate_complete_backup(
     backup_path: &Path,
     expected_backup_id: Option<&str>,
 ) -> Result<BackupManifest> {
+    validate_complete_backup_with_control(backup_path, expected_backup_id, None).await
+}
+
+async fn validate_complete_backup_with_control(
+    backup_path: &Path,
+    expected_backup_id: Option<&str>,
+    control: Option<&RestoreControl>,
+) -> Result<BackupManifest> {
     let manifest = read_backup_manifest(backup_path).await?;
     if manifest.format_version != BACKUP_MANIFEST_FORMAT_VERSION {
         return Err(anyhow::anyhow!(
@@ -1801,7 +2113,7 @@ async fn validate_complete_backup(
         }
     }
 
-    let actual_files = build_file_inventory(backup_path).await?;
+    let actual_files = build_file_inventory_with_control(backup_path, control).await?;
     if actual_files != manifest.files {
         return Err(anyhow::anyhow!(
             "Backup file inventory does not match the recorded SHA-256 hashes and sizes"
@@ -1922,8 +2234,9 @@ async fn remove_path_if_exists(path: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn stage_restore_units(units: &[RestoreUnit]) -> Result<()> {
+async fn stage_restore_units(units: &[RestoreUnit], control: &RestoreControl) -> Result<()> {
     for unit in units {
+        control.check()?;
         if let Some(parent) = unit.staged_path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
@@ -1932,7 +2245,7 @@ async fn stage_restore_units(units: &[RestoreUnit]) -> Result<()> {
 
         match unit.path_kind {
             RestorePathKind::File => {
-                tokio::fs::copy(&unit.source_path, &unit.staged_path)
+                let copied = tokio::fs::copy(&unit.source_path, &unit.staged_path)
                     .await
                     .with_context(|| {
                         format!(
@@ -1941,17 +2254,22 @@ async fn stage_restore_units(units: &[RestoreUnit]) -> Result<()> {
                             unit.source_path.display()
                         )
                     })?;
+                control.record(copied)?;
             }
             RestorePathKind::Directory => {
-                copy_dir_recursive(&unit.source_path, &unit.staged_path)
-                    .await
-                    .with_context(|| {
-                        format!(
-                            "Failed to stage {:?} from {}",
-                            unit.component,
-                            unit.source_path.display()
-                        )
-                    })?;
+                copy_dir_recursive_with_control(
+                    &unit.source_path,
+                    &unit.staged_path,
+                    Some(control),
+                )
+                .await
+                .with_context(|| {
+                    format!(
+                        "Failed to stage {:?} from {}",
+                        unit.component,
+                        unit.source_path.display()
+                    )
+                })?;
             }
         }
     }
@@ -1959,8 +2277,12 @@ async fn stage_restore_units(units: &[RestoreUnit]) -> Result<()> {
     Ok(())
 }
 
-async fn build_staged_restore_inventory(units: &[RestoreUnit]) -> Result<Vec<BackupFileInventory>> {
+async fn build_staged_restore_inventory(
+    units: &[RestoreUnit],
+    control: &RestoreControl,
+) -> Result<Vec<BackupFileInventory>> {
     let units = units.to_vec();
+    let control = control.clone();
     tokio::task::spawn_blocking(move || {
         let mut files = Vec::new();
         for unit in units {
@@ -1969,6 +2291,7 @@ async fn build_staged_restore_inventory(units: &[RestoreUnit]) -> Result<Vec<Bac
                     files.push(build_file_inventory_entry(
                         &unit.staged_path,
                         component_file_name(unit.component).to_string(),
+                        Some(&control),
                     )?);
                 }
                 RestorePathKind::Directory => {
@@ -2021,6 +2344,7 @@ async fn build_staged_restore_inventory(units: &[RestoreUnit]) -> Result<Vec<Bac
                         files.push(build_file_inventory_entry(
                             entry.path(),
                             format!("{}/{}", component_file_name(unit.component), relative),
+                            Some(&control),
                         )?);
                     }
                 }
@@ -2036,8 +2360,9 @@ async fn build_staged_restore_inventory(units: &[RestoreUnit]) -> Result<Vec<Bac
 async fn validate_staged_restore_inventory(
     units: &[RestoreUnit],
     expected: &[BackupFileInventory],
+    control: &RestoreControl,
 ) -> Result<()> {
-    let actual = build_staged_restore_inventory(units).await?;
+    let actual = build_staged_restore_inventory(units, control).await?;
     if actual != expected {
         anyhow::bail!("Staged restore inventory does not match the validated backup manifest");
     }
@@ -2116,6 +2441,7 @@ async fn commit_restore_units(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn restore_backup_into_targets(
     backup_path: &Path,
     data_dir: &Path,
@@ -2124,6 +2450,7 @@ async fn restore_backup_into_targets(
     expected_files: &[BackupFileInventory],
     recording_path_format: Option<RecordingPathFormat>,
     database: Option<&mut crate::db::Database>,
+    control: &RestoreControl,
 ) -> Result<(Vec<RestoreUnit>, crate::restore_journal::RestoreTransaction)> {
     let transaction_id = uuid::Uuid::new_v4().to_string();
     let units = build_restore_units(
@@ -2152,11 +2479,11 @@ async fn restore_backup_into_targets(
             "Restore journal creation could not be confirmed durably: {error}"
         )))
     })?;
-    if let Err(error) = stage_restore_units(&units).await {
+    if let Err(error) = stage_restore_units(&units, control).await {
         return Err(failed_restore_with_rollback(error, &mut transaction, false).await);
     }
 
-    if let Err(error) = validate_staged_restore_inventory(&units, expected_files).await {
+    if let Err(error) = validate_staged_restore_inventory(&units, expected_files, control).await {
         return Err(failed_restore_with_rollback(
             error.context("Staged backup bytes failed manifest validation"),
             &mut transaction,
@@ -2185,6 +2512,9 @@ async fn restore_backup_into_targets(
         }
     }
 
+    if let Err(error) = control.check() {
+        return Err(failed_restore_with_rollback(error, &mut transaction, false).await);
+    }
     if let Err(error) = transaction.prepare() {
         return Err(failed_restore_with_rollback(
             error.context("Staged restore could not become durable"),
@@ -2192,6 +2522,12 @@ async fn restore_backup_into_targets(
             false,
         )
         .await);
+    }
+    // Last point before the live library changes. Past it the commit is a few
+    // renames, and the request side rolls back a committed restore it no
+    // longer wants.
+    if let Err(error) = control.check() {
+        return Err(failed_restore_with_rollback(error, &mut transaction, false).await);
     }
     if components.contains(&BackupComponent::Database) {
         if let Some(database) = database {
@@ -2267,6 +2603,17 @@ async fn validate_directory_tree_without_symlinks(path: &Path) -> Result<()> {
 
 /// Copy a directory tree without following symlinks.
 async fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
+    copy_dir_recursive_with_control(src, dst, None).await
+}
+
+async fn copy_dir_recursive_with_control(
+    src: &Path,
+    dst: &Path,
+    control: Option<&RestoreControl>,
+) -> Result<()> {
+    if let Some(control) = control {
+        control.check()?;
+    }
     let source_metadata = tokio::fs::symlink_metadata(src)
         .await
         .with_context(|| format!("Failed to inspect source directory {}", src.display()))?;
@@ -2292,9 +2639,9 @@ async fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
             ));
         }
         if metadata.file_type().is_dir() {
-            Box::pin(copy_dir_recursive(&path, &dest_path)).await?;
+            Box::pin(copy_dir_recursive_with_control(&path, &dest_path, control)).await?;
         } else if metadata.file_type().is_file() {
-            copy_regular_file_without_links(&path, &dest_path).await?;
+            copy_regular_file_with_control(&path, &dest_path, control).await?;
         } else {
             return Err(anyhow::anyhow!(
                 "Refusing to copy unsupported directory entry: {}",
@@ -2306,8 +2653,17 @@ async fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
 }
 
 async fn copy_regular_file_without_links(src: &Path, dst: &Path) -> Result<u64> {
+    copy_regular_file_with_control(src, dst, None).await
+}
+
+async fn copy_regular_file_with_control(
+    src: &Path,
+    dst: &Path,
+    control: Option<&RestoreControl>,
+) -> Result<u64> {
     let src = src.to_path_buf();
     let dst = dst.to_path_buf();
+    let control = control.cloned();
     tokio::task::spawn_blocking(move || {
         let metadata = std::fs::symlink_metadata(&src)
             .with_context(|| format!("Failed to inspect source file {}", src.display()))?;
@@ -2319,7 +2675,10 @@ async fn copy_regular_file_without_links(src: &Path, dst: &Path) -> Result<u64> 
         }
         let mut copied = 0;
         crate::safe_fs::atomic_replace_with(&dst, |destination| {
-            let mut source = crate::safe_fs::open_regular_file_without_links(&src)?;
+            let mut source = ProgressReader {
+                inner: crate::safe_fs::open_regular_file_without_links(&src)?,
+                control: control.as_ref(),
+            };
             copied = std::io::copy(&mut source, destination)
                 .with_context(|| format!("Failed to copy source file {}", src.display()))?;
             Ok(())
@@ -3002,12 +3361,15 @@ mod tests {
                 &[BackupComponent::Settings],
                 "test-transaction",
             );
-            stage_restore_units(&units).await.expect("stage restore");
+            stage_restore_units(&units, &RestoreControl::default())
+                .await
+                .expect("stage restore");
             write_settings(&units[0].staged_path, "light");
 
-            let error = validate_staged_restore_inventory(&units, &expected)
-                .await
-                .expect_err("changed staged bytes must be rejected");
+            let error =
+                validate_staged_restore_inventory(&units, &expected, &RestoreControl::default())
+                    .await
+                    .expect_err("changed staged bytes must be rejected");
             assert!(error.to_string().contains("inventory"));
 
             cleanup_restore_artifacts(&units).await;
@@ -4126,7 +4488,7 @@ mod tests {
                 &transaction_id,
             );
 
-            stage_restore_units(&units)
+            stage_restore_units(&units, &RestoreControl::default())
                 .await
                 .expect("stage restore units");
 
@@ -4407,6 +4769,433 @@ mod tests {
                 let reader = hound::WavReader::open(&resolved.primary).unwrap();
                 assert_eq!(reader.spec().sample_rate,16_000); assert_eq!(reader.duration(),32_000);
             }
+        });
+    }
+
+    struct RestoreFixture {
+        root: PathBuf,
+        manager: BackupManager,
+        backup_id: String,
+        target_data: PathBuf,
+        target_settings: PathBuf,
+    }
+
+    impl Drop for RestoreFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    const FIXTURE_RECORDINGS: usize = 48;
+
+    /// A full backup with enough recordings that staging takes many copy
+    /// steps, restored over a live library whose bytes are known.
+    async fn full_restore_fixture(name: &str) -> RestoreFixture {
+        let root = unique_test_dir(name);
+        let source_data = root.join("source-data");
+        let target_data = root.join("target-data");
+        let source_settings = root.join("source-config/settings.json");
+        let target_settings = root.join("target-config/settings.json");
+        let snapshot = root.join("snapshot.db");
+        fs::create_dir_all(source_data.join("recordings")).unwrap();
+        for index in 0..FIXTURE_RECORDINGS {
+            fs::write(
+                source_data.join(format!("recordings/new-{index}.wav")),
+                vec![index as u8; 64 * 1024],
+            )
+            .unwrap();
+        }
+        write_settings(&source_settings, "dark");
+        drop(crate::db::Database::open_at_path(&snapshot, None).unwrap());
+        let manager = manager_for(root.join("backups"), 7);
+        let info = manager
+            .create_backup_with_sources(
+                &source_data,
+                &source_settings,
+                BackupType::Full,
+                Some(&snapshot),
+            )
+            .await
+            .unwrap();
+
+        fs::create_dir_all(target_data.join("recordings")).unwrap();
+        fs::write(target_data.join("recordings/old.wav"), "old audio").unwrap();
+        drop(crate::db::Database::open_at_path(&target_data.join("plainsong.db"), None).unwrap());
+        write_settings(&target_settings, "light");
+        RestoreFixture {
+            root,
+            manager,
+            backup_id: info.id,
+            target_data,
+            target_settings,
+        }
+    }
+
+    fn assert_original_library(fixture: &RestoreFixture) {
+        assert_eq!(
+            directory_entry_names(&fixture.target_data.join("recordings")),
+            vec!["old.wav".to_string()]
+        );
+        assert_eq!(
+            fs::read_to_string(fixture.target_data.join("recordings/old.wav")).unwrap(),
+            "old audio"
+        );
+        crate::db::validate_plaintext_database_file(&fixture.target_data.join("plainsong.db"))
+            .unwrap();
+        let settings: crate::settings::Settings =
+            serde_json::from_str(&fs::read_to_string(&fixture.target_settings).unwrap()).unwrap();
+        assert_eq!(settings.theme, "light");
+    }
+
+    fn restore_artifacts(fixture: &RestoreFixture) -> Vec<String> {
+        let mut names: Vec<String> = directory_entry_names(&fixture.target_data)
+            .into_iter()
+            .chain(directory_entry_names(
+                fixture.target_settings.parent().unwrap(),
+            ))
+            .filter(|name| name.contains(".restore-"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    // Characterizes what a dropped restore future (the old IPC deadline abort)
+    // leaves behind: the live library is untouched, but the journal stays in
+    // its staging phase, so no other restore can begin until startup recovery
+    // runs. The request side must therefore never drop a restore mid-flight.
+    #[test]
+    fn dropping_a_restore_mid_copy_keeps_the_library_but_blocks_restores_until_recovery() {
+        Runtime::new().unwrap().block_on(async {
+            let fixture = full_restore_fixture("restore-dropped-mid-copy").await;
+            {
+                let restore = fixture.manager.restore_backup_to_targets(
+                    &fixture.backup_id,
+                    &fixture.target_data,
+                    &fixture.target_settings,
+                );
+                tokio::pin!(restore);
+                loop {
+                    assert!(
+                        futures_util::poll!(&mut restore).is_pending(),
+                        "restore finished before it could be interrupted"
+                    );
+                    if restore_artifacts(&fixture)
+                        .iter()
+                        .any(|name| name.starts_with(".recordings.restore-stage."))
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                }
+            }
+            // A copy already handed to a blocking thread may still finish.
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+            assert_original_library(&fixture);
+            assert!(fixture
+                .target_data
+                .join(".restore-transaction.json")
+                .exists());
+            let blocked = fixture
+                .manager
+                .restore_backup_to_targets(
+                    &fixture.backup_id,
+                    &fixture.target_data,
+                    &fixture.target_settings,
+                )
+                .await
+                .unwrap_err();
+            assert!(
+                format!("{blocked:#}").contains("needs recovery"),
+                "{blocked:#}"
+            );
+
+            drop(
+                crate::restore_journal::recover_at_startup(
+                    &fixture.target_data,
+                    &fixture.target_settings,
+                )
+                .unwrap(),
+            );
+            assert_original_library(&fixture);
+            assert!(restore_artifacts(&fixture).is_empty());
+        });
+    }
+
+    #[test]
+    fn cancelling_a_restore_mid_copy_rolls_back_and_the_next_restore_works() {
+        Runtime::new().unwrap().block_on(async {
+            let fixture = full_restore_fixture("restore-cancelled-mid-copy").await;
+            // Cancel once the backup has been verified and part of the
+            // recordings have been staged.
+            let total: u64 = walkdir::WalkDir::new(
+                fixture
+                    .manager
+                    .config()
+                    .backup_dir
+                    .as_ref()
+                    .unwrap()
+                    .join(&fixture.backup_id),
+            )
+            .into_iter()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.file_type().is_file() && entry.file_name() != "manifest.json")
+            .map(|entry| entry.metadata().unwrap().len())
+            .sum();
+            let control = RestoreControl::cancel_after_bytes(total + total / 3);
+            let error = fixture
+                .manager
+                .restore_backup_to_targets_with_control(
+                    &fixture.backup_id,
+                    &fixture.target_data,
+                    &fixture.target_settings,
+                    &control,
+                )
+                .await
+                .unwrap_err();
+            assert!(control.is_cancelled());
+            assert!(
+                control.copied_bytes() > total,
+                "cancelled before staging began"
+            );
+            assert!(format!("{error:#}").contains("cancelled"), "{error:#}");
+            assert!(!restore_error_requires_recovery(&error));
+
+            assert_original_library(&fixture);
+            assert!(
+                restore_artifacts(&fixture).is_empty(),
+                "{:?}",
+                restore_artifacts(&fixture)
+            );
+            assert!(!fixture
+                .target_data
+                .join(".restore-transaction.json")
+                .exists());
+
+            fixture
+                .manager
+                .restore_backup_to_targets(
+                    &fixture.backup_id,
+                    &fixture.target_data,
+                    &fixture.target_settings,
+                )
+                .await
+                .expect("a restore right after a cancelled one")
+                .accept()
+                .await
+                .unwrap();
+            assert_eq!(
+                directory_entry_names(&fixture.target_data.join("recordings")).len(),
+                FIXTURE_RECORDINGS
+            );
+        });
+    }
+
+    #[test]
+    fn cancelling_during_verification_changes_nothing() {
+        Runtime::new().unwrap().block_on(async {
+            let fixture = full_restore_fixture("restore-cancelled-verifying").await;
+            let control = RestoreControl::cancel_after_bytes(1);
+            let error = fixture
+                .manager
+                .restore_backup_to_targets_with_control(
+                    &fixture.backup_id,
+                    &fixture.target_data,
+                    &fixture.target_settings,
+                    &control,
+                )
+                .await
+                .unwrap_err();
+            assert!(format!("{error:#}").contains("cancelled"), "{error:#}");
+            assert_original_library(&fixture);
+            assert!(restore_artifacts(&fixture).is_empty());
+            assert!(!fixture
+                .target_data
+                .join(".restore-transaction.json")
+                .exists());
+        });
+    }
+
+    #[test]
+    fn an_abandoned_restore_request_still_finishes_and_sees_the_cancel() {
+        Runtime::new().unwrap().block_on(async {
+            let control = RestoreControl::default();
+            let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+            let (finished_tx, finished_rx) = tokio::sync::oneshot::channel();
+            let watched = control.clone();
+            let request = tokio::spawn(run_restore_detached(control.clone(), async move {
+                let _ = started_tx.send(());
+                while !watched.is_cancelled() {
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                }
+                let _ = finished_tx.send("rolled back");
+                Ok::<_, String>(())
+            }));
+            started_rx.await.unwrap();
+            request.abort();
+            assert!(request.await.unwrap_err().is_cancelled());
+            assert_eq!(finished_rx.await.unwrap(), "rolled back");
+            assert!(control.is_cancelled());
+        });
+    }
+
+    #[test]
+    fn a_completed_restore_request_returns_the_restore_result() {
+        Runtime::new().unwrap().block_on(async {
+            let control = RestoreControl::default();
+            let result = run_restore_detached(control.clone(), async { Ok::<_, String>(7) }).await;
+            assert_eq!(result, Ok(7));
+        });
+    }
+
+    #[test]
+    fn partial_generation_names_match_only_what_backup_creation_writes() {
+        for name in [
+            ".backup_20261208_101500_0a1b2c3d.partial-89904435",
+            ".incremental_20261208_101500_0a1b2c3d.partial-89904435",
+            ".settings_20261208_101500_0a1b2c3d.partial-89904435",
+        ] {
+            assert!(is_partial_generation_name(name), "{name}");
+        }
+        for name in [
+            "backup_20261208_101500_0a1b2c3d",
+            ".backup_20261208_101500_0a1b2c3d",
+            "backup_20261208_101500_0a1b2c3d.partial-89904435",
+            ".backup_20261208_101500_0a1b2c3d.partial-8990443",
+            ".backup_20261208_101500_0A1B2C3D.partial-89904435",
+            ".photos_20261208_101500_0a1b2c3d.partial-89904435",
+            ".backup_2026128_101500_0a1b2c3d.partial-89904435",
+            ".backup_20261208_101500_0a1b2c3d_x.partial-89904435",
+            ".backup_20261208_101500_0a1b2c3d.partial-89904435/..",
+            ".backup_x.partial-zz",
+        ] {
+            assert!(!is_partial_generation_name(name), "{name}");
+        }
+    }
+
+    fn partial_generations(backup_dir: &Path) -> Vec<String> {
+        directory_entry_names(backup_dir)
+            .into_iter()
+            .filter(|name| name.contains(".partial-"))
+            .collect()
+    }
+
+    #[test]
+    fn dropping_a_backup_mid_copy_leaves_no_partial_generation() {
+        Runtime::new().unwrap().block_on(async {
+            let root = unique_test_dir("backup-dropped-mid-copy");
+            let data = root.join("data");
+            let settings = root.join("config/settings.json");
+            let snapshot = root.join("snapshot.db");
+            let backup_dir = root.join("backups");
+            fs::create_dir_all(data.join("recordings")).unwrap();
+            for index in 0..FIXTURE_RECORDINGS {
+                fs::write(
+                    data.join(format!("recordings/meeting-{index}.wav")),
+                    vec![index as u8; 64 * 1024],
+                )
+                .unwrap();
+            }
+            write_settings(&settings, "dark");
+            drop(crate::db::Database::open_at_path(&snapshot, None).unwrap());
+            let manager = manager_for(backup_dir.clone(), 7);
+            {
+                let backup = manager.create_backup_with_sources(
+                    &data,
+                    &settings,
+                    BackupType::Full,
+                    Some(&snapshot),
+                );
+                tokio::pin!(backup);
+                loop {
+                    assert!(
+                        futures_util::poll!(&mut backup).is_pending(),
+                        "backup finished before it could be interrupted"
+                    );
+                    let copying = partial_generations(&backup_dir)
+                        .iter()
+                        .any(|name| backup_dir.join(name).join("recordings").is_dir());
+                    if copying {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+            assert_eq!(partial_generations(&backup_dir), Vec::<String>::new());
+            assert!(manager.list_backups().await.unwrap().is_empty());
+            assert!(
+                snapshot.is_file(),
+                "the caller's snapshot is the caller's to remove"
+            );
+            let _ = fs::remove_dir_all(&root);
+        });
+    }
+
+    #[test]
+    fn next_backup_sweeps_only_abandoned_partials_it_created() {
+        Runtime::new().unwrap().block_on(async {
+            let root = unique_test_dir("backup-partial-sweep");
+            let data = root.join("data");
+            let settings = root.join("config/settings.json");
+            let backup_dir = root.join("backups");
+            let outside = root.join("outside");
+            fs::create_dir_all(&data).unwrap();
+            fs::create_dir_all(&outside).unwrap();
+            fs::write(outside.join("keep.txt"), "not ours").unwrap();
+            write_settings(&settings, "dark");
+            let manager = manager_for(backup_dir.clone(), 7);
+            let finished = manager
+                .create_backup_with_sources(&data, &settings, BackupType::Settings, None)
+                .await
+                .unwrap();
+
+            let abandoned = backup_dir.join(".backup_20260101_000000_deadbeef.partial-0badf00d");
+            fs::create_dir_all(abandoned.join("recordings")).unwrap();
+            fs::write(abandoned.join("recordings/a.wav"), "partial audio").unwrap();
+            let in_use = backup_dir.join(".settings_20260101_000001_deadbeef.partial-11111111");
+            fs::create_dir_all(&in_use).unwrap();
+            let in_use_lock = fs::File::open(&in_use).unwrap();
+            in_use_lock.try_lock().unwrap();
+            let lookalike = backup_dir.join(".backup_x.partial-zz");
+            fs::create_dir_all(&lookalike).unwrap();
+            let linked = backup_dir.join(".backup_20260101_000002_deadbeef.partial-22222222");
+            std::os::unix::fs::symlink(&outside, &linked).unwrap();
+            let plain_file = backup_dir.join(".backup_20260101_000003_deadbeef.partial-33333333");
+            fs::write(&plain_file, "a file, not a generation").unwrap();
+            let user_folder = backup_dir.join("my notes");
+            fs::create_dir_all(&user_folder).unwrap();
+
+            manager
+                .create_backup_with_sources(&data, &settings, BackupType::Settings, None)
+                .await
+                .unwrap();
+
+            assert!(!abandoned.exists(), "abandoned partial was not swept");
+            assert!(
+                in_use.is_dir(),
+                "a partial another backup holds was removed"
+            );
+            assert!(lookalike.is_dir());
+            assert!(fs::symlink_metadata(&linked)
+                .unwrap()
+                .file_type()
+                .is_symlink());
+            assert_eq!(
+                fs::read_to_string(outside.join("keep.txt")).unwrap(),
+                "not ours"
+            );
+            assert!(plain_file.is_file());
+            assert!(user_folder.is_dir());
+            assert!(manager
+                .list_backups()
+                .await
+                .unwrap()
+                .iter()
+                .any(|backup| backup.id == finished.id));
+            drop(in_use_lock);
+            let _ = fs::remove_dir_all(&root);
         });
     }
 }

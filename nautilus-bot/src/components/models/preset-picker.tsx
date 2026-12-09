@@ -73,7 +73,7 @@ export function PresetPicker({
               onClick={() => onApply(preset)}
               className={cn(
                 "flex h-full flex-col gap-2 rounded-md border p-4 text-left transition-smooth",
-                "focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                "focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring",
                 selected
                   ? "border-gold/40 bg-gold/10"
                   : "border-border/60 bg-background hover:border-border",

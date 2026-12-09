@@ -167,6 +167,22 @@ describe("update components", () => {
     openSpy.mockRestore();
   });
 
+  it("shows the beta channel as on when the build pins it, whatever is saved", async () => {
+    updates.getUpdateChannel.mockResolvedValue("stable");
+    updates.getUpdateStatus.mockResolvedValue({ status: "unknown", pinnedChannel: "beta" });
+
+    render(<BetaChannelToggle />);
+
+    const betaSwitch = await screen.findByRole("switch", { name: "Beta updates" });
+    await waitFor(() => expect(betaSwitch).toBeChecked());
+    expect(betaSwitch).toBeDisabled();
+    expect(betaSwitch).toHaveAccessibleDescription(
+      /This beta build always checks the beta feed, so this stays on until you install a release version\./,
+    );
+    fireEvent.click(betaSwitch);
+    expect(updates.setUpdateChannel).not.toHaveBeenCalled();
+  });
+
   it("lets anyone enable the beta channel", async () => {
     render(<BetaChannelToggle />);
 

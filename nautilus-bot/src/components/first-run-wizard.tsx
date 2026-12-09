@@ -1,6 +1,7 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { scrollBehavior } from "@/lib/scroll-behavior";
 import { userFacingErrorMessage } from "@/lib/user-facing-error";
 import { isDictationMemoryAdmissionRefusal, sanitizeUserFacingDictationMessage } from "@/lib/dictation-ui-message";
 import { Radio } from "@base-ui/react/radio";
@@ -76,6 +77,7 @@ import {
 import {
   defaultDictationShortcut,
   formatShortcutForDisplay,
+  formatShortcutFromKeyboardEvent,
   normalizeShortcut,
 } from "@/lib/shortcuts";
 import {
@@ -475,30 +477,6 @@ export function dictationShortcutConflictMessage(
   return `${toggleDictation} conflicts with ${owner}. Choose a different dictation shortcut.`;
 }
 
-function formatShortcutFromKeyboardEvent(event: KeyboardEvent<HTMLInputElement>) {
-  const parts: string[] = [];
-  if (event.metaKey) parts.push("Cmd");
-  if (event.ctrlKey) parts.push("Ctrl");
-  if (event.altKey) parts.push("Alt");
-  if (event.shiftKey) parts.push("Shift");
-
-  const key = event.key;
-  if (["Meta", "Control", "Alt", "Shift"].includes(key) || parts.length === 0) {
-    return null;
-  }
-
-  let mainKey = "";
-  if (key === " ") {
-    mainKey = "Space";
-  } else if (key.length === 1) {
-    mainKey = key.toUpperCase();
-  } else {
-    const normalized = key.startsWith("Arrow") ? key.replace("Arrow", "") : key;
-    mainKey = normalized.charAt(0).toUpperCase() + normalized.slice(1);
-  }
-  return [...parts, mainKey].join("+");
-}
-
 /**
  * The meeting model, named the way the model pickers name it: the plain model
  * name for a model on this Mac, and the service beside it for a cloud one.
@@ -693,6 +671,10 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
   // step they actually saw (Ready can be reached straight from the shortcut
   // step when meetings are skipped).
   const [stepHistory, setStepHistory] = useState<Step[]>([]);
+  // A download can outlive the step that started it, so the code that resumes
+  // after one reads where the reader is now.
+  const currentStepRef = useRef(step);
+  currentStepRef.current = step;
   const goToStep = (next: Step) => {
     setStepHistory((history) => [...history, step]);
     setStep(next);
@@ -863,13 +845,13 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
     [availableRouteIds, configuredMeeting],
   );
   const [downloadPercent, setDownloadPercent] = useState<number | null>(null);
-  const downloadingProviderTypeRef = useRef<AsrProviderType | null>(null);
+  const downloadingModelRef = useRef<string | null>(null);
   const [meetingModelState, setMeetingModelState] = useState<
     "idle" | "downloading" | "done" | "error"
   >("idle");
   const [meetingModelError, setMeetingModelError] = useState<string | null>(null);
   const [meetingDownloadPercent, setMeetingDownloadPercent] = useState<number | null>(null);
-  const meetingDownloadingProviderTypeRef = useRef<AsrProviderType | null>(null);
+  const meetingDownloadingModelRef = useRef<string | null>(null);
   const modelInteractionStartedRef = useRef(false);
   const modelSelectionChangedRef = useRef(false);
   // Captures whatever dictation route was already persisted at mount, so
@@ -1270,7 +1252,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
     if (!card) {
       return;
     }
-    card.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    card.scrollIntoView({ block: "nearest", behavior: scrollBehavior() });
     card.focus();
   }, []);
 
@@ -1574,18 +1556,19 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
     }
   }, []);
 
-  // The sidecar reports real download progress as ["providerType", percent]
-  // (see download_asr_models in rust-sidecar/src/lib.rs); wire it up instead
+  // The sidecar reports real download progress as [providerType, percent,
+  // modelId] (see download_asr_models in dispatch.rs); wire it up instead
   // of showing only an indeterminate spinner for the whole download.
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let cancelled = false;
-    void listen<[AsrProviderType, number]>("asr-download-progress", (event) => {
-      const [providerType, percent] = event.payload;
-      if (providerType === downloadingProviderTypeRef.current) {
+    void listen<[AsrProviderType, number, string]>("asr-download-progress", (event) => {
+      const [providerType, percent, modelId] = event.payload;
+      const key = `${providerType}:${modelId}`;
+      if (key === downloadingModelRef.current) {
         setDownloadPercent(percent);
       }
-      if (providerType === meetingDownloadingProviderTypeRef.current) {
+      if (key === meetingDownloadingModelRef.current) {
         setMeetingDownloadPercent(percent);
       }
     }).then((fn) => {
@@ -1659,6 +1642,9 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
       setScratchError(null);
       setScratchMemoryRefused(false);
     }).then(retain);
+    void listen<{ nativeShortcutAvailable: boolean }>("dictation-shortcut-capability-changed", ({ payload }) => {
+      if (!disposed) setHoldToTalkAvailable(payload.nativeShortcutAvailable);
+    }).then(retain).catch(() => {});
     return () => {
       disposed = true;
       scratchSessionRef.current = null;
@@ -1680,7 +1666,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
     setModelState("downloading");
     setModelError(null);
     setDownloadPercent(0);
-    downloadingProviderTypeRef.current = providerType;
+    downloadingModelRef.current = `${providerType}:${id}`;
     try {
       // Decided before the download, from what the step showed: "One
       // download covers dictation and meetings" is what the reader agreed to.
@@ -1726,7 +1712,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
       setModelError(describeModelDownloadError(error));
       return false;
     } finally {
-      downloadingProviderTypeRef.current = null;
+      downloadingModelRef.current = null;
     }
   }, [meetingsFollowDictation, modelSelectionHydration, routeSummaryFor]);
 
@@ -1743,7 +1729,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
     setPairedMeetingError(null);
     if (needsDownload) {
       setMeetingDownloadPercent(0);
-      meetingDownloadingProviderTypeRef.current = providerType;
+      meetingDownloadingModelRef.current = `${providerType}:${modelId}`;
     }
     try {
       if (needsDownload) {
@@ -1765,7 +1751,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
       setPairedMeetingError(describeModelDownloadError(error));
       return false;
     } finally {
-      meetingDownloadingProviderTypeRef.current = null;
+      meetingDownloadingModelRef.current = null;
     }
   }, [availableRouteIds]);
 
@@ -1969,7 +1955,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
         return true;
       }
 
-      meetingDownloadingProviderTypeRef.current = route.providerType;
+      meetingDownloadingModelRef.current = `${route.providerType}:${route.modelId}`;
       await downloadAsrModels(route.providerType, route.modelId);
       if (!mountedRef.current) {
         return false;
@@ -1995,7 +1981,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
       setMeetingModelError(describeModelDownloadError(error));
       return false;
     } finally {
-      meetingDownloadingProviderTypeRef.current = null;
+      meetingDownloadingModelRef.current = null;
     }
   }, [applyRecommendedMeetingRoute, meetingTarget, refreshMeetingSetup]);
 
@@ -2186,6 +2172,9 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
           return;
         }
       }
+      if (currentStepRef.current !== step) {
+        return;
+      }
       if (memoryRefusedRouteId !== null) {
         setMemoryRefusedRouteId(null);
         goToStep("try-dictation");
@@ -2223,7 +2212,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
       setMeetingsSkipped(false);
       if (meetingTargetReady === false) {
         const fixed = await startMeetingModelDownload();
-        if (!fixed) {
+        if (!fixed || currentStepRef.current !== step) {
           return;
         }
       }
@@ -2232,7 +2221,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
       // why; the next press continues without speaker labels.
       if (speakerModelNeeded && speakerModelState !== "error") {
         const fetched = await startSpeakerModelDownload();
-        if (!fetched) {
+        if (!fetched || currentStepRef.current !== step) {
           return;
         }
       }
@@ -2274,9 +2263,8 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
 
   const previousStep = stepHistory.length > 0 ? stepHistory[stepHistory.length - 1] : null;
   // Back waits for anything this step is in the middle of: a practice
-  // dictation, a save, or a download this step started and shows. A speech
-  // model download that began earlier keeps running and is shown again on
-  // the model step.
+  // dictation, a save, or a download this step started and shows. A download
+  // that began on an earlier step keeps running and is shown again there.
   const backDisabled =
     saveBusy ||
     permissionRequestBusy ||
@@ -2284,10 +2272,10 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
     scratchState === "starting" ||
     scratchState === "listening" ||
     scratchState === "transcribing" ||
-    pairedMeetingState === "downloading" ||
-    meetingModelState === "downloading" ||
-    speakerModelState === "downloading" ||
-    (step === "dictation-model" && modelState === "downloading");
+    (step === "meeting-setup" &&
+      (meetingModelState === "downloading" || speakerModelState === "downloading")) ||
+    (step === "dictation-model" &&
+      (modelState === "downloading" || pairedMeetingState === "downloading"));
   const goBack = () => {
     if (previousStep === null || backDisabled) {
       return;
@@ -2298,8 +2286,12 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
     setStep(previousStep);
   };
 
+  const speechStepDownloading =
+    modelState === "downloading" || pairedMeetingState === "downloading";
   const skipModelDownload = () => {
-    setModelSkipped(true);
+    if (!speechStepDownloading) {
+      setModelSkipped(true);
+    }
     const nextIndex = steps.indexOf(step) + 1;
     if (nextIndex < steps.length) {
       goToStep(steps[nextIndex]);
@@ -2544,6 +2536,10 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
                 onOpenAccessibilitySettings={() =>
                   void openAccessibilitySettingsFromWizard()
                 }
+                onRequestPermissions={() => void requestPermissionsNow()}
+                permissionRequestBusy={permissionRequestBusy}
+                permissionRequestError={permissionRequestError}
+                permissionRequestStatus={permissionRequestStatus}
                 displayShortcut={displayShortcut}
                 onShortcutChange={setShortcutValue}
                 modeChoice={hotkeyModeChoice}
@@ -2719,6 +2715,11 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
                 modeChoice={hotkeyModeChoice}
                 nativeShortcutAvailable={holdToTalkAvailable === true}
                 saveError={saveError}
+                modelName={selectedRoute?.label ?? "Speech model"}
+                modelState={modelState}
+                modelPercent={downloadPercent}
+                modelError={modelError}
+                onRetryModel={() => void startModelDownload(selectedRouteId)}
               />
             ) : null}
 
@@ -2856,14 +2857,13 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
               // The last step has nothing left to skip, and meeting setup has
               // its own "Skip meetings" beside the main button.
               step === "ready" || step === "meeting-setup" ? null : step === "dictation-model" &&
-                modelState !== "done" ? (
+                (modelState !== "done" || speechStepDownloading) ? (
                 <Button
                   variant="ghost"
                   onClick={skipModelDownload}
                   className="text-muted-foreground"
-                  disabled={modelState === "downloading" || pairedMeetingState === "downloading"}
                 >
-                  Skip model download
+                  {speechStepDownloading ? "Continue while it downloads" : "Skip model download"}
                 </Button>
               ) : (
                 <Button
@@ -2894,11 +2894,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
               <Button
                 variant="outline"
                 onClick={() => skipMeetingSetup()}
-                disabled={
-                  meetingModelState === "downloading" ||
-                  speakerModelState === "downloading" ||
-                  saveBusy
-                }
+                disabled={saveBusy}
               >
                 Skip meetings
               </Button>
@@ -2934,13 +2930,10 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
                 (step === "dictation-model" && (modelSelectionHydration !== "ready" || selectedRoute === null)) ||
                 (step === "meeting-setup" &&
                   (meetingModelState === "downloading" || speakerModelState === "downloading")) ||
-                // Only block Continue for a download in progress while the
-                // user is still on a model surface they have to wait on. Ready
-                // never blocks: it is the last step and has no Skip, so a slow
-                // or failed download would otherwise hold the reader in the
-                // modal. The download carries on, and Dictation retries it.
-                (modelState === "downloading" &&
-                  (step === "dictation-model" || step === "try-dictation")) ||
+                // A download only holds Continue on the model step, which has
+                // its own way past it. Nowhere else: the reader is not made
+                // to sit in the modal while a large file arrives.
+                (modelState === "downloading" && step === "dictation-model") ||
                 (step === "dictation-model" && pairedMeetingState === "downloading") ||
                 meetingSetupLoading
               }
@@ -3025,12 +3018,9 @@ function TryDictationStep({
     if (scratchState !== "complete") {
       return;
     }
-    const reduceMotion =
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     resultRef.current?.scrollIntoView?.({
       block: "nearest",
-      behavior: reduceMotion ? "auto" : "smooth",
+      behavior: scrollBehavior(),
     });
   }, [scratchState]);
   useEffect(() => {
@@ -3330,7 +3320,7 @@ function HotkeyModeChoice({
             // the same height with its text on the same top line.
             className={`flex h-full flex-col items-start justify-start gap-0.5 rounded-lg border-2 p-3 text-left transition-colors motion-reduce:transition-none ${
               mode === option
-                ? "border-primary bg-primary/5"
+                ? "border-ring bg-primary/5"
                 : "border-border hover:border-primary/40"
             }`}
           >
@@ -3439,6 +3429,10 @@ function UseEverywhereStep({
   permsLoading,
   onRefreshPermissions,
   onOpenAccessibilitySettings,
+  onRequestPermissions,
+  permissionRequestBusy,
+  permissionRequestError,
+  permissionRequestStatus,
   displayShortcut,
   nativeShortcutAvailable,
   onShortcutChange,
@@ -3453,6 +3447,10 @@ function UseEverywhereStep({
   permsLoading: boolean;
   onRefreshPermissions(): void;
   onOpenAccessibilitySettings(): void;
+  onRequestPermissions(): void;
+  permissionRequestBusy: boolean;
+  permissionRequestError: string | null;
+  permissionRequestStatus: string | null;
   displayShortcut: string;
   nativeShortcutAvailable: boolean;
   onShortcutChange(value: string): void;
@@ -3483,14 +3481,36 @@ function UseEverywhereStep({
             registerRef={() => {}}
           />
         ))}
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={onRefreshPermissions}
-          disabled={permsLoading}
-        >
-          Check again
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {perms?.accessibilityReady === true ? null : (
+            // Asking is what adds Plainsong to the Accessibility list. Opening
+            // System Settings alone can leave nothing there to switch on.
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={onRequestPermissions}
+              disabled={permissionRequestBusy}
+            >
+              Ask macOS for Accessibility
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={onRefreshPermissions}
+            disabled={permsLoading}
+          >
+            Check again
+          </Button>
+        </div>
+        {permissionRequestStatus || permissionRequestError ? (
+          <p
+            className={`text-sm ${permissionRequestError ? "text-destructive" : "text-muted-foreground"}`}
+            role={permissionRequestError ? "alert" : "status"}
+          >
+            {permissionRequestError ?? permissionRequestStatus}
+          </p>
+        ) : null}
       </div>
 
       <div className="space-y-4 border-t border-border pt-5">
@@ -3637,7 +3657,7 @@ function ReadyStep({
   const meetingsRow = meetingsSkipped
     ? {
         label: "Meetings",
-        detail: "Not set up, as you chose. Set them up any time from More > Setup in the sidebar.",
+        detail: "Not set up, as you chose. Set them up any time with Finish setup on Home.",
         tone: "neutral" as const,
       }
     : {
@@ -3645,8 +3665,8 @@ function ReadyStep({
         detail: fullMeetingCaptureReady
           ? "Records both you and the other people on the call."
           : meetingReady
-            ? "Records your microphone. Set up meeting audio later from More > Setup in the sidebar to record the other people too."
-            : "Needs the meeting model. You can download it later from More > Setup in the sidebar.",
+            ? "Records your microphone. To record the other people too, set up meeting audio later with Finish setup on Home."
+            : "Needs the meeting model. You can download it later with Finish setup on Home.",
         tone: meetingReady ? ("ready" as const) : ("attention" as const),
       };
   const modeSummary =
@@ -3955,7 +3975,7 @@ function PermRow({
       className="flex items-start justify-between gap-3 rounded-lg border border-border p-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <div className="flex min-w-0 items-start gap-2.5">
-        <span className="rubric-muted mt-0.5 shrink-0 text-[0.65rem]" aria-hidden="true">
+        <span className="rubric-muted mt-0.5 shrink-0 text-xs" aria-hidden="true">
           {order}
         </span>
         <span className="mt-0.5 shrink-0 text-muted-foreground">{icon}</span>
@@ -4010,7 +4030,7 @@ function PermRow({
             variant="outline"
             size="sm"
             onClick={onFix}
-            className="h-7 text-xs"
+            className="h-7 text-[13px]"
             // Two rows send the reader to the same Accessibility list, so the
             // accessible name says which row's button this is.
             aria-label={`Open macOS ${gate.settingsLabel} settings for ${gate.label}`}
@@ -4064,8 +4084,8 @@ function SpeechChoiceSection({
   const others = choices.filter((choice) => !choice.recommended);
   return (
     <div role="group" aria-labelledby={headingId} aria-describedby={`${headingId}-hint`} className="space-y-2">
-      <p className="flex flex-wrap items-baseline gap-x-2 px-1 text-xs">
-        <span id={headingId} className="font-semibold uppercase tracking-wide text-card-foreground/80">
+      <p className="flex flex-wrap items-baseline gap-x-2 px-1 text-[13px]">
+        <span id={headingId} className="font-semibold uppercase tracking-wide text-card-foreground/80 dark:text-card-foreground">
           {title}
         </span>
         <span id={`${headingId}-hint`} className="text-muted-foreground">
@@ -4079,7 +4099,7 @@ function SpeechChoiceSection({
           render={<button type="button" />}
           className={`flex w-full items-start justify-between gap-4 rounded-lg border-2 p-3 text-left ${
             selectedRouteId === recommended.route.routeId
-              ? "border-primary bg-primary/5"
+              ? "border-ring bg-primary/5"
               : "border-border hover:border-primary/40"
           }`}
         >
@@ -4121,14 +4141,14 @@ function SpeechChoiceSection({
                 value={choice.route.routeId}
                 nativeButton
                 render={<button type="button" />}
-                className={`flex w-full items-baseline gap-3 px-3 py-2 text-left text-[13px] leading-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 ${
+                className={`flex w-full items-baseline gap-3 px-3 py-2 text-left text-[13px] leading-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
                   selected ? "bg-primary/10" : "hover:bg-muted/40"
                 }`}
               >
                 <span
                   aria-hidden="true"
                   className={`relative top-0.5 h-3 w-3 shrink-0 rounded-full border ${
-                    selected ? "border-primary bg-primary" : "border-muted-foreground/50"
+                    selected ? "border-ring bg-primary" : "border-muted-foreground/50"
                   }`}
                 />
                 <span className="min-w-0 flex-1">
@@ -4172,7 +4192,7 @@ function MeetingPairingRow({ pairing }: { pairing: MeetingPairing }) {
         <select
           id={selectId}
           aria-describedby={sentenceId}
-          className="min-w-0 flex-1 rounded-md border border-border bg-background p-2 text-sm"
+          className="min-w-0 flex-1 rounded-md border bg-background p-2 text-sm"
           value={pairing.value}
           disabled={pairing.state === "downloading"}
           onChange={(event) => pairing.onChange(event.target.value)}
@@ -4304,7 +4324,7 @@ function DictationModelStep({
             render={<button type="button" />}
             className={`flex w-full items-start justify-between gap-4 rounded-lg border-2 p-3 text-left ${
               selectedRouteId === preservedRoute.routeId
-                ? "border-primary bg-primary/5"
+                ? "border-ring bg-primary/5"
                 : "border-border hover:border-primary/40"
             }`}
           >
@@ -4314,7 +4334,7 @@ function DictationModelStep({
                 Already set up and ready on this Mac.
               </span>
             </span>
-            <span className="flex shrink-0 flex-col items-end pt-0.5 text-xs text-muted-foreground">
+            <span className="flex shrink-0 flex-col items-end pt-0.5 text-[13px] text-muted-foreground">
               {preservedRoute.label}
             </span>
           </Radio.Root>
@@ -4428,12 +4448,22 @@ function HotkeyStep({
   onShortcutChange,
   modeChoice,
   saveError,
+  modelName,
+  modelState,
+  modelPercent,
+  modelError,
+  onRetryModel,
 }: {
   displayShortcut: string;
   nativeShortcutAvailable: boolean;
   onShortcutChange(value: string): void;
   modeChoice: ReactNode;
   saveError: string | null;
+  modelName: string;
+  modelState: "idle" | "downloading" | "done" | "error";
+  modelPercent: number | null;
+  modelError: string | null;
+  onRetryModel(): void;
 }) {
   return (
     <div className="space-y-5">
@@ -4450,6 +4480,25 @@ function HotkeyStep({
       />
 
       {modeChoice}
+
+      <ModelDownloadProgress name={modelName} active={modelState === "downloading"} value={modelPercent} className="h-2" />
+      {modelState === "downloading" ? (
+        <p className="text-sm text-muted-foreground">
+          Downloading {modelName}
+          {modelPercent === null ? "" : `: ${Math.round(modelPercent)}%`}. You can
+          finish now; dictation works once the download is done.
+        </p>
+      ) : null}
+      {modelState === "error" && modelError ? (
+        <div className="space-y-2">
+          <p className="text-sm text-destructive" role="alert">
+            The download didn&apos;t finish. {modelError}
+          </p>
+          <Button size="sm" variant="outline" onClick={onRetryModel}>
+            Retry download
+          </Button>
+        </div>
+      ) : null}
 
       {saveError ? (
         <p className="text-sm text-destructive" role="alert">
@@ -4560,7 +4609,7 @@ function AiNotesStep({
             render={<button type="button" />}
             className={`flex w-full items-start justify-between gap-3 rounded-lg border-2 p-3 text-left transition-all ${
               choice === option.id
-                ? "border-primary bg-primary/5"
+                ? "border-ring bg-primary/5"
                 : "border-border hover:border-primary/40"
             }`}
           >
@@ -4907,7 +4956,7 @@ function MeetingSetupStep({
       <p className="max-w-xl text-sm text-muted-foreground">
         Plainsong can also record and transcribe your calls, on this Mac.{" "}
         {MEETING_AUDIO_EXPLAINER} This part is optional: you can skip it now and
-        set it up later from More &gt; Setup in the sidebar.
+        set it up later with Finish setup on Home.
       </p>
 
       <div className="space-y-2">
@@ -4924,7 +4973,7 @@ function MeetingSetupStep({
                 </label>
                 <select
                   id="first-run-meeting-model"
-                  className="min-w-0 flex-1 rounded-md border border-border bg-background p-2 text-sm"
+                  className="min-w-0 flex-1 rounded-md border bg-background p-2 text-sm"
                   value={modelPicker.value}
                   disabled={modelPicker.disabled}
                   onChange={(event) => modelPicker.onChange(event.target.value)}
@@ -5061,7 +5110,7 @@ function MeetingSetupStep({
                 What Plainsong&apos;s own check reported, for troubleshooting.
               </p>
               {details.map((line) => (
-                <p key={line} className="break-words font-mono text-xs text-muted-foreground">
+                <p key={line} className="break-words font-mono text-[13px] text-muted-foreground">
                   {line}
                 </p>
               ))}
@@ -5099,7 +5148,7 @@ function MeetingSetupStep({
             </label>
             <select
               id="first-run-meeting-audio-storage"
-              className="w-full rounded-md border border-border bg-background p-2 text-sm"
+              className="w-full rounded-md border bg-background p-2 text-sm"
               value={meetingAudioStorageMode}
               onChange={(event) =>
                 onMeetingAudioStorageModeChange(event.target.value as "always" | "transcript_only")
@@ -5116,7 +5165,7 @@ function MeetingSetupStep({
             </label>
             <select
               id="first-run-meeting-retention"
-              className="w-full rounded-md border border-border bg-background p-2 text-sm"
+              className="w-full rounded-md border bg-background p-2 text-sm"
               value={meetingRetentionPreset}
               onChange={(event) =>
                 onMeetingRetentionPresetChange(
@@ -5163,7 +5212,7 @@ function MeetingSetupStep({
               </label>
               <select
                 id="first-run-retention-delete-mode"
-                className="w-full rounded-md border border-border bg-background p-2 text-sm"
+                className="w-full rounded-md border bg-background p-2 text-sm"
                 value={meetingRetentionDeleteMode}
                 onChange={(event) =>
                   onMeetingRetentionDeleteModeChange(

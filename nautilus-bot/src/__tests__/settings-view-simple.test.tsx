@@ -299,6 +299,7 @@ vi.mock("@/lib/backend", () => ({
   deleteModelFile: vi.fn(async () => {}),
   isSileroVadModelDownloaded: vi.fn(async () => false),
   downloadSileroVadModel: vi.fn(async () => {}),
+  getRecordings: vi.fn(async () => []),
   migrateToEncryptedStorage: vi.fn(),
   openPermissionSettings: vi.fn(),
   refreshAsrRuntimeProbes: vi.fn(async () => {}),
@@ -461,6 +462,25 @@ describe("SettingsView performance behavior", () => {
     });
     openSection("Shortcuts");
     expect(await screen.findByText("Dictation shortcuts")).toBeInTheDocument();
+  });
+
+  it("says when macOS refused to register a shortcut", async () => {
+    render(<ToastProvider><SettingsView /></ToastProvider>);
+    await screen.findByText("How Plainsong listens, writes, and what it keeps.");
+    await waitFor(() => expect(electronEventListeners.get("shortcut-conflicts-changed")).toBeDefined());
+    openSection("Shortcuts");
+    await screen.findByText("Dictation shortcuts");
+    await act(async () => {
+      electronEventListeners.get("shortcut-conflicts-changed")?.({
+        payload: { conflicts: [{
+          field: "openWindow", label: "Open window", shortcut: "Command+Shift+O",
+          conflictsWith: "another app", conflictsWithField: "openWindow", refused: true,
+        }] },
+      });
+    });
+
+    expect(screen.getByText(/macOS didn't accept this shortcut/)).toBeInTheDocument();
+    expect(screen.queryByText(/Same keys as/)).not.toBeInTheDocument();
   });
 
   it("hides paths and stack traces from security errors", async () => {
@@ -1103,6 +1123,62 @@ describe("SettingsView performance behavior", () => {
     ).toBeInTheDocument();
   });
 
+  const securityStatus = (databaseEncrypted: boolean, encrypted: number, stored: number) => ({
+    vaultInitialized: databaseEncrypted,
+    vaultUnlocked: databaseEncrypted,
+    databaseEncrypted,
+    recordingsEncrypted: stored > 0 && encrypted === stored,
+    recordingsEncryptedCount: encrypted,
+    recordingsStoredCount: stored,
+    llmProvider: "ollama",
+    remoteProcessingEnabled: false,
+    exportRoot: null,
+  });
+
+  it("does not report a vault-encrypted full backup as one it can restore", async () => {
+    const backend = await import("@/lib/backend");
+    vi.mocked(backend.getSecurityStatus).mockResolvedValueOnce(securityStatus(true, 2, 2));
+    vi.mocked(backend.createBackupDefault).mockResolvedValueOnce({
+      id: "backup_20261208_090000", timestamp: "2026-12-08T09:00:00.000Z",
+      sizeBytes: 10, itemsCount: 3, backupType: "full",
+    });
+    render(<ToastProvider><SettingsView /></ToastProvider>);
+    await screen.findByText("How Plainsong listens, writes, and what it keeps.");
+    openSection("Privacy & data");
+    await screen.findAllByText(/2 of 2 encrypted/i);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Back up everything" }));
+
+    expect(await screen.findByText(/this version of Plainsong cannot restore it/i)).toBeInTheDocument();
+  });
+
+  it("warns that an unencrypted full backup is readable once uploaded", async () => {
+    const backend = await import("@/lib/backend");
+    vi.mocked(backend.getSecurityStatus).mockResolvedValueOnce(securityStatus(false, 0, 2));
+    vi.mocked(backend.getBackupConfig).mockResolvedValueOnce({
+      enabled: false, intervalHours: 24, maxBackups: 7, backupDir: null, cloudSync: true,
+      cloudProvider: "icloud", cloudRemoteName: null, cloudFolder: "PlainsongBackups", icloudPath: null,
+    } as unknown as Awaited<ReturnType<typeof backend.getBackupConfig>>);
+    render(<ToastProvider><SettingsView /></ToastProvider>);
+    await screen.findByText("How Plainsong listens, writes, and what it keeps.");
+    openSection("Privacy & data");
+
+    expect(
+      await screen.findByText(/anyone who can open that folder can read its transcripts and play its recordings/i),
+    ).toBeInTheDocument();
+  });
+
+  it("says new recordings are encrypted once the vault is set up", async () => {
+    const backend = await import("@/lib/backend");
+    vi.mocked(backend.getSecurityStatus).mockResolvedValueOnce(securityStatus(true, 2, 2));
+    render(<ToastProvider><SettingsView /></ToastProvider>);
+    await screen.findByText("How Plainsong listens, writes, and what it keeps.");
+    openSection("Privacy & data");
+
+    expect(await screen.findByText(/new recordings are encrypted as they finish/i)).toBeInTheDocument();
+    expect(screen.queryByText(/written unencrypted|migrate again/i)).not.toBeInTheDocument();
+  });
+
   it("keeps the encrypted-recordings counts across an unrelated settings save", async () => {
     const backend = await import("@/lib/backend");
     vi.mocked(backend.getSettings).mockResolvedValue({
@@ -1680,6 +1756,40 @@ describe("SettingsView performance behavior", () => {
       "aria-checked",
       "false",
     );
+  });
+
+  it.each([
+    [
+      "refused",
+      "Anthropic model list error 401 Unauthorized: invalid x-api-key",
+      "Anthropic didn't accept this key.",
+    ],
+    ["unreachable", "Failed to fetch Anthropic models", "couldn't check it with Anthropic"],
+  ])("says when a saved key was %s", async (_case, failure, message) => {
+    const backend = await import("@/lib/backend");
+    vi.mocked(backend.getSettings).mockResolvedValue({
+      ...baseSettings,
+      privacy: {
+        ...baseSettings.privacy,
+        remoteProcessingEnabled: true,
+        meetingsAi: { provider: "anthropic", modelId: null },
+      },
+    } as unknown as Awaited<ReturnType<typeof backend.getSettings>>);
+    vi.mocked(backend.hasProviderSecret).mockResolvedValue(false);
+    vi.mocked(backend.listAnthropicModels).mockRejectedValueOnce(new Error(failure));
+    render(<ToastProvider><SettingsView /></ToastProvider>);
+    await screen.findByText("How Plainsong listens, writes, and what it keeps.");
+    openSection("Search & AI");
+    await screen.findByText(/No key saved for/);
+
+    fireEvent.change(screen.getByPlaceholderText("Paste the key here"), {
+      target: { value: "sk-wrong" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save key" }));
+
+    expect(await screen.findByText(message, { exact: false })).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText(/A key is saved/)).not.toBeInTheDocument();
+    vi.mocked(backend.hasProviderSecret).mockResolvedValue(false);
   });
 
   it("clears the stale 'no stored key' warning as soon as a key is saved for the default analysis provider", async () => {
@@ -2444,6 +2554,34 @@ describe("SettingsView performance behavior", () => {
     expect(screen.getByRole("switch", { name: "Keep running in the menu bar" })).not.toBeChecked();
   });
 
+  it("drops a refused shortcut instead of resending it with every later change", async () => {
+    const backend = await import("@/lib/backend");
+    const initial = await backend.getSettings();
+    vi.mocked(backend.getSettings).mockResolvedValue({
+      ...initial, ui: { ...initial.ui, alwaysOnTop: false },
+    });
+    vi.mocked(settingsSave).mockReset().mockResolvedValue(undefined).mockRejectedValueOnce(
+      new Error("Error invoking remote method 'sidecar:invoke': Error: 'Cmd+Q' is reserved by macOS. Pick a different combination."),
+    );
+    render(<ToastProvider><SettingsView /></ToastProvider>);
+    await screen.findByText("How Plainsong listens, writes, and what it keeps.");
+    fireEvent.click(screen.getByRole("tab", { name: /shortcuts/i }));
+    const field = await screen.findByRole("textbox", { name: "Paste last result shortcut" });
+    const before = (field as HTMLInputElement).value;
+    fireEvent.keyDown(field, { key: "q", code: "KeyQ", metaKey: true });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("reserved by macOS");
+    expect(field).toHaveValue(before);
+    expect(screen.queryByRole("button", { name: "Retry saving" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: /general/i }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Keep the window on top" }));
+    await waitFor(() => expect(settingsSave).toHaveBeenCalledTimes(2));
+    const patches = vi.mocked(backend.patchSettings).mock.calls;
+    expect(patches[patches.length - 1][0].operations.map((operation) => operation.path.join(".")))
+      .toEqual(["ui.alwaysOnTop"]);
+  });
+
   it("persists off after an off-on-off edit while the first write is in flight", async () => {
     const backend = await import("@/lib/backend");
     const initial = await backend.getSettings();
@@ -3065,6 +3203,53 @@ describe("Settings structure", () => {
     expect(retry).toBeEnabled();
     fireEvent.click(retry);
     await waitFor(() => expect(backend.testSystemAudioCapture).toHaveBeenCalled());
+  });
+
+  describe("shorter dictation auto-delete", () => {
+    async function openRetention(overrides: Record<string, unknown> = {}) {
+      const backend = await import("@/lib/backend");
+      const created = new Date(Date.now() - 100 * 3_600_000).toISOString();
+      vi.mocked(backend.getRecordings).mockResolvedValue(
+        [1, 2].map((id) => ({ id: `d${id}`, sourceType: "dictation", status: "completed", createdAt: created })) as never,
+      );
+      vi.mocked(backend.getSettings).mockResolvedValueOnce({
+        ...baseSettings,
+        transcription: { ...baseSettings.transcription, ...overrides },
+      } as unknown as Awaited<ReturnType<typeof backend.getSettings>>);
+      render(<ToastProvider><SettingsView /></ToastProvider>);
+      await screen.findByText("How Plainsong listens, writes, and what it keeps.");
+      openSection("Privacy & data");
+    }
+    const saved = () => patchStore?.transcription.dictationRetentionPreset;
+
+    it("asks first, keeps the setting on cancel and saves on confirm", async () => {
+      await openRetention({ dictationRetentionPreset: "never" });
+      const picker = await screen.findByRole("combobox", { name: "Auto-delete dictations" });
+      await chooseOption(picker, "After 24 hours");
+      const ask = await screen.findByRole("dialog", { name: "Delete 2 dictations older than 24 hours?" });
+      expect(within(ask).getByRole("button", { name: "Cancel" })).toHaveFocus();
+      fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(picker).toHaveTextContent("Never");
+      expect(settingsSave).not.toHaveBeenCalled();
+
+      await chooseOption(picker, "After 24 hours");
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete dictations" }));
+      await waitFor(() => expect(saved()).toBe("24h"));
+    });
+
+    it("does not save custom hours while they are being typed", async () => {
+      await openRetention({ dictationRetentionPreset: "custom", dictationRetentionCustomHours: 500 });
+      const hours = await screen.findByRole("spinbutton", { name: "Custom retention hours" });
+      fireEvent.change(hours, { target: { value: "7" } });
+      fireEvent.change(hours, { target: { value: "72" } });
+      expect(settingsSave).not.toHaveBeenCalled();
+      fireEvent.blur(hours);
+      const ask = await screen.findByRole("dialog", { name: "Delete 2 dictations older than 72 hours?" });
+      fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.getByRole("spinbutton", { name: "Custom retention hours" })).toHaveValue(500));
+      expect(settingsSave).not.toHaveBeenCalled();
+    });
   });
 
 });

@@ -32,7 +32,7 @@ export function DictationChangeReview({
       </summary>
 
       <div className="mt-3 space-y-3">
-        <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap gap-x-4 gap-y-2 text-[13px] text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
             <span aria-hidden="true" className="h-2 w-2 rounded-sm bg-rust/35" />
             <span>{originalLabel}</span>
