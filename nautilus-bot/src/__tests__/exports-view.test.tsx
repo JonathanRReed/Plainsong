@@ -530,4 +530,68 @@ describe("ExportsView", () => {
     expect(await screen.findByText("/tmp/single-export.md")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Export" })).toBeEnabled();
   });
+
+  const targetExists = new Error(
+    "Error invoking remote method 'nautilus:invoke': Error: EXPORT_TARGET_EXISTS: /Users/me/Documents/Plainsong/notes.md",
+  );
+
+  it("asks before replacing an existing file and replaces only after a yes", async () => {
+    render(<ExportsView />);
+    await selectRecording();
+    // The recording menu hands focus back a tick after it closes.
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
+    fireEvent.change(screen.getAllByLabelText("Save to (optional)")[0], {
+      target: { value: "/Users/me/Documents/Plainsong/notes.md" },
+    });
+    exportsMocks.exportRecordingV2.mockRejectedValueOnce(targetExists);
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    const ask = await screen.findByRole("dialog", { name: "Replace notes.md?" });
+    expect(within(ask).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+    expect(exportsMocks.exportRecordingV2).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/EXPORT_TARGET_EXISTS/)).not.toBeInTheDocument();
+
+    exportsMocks.exportRecordingV2.mockRejectedValueOnce(targetExists).mockResolvedValueOnce({
+      format: "markdown", redactionLevel: "basic", preview: false,
+      exportPath: "/Users/me/Documents/Plainsong/notes.md", content: null,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Replace file" }));
+    expect(await screen.findByText(/Export written to:/)).toBeInTheDocument();
+    expect(exportsMocks.exportRecordingV2).toHaveBeenLastCalledWith("rec-1", "markdown", {
+      redactionLevel: "basic",
+      target: "/Users/me/Documents/Plainsong/notes.md",
+      preview: false,
+      replace: true,
+    });
+  });
+
+  it("asks before a template export replaces an existing file", async () => {
+    render(<ExportsView />);
+    await selectRecording();
+    expect(await screen.findByText("Follow-up memo")).toBeInTheDocument();
+    exportsMocks.exportWithTemplate.mockRejectedValueOnce(targetExists).mockResolvedValueOnce({
+      templateId: "template-1", preview: false,
+      exportPath: "/Users/me/Documents/Plainsong/notes.md", content: null,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Export Template" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Replace file" }));
+    await waitFor(() => expect(exportsMocks.exportWithTemplate).toHaveBeenLastCalledWith(
+      "rec-1", "template-1", expect.objectContaining({ replace: true }),
+    ));
+  });
+
+  it.each([
+    "target '/Users/me/Desktop' is outside approved Plainsong roots",
+    "target '/Users/me/Desktop/a.md' is outside approved export folder '/Users/me/Exports'",
+  ])("says how to approve a folder: %s", async (message) => {
+    render(<ExportsView />);
+    await selectRecording();
+    exportsMocks.exportRecordingV2.mockRejectedValueOnce(new Error(message));
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Settings > Privacy & data > Export folder",
+    );
+    expect(screen.queryByText(/outside approved/)).not.toBeInTheDocument();
+  });
 });

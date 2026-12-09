@@ -14,6 +14,18 @@ use regex::Regex;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
+/// A path the reader typed may already hold their own file, so writing over it
+/// takes an explicit yes. Default export names are unique and pass `None`.
+pub fn refuse_unconfirmed_replace(target: Option<&str>, replace: bool) -> Result<()> {
+    if let Some(path) = target {
+        if !replace && std::fs::symlink_metadata(path).is_ok() {
+            anyhow::bail!("EXPORT_TARGET_EXISTS: {path}");
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn export_with_policy(
     recording: &Recording,
     transcript: Option<&crate::models::Transcript>,
@@ -21,6 +33,7 @@ pub fn export_with_policy(
     target: Option<&str>,
     redaction_level: &str,
     preview: bool,
+    replace: bool,
     context: &ExportContext,
 ) -> Result<crate::models::ExportResponse> {
     // Fail loudly on formats this build cannot produce instead of silently
@@ -64,6 +77,7 @@ pub fn export_with_policy(
         });
     }
 
+    refuse_unconfirmed_replace(target, replace)?;
     let export_path = match target {
         Some(path) => std::path::PathBuf::from(path),
         None => export::get_default_export_path(recording, export_format),
@@ -117,12 +131,14 @@ pub fn export(
     transcript: Option<&crate::models::Transcript>,
     format: &str,
     target: Option<&str>,
+    replace: bool,
     context: &ExportContext,
 ) -> Result<String> {
     let export_format = format.parse::<ExportFormat>().map_err(|_| {
         anyhow::anyhow!("Export format '{}' is not supported in this build", format)
     })?;
 
+    refuse_unconfirmed_replace(target, replace)?;
     let export_path = match target {
         Some(path) => PathBuf::from(path),
         None => export::get_default_export_path(recording, export_format),
@@ -560,6 +576,7 @@ mod tests {
                 None,
                 level,
                 true,
+                false,
                 &ExportContext::default(),
             )
             .expect("JSON preview");
@@ -613,6 +630,7 @@ mod tests {
                 "json",
                 Some(destination.to_str().expect("UTF-8 export path")),
                 level,
+                false,
                 false,
                 &ExportContext::default(),
             )
@@ -670,6 +688,7 @@ mod tests {
                 None,
                 level,
                 true,
+                false,
                 &ExportContext::default(),
             )
             .expect("srt preview");
@@ -690,6 +709,42 @@ mod tests {
     }
 
     #[test]
+    fn a_chosen_file_is_not_replaced_unless_the_request_says_so() {
+        let root = crate::test_fs::TempDir::new("export-replace");
+        let destination = root
+            .path()
+            .canonicalize()
+            .expect("canonical root")
+            .join("notes.md");
+        std::fs::write(&destination, "my own notes").expect("seed existing file");
+        let write = |replace| {
+            export_with_policy(
+                &test_recording(),
+                None,
+                "markdown",
+                destination.to_str(),
+                "none",
+                false,
+                replace,
+                &ExportContext::default(),
+            )
+        };
+
+        let error = write(false).expect_err("an existing file needs a yes first");
+        assert!(error.to_string().starts_with("EXPORT_TARGET_EXISTS:"));
+        assert_eq!(
+            std::fs::read_to_string(&destination).expect("read back"),
+            "my own notes"
+        );
+
+        write(true).expect("replacing was agreed to");
+        assert_ne!(
+            std::fs::read_to_string(&destination).expect("read replaced"),
+            "my own notes"
+        );
+    }
+
+    #[test]
     fn export_with_policy_rejects_unsupported_format() {
         let recording = test_recording();
         let error = export_with_policy(
@@ -699,6 +754,7 @@ mod tests {
             None,
             "none",
             true,
+            false,
             &ExportContext::default(),
         )
         .expect_err("unknown format must not silently fall back");
@@ -726,6 +782,7 @@ mod tests {
             None,
             "text",
             Some(destination.to_str().expect("utf-8 test path")),
+            true,
             &ExportContext::default(),
         )
         .expect("safe export");

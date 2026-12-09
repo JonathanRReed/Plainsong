@@ -829,6 +829,8 @@ export async function exportRecordingV2(
     redactionLevel?: "none" | "basic" | "strict";
     target?: string;
     preview?: boolean;
+    /** Write over a file already at `target`; refused without it. */
+    replace?: boolean;
   }
 ): Promise<ExportResult> {
   return await invoke("export_recording_v2", {
@@ -837,6 +839,7 @@ export async function exportRecordingV2(
     redactionLevel: options?.redactionLevel,
     target: options?.target,
     preview: options?.preview,
+    replace: options?.replace,
   });
 }
 
@@ -870,6 +873,7 @@ export async function exportWithTemplate(
     target?: string;
     preview?: boolean;
     redactionLevel?: "none" | "basic" | "strict";
+    replace?: boolean;
   }
 ): Promise<TemplateExportResult> {
   return await invoke("export_with_template", {
@@ -878,6 +882,7 @@ export async function exportWithTemplate(
     target: options?.target,
     preview: options?.preview,
     redactionLevel: options?.redactionLevel,
+    replace: options?.replace,
   });
 }
 

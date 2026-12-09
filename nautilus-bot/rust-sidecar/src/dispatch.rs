@@ -5463,6 +5463,10 @@ pub async fn dispatch_command(
                 .get("target")
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
+            let replace = params
+                .get("replace")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let (recording, transcript, export_context) = {
                 let db = state.db.lock().await;
                 let recording = db
@@ -5484,6 +5488,7 @@ pub async fn dispatch_command(
                 transcript.as_ref(),
                 &format,
                 validated_target.as_deref(),
+                replace,
                 &export_context,
             )
             .map_err(|e| e.to_string())?;
@@ -5509,6 +5514,10 @@ pub async fn dispatch_command(
                 .get("preview")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            let replace = params
+                .get("replace")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let (recording, transcript, export_context) = {
                 let db = state.db.lock().await;
                 let recording = db
@@ -5532,6 +5541,7 @@ pub async fn dispatch_command(
                 validated_target.as_deref(),
                 &redaction_level,
                 preview_mode,
+                replace,
                 &export_context,
             )
             .map_err(|e| e.to_string())?;
@@ -5655,8 +5665,17 @@ pub async fn dispatch_command(
                 .template_manager
                 .get_template(&template_id)
                 .ok_or_else(|| format!("Template not found: {}", template_id))?;
+            let replace = params
+                .get("replace")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let export_path = match target.as_deref() {
-                Some(path) => validate_export_target_path(state.as_ref(), path).await?,
+                Some(path) => {
+                    let path = validate_export_target_path(state.as_ref(), path).await?;
+                    transcription::refuse_unconfirmed_replace(Some(&path), replace)
+                        .map_err(|e| e.to_string())?;
+                    path
+                }
                 None => {
                     let fallback =
                         export::get_default_export_path(&recording, export::ExportFormat::Text);
