@@ -389,6 +389,21 @@ describe("SetupView", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("says what a cloud speech service receives beside its status", () => {
+    const original = setupStatusMock.providers;
+    setupStatusMock.providers = [
+      { ...original[0], providerType: "groq", name: "Groq", selectedModelId: "whisper-large-v3", modelOptions: [{ id: "whisper-large-v3", label: "Whisper Large v3" }] },
+    ];
+    try {
+      render(<SetupView />);
+      expect(
+        screen.getByText(/dictionary terms and snippet triggers are sent with the audio/),
+      ).toBeInTheDocument();
+    } finally {
+      setupStatusMock.providers = original;
+    }
+  });
+
   it("offers Apple Speech permission recovery without making the route look ready", async () => {
     setupStatusMock.providers.push({
       ...setupStatusMock.providers[1],

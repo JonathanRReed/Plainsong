@@ -1086,6 +1086,41 @@ describe("Models screen", () => {
     expect(within(drawer).queryByText(/Compatible/)).not.toBeInTheDocument();
   });
 
+  it("says what an active cloud speech service receives for each task", async () => {
+    getAsrProviderInventoryMock.mockResolvedValue([
+      ...inventoryFixture(),
+      {
+        providerType: "openai_cloud",
+        name: "OpenAI Whisper (Cloud)",
+        description: "Cloud",
+        isAvailable: true,
+        inferenceEnabled: true,
+        selectedModelId: "whisper-1",
+        modelOptions: [{ id: "whisper-1", label: "Whisper-1" }],
+        downloadStatus: "Downloaded",
+      },
+    ]);
+    const initial = settingsFixture();
+    Object.assign(initial.transcription, {
+      useSharedAsrSelection: false,
+      dictationProvider: "openai_cloud",
+      dictationModelId: "whisper-1",
+      meetingProvider: "openai_cloud",
+      meetingModelId: "whisper-1",
+    });
+    render(<Harness initial={initial} />);
+
+    const dictation = await screen.findByRole("region", { name: "Speech for dictation" });
+    expect(
+      await within(dictation).findByText(/dictionary terms and snippet triggers are sent with the audio/),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: "Speech for meetings" })).getByText(
+        "Meeting audio is uploaded to the service. Your dictionary is not sent with meetings.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("says when the dictation model is for dictation only, and leads to the meetings model", async () => {
     const initial = settingsFixture();
     initial.transcription = {

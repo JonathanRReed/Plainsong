@@ -3850,15 +3850,63 @@ mod tests {
 
     #[test]
     fn cloud_meetings_never_receive_local_name_lists() {
-        for provider in [
-            AsrProviderType::OpenAiCloud,
-            AsrProviderType::Deepgram,
-            AsrProviderType::GeminiTranscribe,
-        ] {
-            let options = super::meeting_spelling_options(provider, Some("en".into()));
+        use crate::dictation_vocabulary::{set_calendar_names, set_contact_names};
+
+        let _names = crate::dictation_vocabulary::NAME_LIST_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        set_contact_names(vec!["Zzyzxcontact".into()]);
+        set_calendar_names(Vec::new(), vec!["Zzyzxattendee".into()]);
+        let local = super::meeting_spelling_options(AsrProviderType::Parakeet, None);
+        let cloud: Vec<_> = AsrProviderType::all()
+            .into_iter()
+            .filter(|provider| provider.is_remote())
+            .map(|provider| super::meeting_spelling_options(provider, Some("en".into())))
+            .collect();
+        set_contact_names(Vec::new());
+        set_calendar_names(Vec::new(), Vec::new());
+
+        // The lists were loaded, so an empty cloud list means they were withheld.
+        assert!(!local.acoustic_vocabulary.is_empty());
+        assert!(!cloud.is_empty());
+        for options in cloud {
             assert!(options.acoustic_vocabulary.is_empty());
             assert!(options.vocabulary_hint.is_none());
             assert!(options.request_speaker_labels);
+        }
+    }
+
+    /// Dictation builds one set of options for whichever provider is chosen,
+    /// and `acoustic_vocabulary` carries calendar, Contacts and nearby-screen
+    /// words. PRIVACY.md promises none of them reach a cloud provider, so no
+    /// cloud provider may read them. A new cloud provider must be listed here.
+    #[test]
+    fn no_cloud_speech_provider_reads_the_local_name_lists() {
+        for provider in AsrProviderType::all()
+            .into_iter()
+            .filter(|provider| provider.is_remote())
+        {
+            let source = match provider {
+                AsrProviderType::ElevenLabsScribe => include_str!("elevenlabs_scribe.rs"),
+                AsrProviderType::OpenAiCloud => include_str!("openai_cloud.rs"),
+                AsrProviderType::Groq => include_str!("groq.rs"),
+                AsrProviderType::CohereTranscribe => include_str!("cohere.rs"),
+                AsrProviderType::Deepgram => include_str!("deepgram.rs"),
+                AsrProviderType::GeminiTranscribe => include_str!("gemini_transcribe.rs"),
+                AsrProviderType::MistralVoxtral => include_str!("mistral_voxtral.rs"),
+                AsrProviderType::XaiStt => include_str!("xai_stt.rs"),
+                other => panic!("add the source of cloud provider {other:?} to this test"),
+            };
+            for local_only in [
+                "acoustic_vocabulary",
+                "dictation_vocabulary",
+                "screen_vocabulary",
+            ] {
+                assert!(
+                    !source.contains(local_only),
+                    "{provider:?} reads {local_only}, which must stay on this Mac"
+                );
+            }
         }
     }
 

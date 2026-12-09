@@ -240,7 +240,7 @@ export function MoreModelsDrawer({
           )}
           {renderGroup(
             "Cloud services",
-            "Your audio is uploaded to the service, which bills you by the minute or by the hour. You bring the API key. Nothing to download.",
+            "Your audio is uploaded to the service. When you dictate, your saved dictionary words and one-word snippet triggers are sent with it (Cohere takes audio only). The service bills you by the minute or by the hour. You bring the API key. Nothing to download.",
             cloud,
           )}
         </div>

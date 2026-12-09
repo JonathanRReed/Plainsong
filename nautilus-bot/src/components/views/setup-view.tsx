@@ -49,6 +49,7 @@ import { useProductReadinessStatus } from "@/features/readiness/product-readines
 import type { AsrProviderInfo } from "@/types";
 import { compareStrings } from "@/lib/format-locale";
 import { describeModelDownloadError } from "@/lib/model-download-error";
+import { describeDictationVocabularyNote } from "@/lib/dictation-ui-message";
 
 /**
  * One flat label/value list per readiness card. Bordered detail tiles inside an
@@ -835,6 +836,11 @@ export function SetupView() {
                         {provider.providerType === "macos_apple_speech" ? (
                           <p className="text-sm text-muted-foreground">
                             Recognition stays on this Mac; Apple's server fallback is disabled.
+                          </p>
+                        ) : null}
+                        {cloud ? (
+                          <p className="text-sm text-muted-foreground">
+                            {describeDictationVocabularyNote(provider.providerType)}
                           </p>
                         ) : null}
                         {isCloudProvider(provider.providerType) && provider.runtimeStatus !== "ready" ? (

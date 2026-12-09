@@ -3,7 +3,11 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { describeModelDownloadError } from "@/lib/model-download-error";
 import { normalizeDownloadStatus } from "@/lib/download-status";
-import { formatModelSize, getAsrModelCapabilityFor } from "@/lib/asr-capabilities";
+import {
+  formatModelSize,
+  getAsrModelCapabilityFor,
+  isCloudProvider,
+} from "@/lib/asr-capabilities";
 import { getProviderSelectionStatus } from "@/lib/asr-provider-selection";
 import { AsrBenchmarkResults } from "@/components/asr-benchmark-results";
 import { readAsrBenchmarkAudio } from "@/lib/asr-benchmark-audio";
@@ -1771,6 +1775,15 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
             {!useSharedAsrSelection
               ? renderRouteStatus("Meetings", meetingProvider)
               : null}
+            {isCloudProvider(
+              useSharedAsrSelection ? defaultProvider : dictationProvider,
+            ) ? (
+              <p className="text-sm text-muted-foreground">
+                {describeDictationVocabularyNote(
+                  useSharedAsrSelection ? defaultProvider : dictationProvider,
+                )}
+              </p>
+            ) : null}
           </div>
         </div>
         {renderCursorInsertToolsCard()}

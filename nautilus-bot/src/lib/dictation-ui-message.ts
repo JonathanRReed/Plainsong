@@ -59,19 +59,19 @@ export function describeDictationVocabularyNote(
   switch (providerType) {
     case "openai_cloud":
     case "groq":
-      return "Your dictionary terms and snippet triggers are sent with the audio to help recognition.";
+      return "When you dictate, your dictionary terms and snippet triggers are sent with the audio to help recognition.";
     case "elevenlabs_scribe":
-      return "Your dictionary terms and snippet triggers are sent with the audio to help recognition. ElevenLabs bills 20% more for a request that carries them.";
+      return "When you dictate, your dictionary terms and snippet triggers are sent with the audio to help recognition. ElevenLabs bills 20% more for a request that carries them.";
     case "cohere_transcribe":
-      return "Cohere does not accept vocabulary hints, so your dictionary is applied only after transcription, on this Mac.";
+      return "Your audio is sent to Cohere. Cohere does not accept vocabulary hints, so your dictionary is applied only after transcription, on this Mac.";
     case "deepgram":
-      return "Your dictionary terms and snippet triggers are sent with the audio as keyterms to help recognition. Every request also opts out of Deepgram's model improvement programme.";
+      return "When you dictate, your dictionary terms and snippet triggers are sent with the audio as keyterms to help recognition. Every request also opts out of Deepgram's model improvement programme.";
     case "gemini_transcribe":
-      return "Your dictionary terms and snippet triggers are sent with the audio to help recognition. Google's paid tier does not train on them; its free tier does.";
+      return "When you dictate, your dictionary terms and snippet triggers are sent with the audio to help recognition. Google's paid tier does not train on them; its free tier does.";
     case "mistral_voxtral":
-      return "Up to 100 of your dictionary terms and snippet triggers are sent with the audio as context bias to help recognition. Mistral optimises that for English; other languages are experimental.";
+      return "When you dictate, up to 100 of your dictionary terms and snippet triggers are sent with the audio as context bias to help recognition. Mistral optimises that for English; other languages are experimental.";
     case "xai_stt":
-      return "Up to 100 of your dictionary terms and snippet triggers are sent with the audio as key terms to help recognition.";
+      return "When you dictate, up to 100 of your dictionary terms and snippet triggers are sent with the audio as key terms to help recognition.";
     case "whisper":
     case "qwen3_asr":
     case "whistle":

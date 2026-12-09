@@ -44,6 +44,7 @@ import {
 } from "@/lib/backend/ai";
 import { invoke, listen } from "@/lib/electron";
 import { describeModelDownloadError } from "@/lib/model-download-error";
+import { describeDictationVocabularyNote } from "@/lib/dictation-ui-message";
 import type { AsrProviderInventory } from "@/types";
 import type { Settings } from "@/types/settings";
 import { AiLaneRow } from "@/components/models/ai-lane-row";
@@ -1068,36 +1069,43 @@ export function ModelsScreen({
                 isRecommended={(route) => route.routeId === recommendedRoute?.routeId}
                 groupByMeetingCapability
                 notice={
-                  activeDictationRoute && !activeDictationRoute.laneCompatibility.meeting ? (
-                    // A dictation-only model says so here, with the way to the
-                    // meetings model, so nobody assumes it records meetings too.
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-gold/40 bg-gold/5 px-3 py-2">
-                      <p className="min-w-0 flex-1 text-sm leading-6">
-                        <span className="font-medium">
-                          {activeDictationRoute.label} is for dictation only.
-                        </span>{" "}
-                        <span className="text-muted-foreground">
-                          {activeMeetingRoute
-                            ? `Meetings use ${activeMeetingRoute.label}.`
-                            : "Choose a model for meetings below."}
-                        </span>
+                  <>
+                    {activeDictationRoute?.hosting === "cloud" ? (
+                      <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
+                        {describeDictationVocabularyNote(activeDictationRoute.providerType)}
                       </p>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          const lane = meetingLaneRef.current;
-                          lane?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
-                          (
-                            lane?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') ??
-                            lane?.querySelector<HTMLElement>('[role="radio"]')
-                          )?.focus({ preventScroll: true });
-                        }}
-                      >
-                        Change meetings model
-                      </Button>
-                    </div>
-                  ) : null
+                    ) : null}
+                    {activeDictationRoute && !activeDictationRoute.laneCompatibility.meeting ? (
+                      // A dictation-only model says so here, with the way to the
+                      // meetings model, so nobody assumes it records meetings too.
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-gold/40 bg-gold/5 px-3 py-2">
+                        <p className="min-w-0 flex-1 text-sm leading-6">
+                          <span className="font-medium">
+                            {activeDictationRoute.label} is for dictation only.
+                          </span>{" "}
+                          <span className="text-muted-foreground">
+                            {activeMeetingRoute
+                              ? `Meetings use ${activeMeetingRoute.label}.`
+                              : "Choose a model for meetings below."}
+                          </span>
+                        </p>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            const lane = meetingLaneRef.current;
+                            lane?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+                            (
+                              lane?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') ??
+                              lane?.querySelector<HTMLElement>('[role="radio"]')
+                            )?.focus({ preventScroll: true });
+                          }}
+                        >
+                          Change meetings model
+                        </Button>
+                      </div>
+                    ) : null}
+                  </>
                 }
                 onDiskFor={onDiskFor}
                 onSelect={(route) => handleSelectRoute("dictation", route)}
@@ -1171,6 +1179,13 @@ export function ModelsScreen({
                 cancelLanguageInstallBusy={cancellingLanguageInstall}
                 readinessOverride={meetingReadinessOverride}
                 explainPauseBehavior={false}
+                notice={
+                  activeMeetingRoute?.hosting === "cloud" ? (
+                    <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
+                      Meeting audio is uploaded to the service. Your dictionary is not sent with meetings.
+                    </p>
+                  ) : null
+                }
               />
             </div>
           )}

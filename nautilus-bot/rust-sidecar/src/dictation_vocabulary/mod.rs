@@ -213,6 +213,10 @@ fn gazetteer() -> &'static [(String, Vec<String>)] {
 /// never written to disk, history or logs, and cleared when turned off.
 static CONTACT_NAMES: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
 
+/// Held by tests that load the process-wide name lists.
+#[cfg(test)]
+pub(crate) static NAME_LIST_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn clean_names(names: Vec<String>) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     names

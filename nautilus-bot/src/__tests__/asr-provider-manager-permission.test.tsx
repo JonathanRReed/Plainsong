@@ -247,3 +247,34 @@ describe("AsrProviderManager download progress", () => {
     expect(screen.getByText("41%")).toBeInTheDocument();
   });
 });
+
+describe("AsrProviderManager cloud speech disclosure", () => {
+  it("says what the active cloud dictation service receives", async () => {
+    mocks.getSettings.mockResolvedValue({
+      transcription: {
+        ...appleSettings.transcription,
+        defaultProvider: "groq",
+        selectedModelId: "whisper-large-v3",
+        dictationProvider: "groq",
+        dictationModelId: "whisper-large-v3",
+      },
+    });
+    mocks.getPermissionDiagnostics.mockResolvedValue({ notes: [] });
+    mocks.getInventory.mockResolvedValue([
+      {
+        providerType: "groq", name: "Groq", description: "Cloud",
+        isAvailable: true, inferenceEnabled: true, selectedModelId: "whisper-large-v3",
+        modelOptions: [{ id: "whisper-large-v3", label: "Whisper Large v3" }],
+        downloadStatus: "Downloaded", platformReadiness: null,
+      },
+    ]);
+    mocks.invoke.mockImplementation(async (command: string) =>
+      command === "list_asr_benchmarks" ? [] : null,
+    );
+    render(<AsrProviderManager />);
+
+    expect(
+      await screen.findByText(/dictionary terms and snippet triggers are sent with the audio/),
+    ).toBeInTheDocument();
+  });
+});

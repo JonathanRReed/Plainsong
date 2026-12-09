@@ -14,6 +14,23 @@ describe("describeDictationVocabularyNote", () => {
     }
   });
 
+  it("limits the claim to dictation, because meetings send no dictionary", () => {
+    for (const provider of [
+      "openai_cloud",
+      "groq",
+      "elevenlabs_scribe",
+      "deepgram",
+      "gemini_transcribe",
+      "mistral_voxtral",
+      "xai_stt",
+    ]) {
+      expect(describeDictationVocabularyNote(provider)).toMatch(/^When you dictate, /);
+    }
+    expect(describeDictationVocabularyNote("cohere_transcribe")).toMatch(
+      /Your audio is sent to Cohere/,
+    );
+  });
+
   it("says plainly when a cloud route does not take the dictionary", () => {
     expect(describeDictationVocabularyNote("cohere_transcribe")).toMatch(
       /does not accept vocabulary hints/,
