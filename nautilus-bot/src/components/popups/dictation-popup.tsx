@@ -2041,6 +2041,45 @@ export function DictationPopup() {
     </>
   ) : null;
 
+  // The pill's window is only as big as the pill, so there the notice takes
+  // the pill's own shape.
+  if (phase === "idle" && cycledModeLabel && effectiveDisplayMode === "minimal") {
+    const vertical = pillDock !== "bottom";
+    const size = DICTATION_PILL_SIZE[dictationPillShape(pillDock, false)];
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-transparent">
+        <div
+          data-hud-card
+          data-dock={pillDock}
+          role="status"
+          aria-live="polite"
+          style={{ width: size.width, height: size.height, zoom: pillScale }}
+          className={cn(
+            "settle-in flex shrink-0 items-center justify-center gap-2 rounded-full border border-foreground/10 bg-popover shadow-[0_4px_14px_hsl(34_26%_4%/0.3)]",
+            vertical ? "flex-col px-1 text-center" : "px-3.5",
+          )}
+        >
+          <span aria-hidden="true" className="neume neume-rust shrink-0" />
+          <span
+            style={{ fontSize: pillCssPx(12, PILL_MIN_TEXT_PX, pillScale) }}
+            className={cn("rubric leading-tight", !vertical && "shrink-0 whitespace-nowrap")}
+          >
+            Next profile
+          </span>
+          <span
+            style={{ fontSize: pillCssPx(14, PILL_MIN_TEXT_PX, pillScale) }}
+            className={cn(
+              "font-medium leading-tight text-foreground",
+              vertical ? "line-clamp-3 w-full break-words" : "min-w-0 truncate",
+            )}
+          >
+            {cycledModeLabel}
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   if (phase === "idle" && cycledModeNotice) {
     return (
       <div className="h-screen w-screen bg-transparent p-3">

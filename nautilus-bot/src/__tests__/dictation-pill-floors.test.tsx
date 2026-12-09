@@ -180,6 +180,9 @@ function expectWindowFits(card: HTMLElement) {
   expect(window.height + 1).toBeGreaterThanOrEqual((parseFloat(card.style.height) + (upright ? 32 : 24)) * zoom);
 }
 
+// IBM Plex Mono advances 0.6em, plus the rubric's 0.14em tracking.
+const rubricPx = (text: string, fontSize: number) => text.length * fontSize * 0.74;
+
 const send = (payload: Record<string, unknown>) =>
   act(async () => {
     mocks.listeners.get("dictation-state-changed")?.({ payload });
@@ -196,6 +199,37 @@ describe("dictation pill floors", () => {
   const presets = [["small", 0.85], ["default", 1], ["large", 1.15], ["xlarge", 1.3]] as const;
   const cases = presets.flatMap(([size, zoom]) =>
     (["bottom", "left", "right"] as const).map((dock) => [size, dock, zoom] as const));
+
+  it.each(cases)(
+    "fits the next profile notice in the pill window: %s, %s",
+    async (size, dock, zoom) => {
+      mocks.ui = { dictationPillSize: size, dictationPillDock: dock };
+      await act(async () => { render(<DictationPopup />); });
+      await act(async () => {
+        mocks.listeners.get("dictation-mode-cycled")?.({ payload: { label: "Meeting Follow-up" } });
+      });
+
+      const card = document.querySelector("[data-hud-card]") as HTMLElement;
+      await waitFor(() => expect(card.style.zoom).toBe(String(zoom)));
+      expectWindowFits(card);
+      expectFloors(card);
+
+      const width = parseFloat(card.style.width);
+      const rubric = screen.getByText("Next profile");
+      const name = screen.getByText("Meeting Follow-up");
+      if (dock === "bottom") {
+        expect(parseFloat(card.style.height)).toBeLessThanOrEqual(48);
+        const slot = width - 2 - 28 - 8 - 16 - rubricPx("Next profile", fontPx(rubric, card));
+        expect(textEm("Meeting") * fontPx(name, card) * 2.3).toBeLessThanOrEqual(slot);
+        expect(has(name, "truncate")).toBe(true);
+      } else {
+        for (const word of ["Next", "profile"]) {
+          expect(rubricPx(word, fontPx(rubric, card))).toBeLessThanOrEqual(width - 10);
+        }
+        expect(textEm("Meeting") * fontPx(name, card)).toBeLessThanOrEqual(width - 10);
+      }
+    },
+  );
 
   it.each(cases)(
     "keeps text, buttons and window large enough: %s, %s",
