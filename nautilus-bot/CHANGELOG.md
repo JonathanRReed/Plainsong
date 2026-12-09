@@ -4,6 +4,73 @@ All notable changes to Plainsong are documented in this file.
 
 ## Unreleased
 
+- The dictation pill finishes the job where you are. When your words did not
+  land it offers Paste here and Copy, and names your paste-last shortcut. While
+  you speak it says which app it is listening for, and "Can't hear you" with
+  the microphone's name when it hears nothing. It stays open while your pointer
+  is on it. Discarding a dictation, with the pill, Escape or the menu bar, now
+  shows Undo for a few seconds before the words are gone. The pill is larger so
+  its text and buttons fit at every size and position.
+
+- A new dark theme, Bole: a warm black with gold that shifts from shadow to
+  highlight, and vermilion kept for things that went wrong. Small text is
+  larger, faint text is stronger and field borders are visible in both themes.
+  Animations and smooth scrolling respect Reduce Motion.
+
+- Dictation keeps your words. Cleanup no longer turns "do not, er, send" into
+  "do send", "Do not however send" stays one sentence, "replace no with yes"
+  leaves "nobody" alone, and snippets with code or exact spacing are inserted
+  exactly as saved while the words around them are still formatted. English
+  punctuation words are no longer applied to other languages.
+
+- Pasting protects your clipboard. Two pastes close together can no longer
+  leave a dictation where your copied text was.
+
+- Meetings keep what they have. A re-transcription that fails or runs out of
+  memory keeps the earlier transcript and the saved audio, and says so. Quit
+  asks before interrupting a transcription and no longer waits on a meeting
+  that already finished. A meeting can start while an audio file converts.
+  Exports no longer treat years and amounts beside a currency as phone numbers,
+  and ask before replacing a file.
+
+- Plainsong asks before it deletes. Shortening dictation auto-delete says how
+  many dictations will go and asks first. Deleting a profile, a snippet or a
+  meeting aside asks first. Unsaved profile, dictionary and snippet edits are
+  no longer lost when you switch away, and loading a profile no longer turns
+  off Translate to English.
+
+- Backups and restores survive interruptions. A restore that is still copying
+  is no longer stopped at 15 minutes, a cancelled restore puts your library
+  back, and an interrupted backup cleans up after itself.
+
+- Reset removes leftover recovery audio and migration snapshots, and a disk
+  fault during setup can no longer remove the database key. "Recover last
+  dictation" only ever deletes the dictation it shows.
+
+- Hands-free dictation recovers after a failed dictation, a microphone change
+  and sleep, and its idle monitor wakes a quarter as often. The menu bar offers
+  Retry Audio Service when the audio service stops responding, and asks first
+  if a dictation or meeting is open.
+
+- Setup no longer locks while a model downloads, Option shortcuts register,
+  first run asks for Accessibility, and fixing one permission no longer
+  restarts setup. Download progress and errors stay on the model they belong
+  to. Missing API keys are described in plain words.
+
+- Lists stay on screen while they refresh, Home says when it could not load
+  and offers Retry, error toasts can be closed and no longer pile up, and the
+  command palette responds to the mouse. A fresh install shows one Inbox;
+  recordings in the second Inbox move into it.
+
+- Cloud speech services are described accurately: with one selected, your
+  saved dictionary words and snippet triggers are sent with the audio. Calendar
+  names, Contacts names and nearby-screen spelling never are. Settings shows
+  the update channel a beta build actually checks.
+
+- A dictation started from a link shows the pill and says so, and a meeting
+  link always opens the consent sheet. A second launch during startup no
+  longer opens two windows. Retrying a failed update stages it again.
+
 ## [0.9.0-beta.7] - 2026-11-01
 
 - The dictation HUD releases its waveform canvas when idle in minimal mode.
