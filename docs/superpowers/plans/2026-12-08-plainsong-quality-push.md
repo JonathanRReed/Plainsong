@@ -169,3 +169,64 @@ Not done: discard with undo (needs a stop-path test harness), S7 link-started
 recording notice, stop-to-insertion speed receipt, small text outside the pill,
 dependency PRs #248 and #247, crash-save while recording (privacy decision).
 Nothing has run in a built app.
+
+## Wave 2 (after Jonathan's go-ahead on 2026-12-08)
+
+Jonathan approved commits, a push, a merge to `main` and publishing at Claude's
+judgment, then went away. The work is on `quality/2026-12-08`, PR #252.
+
+Lanes merged (each in its own worktree, failing test first):
+
+| Lane | What it fixed |
+| --- | --- |
+| Readability | No text under 12px (81 uses before), all measured contrast failures cleared in both themes, stray colours moved to tokens, reduced motion |
+| Feel | Lists stay on screen during a refresh, Home says when it could not load, error toasts closeable and collapsed |
+| Lifecycle 1 | A panicking transcription clears its busy state, quit prompt after 5 minutes with no status, link-started dictation shows the pill and a notice |
+| Lifecycle 2 | Hung audio service detected and offered Retry, update staging retried, consent queued through a cold start, one window on a second launch |
+| Honest status | Cloud picker says saved dictionary words are sent, beta channel shown as it is, download progress per model |
+| Destructive actions | Confirm with a count before shortening auto-delete, confirms on profile, snippet and aside deletes, unsaved-edit guards, export overwrite guard |
+| Pill polish | Larger pill so text and buttons fit, centred widening, a refused paste gives its try back, Paste here names no app |
+| Backup and restore | Progress-aware restore deadline, rollback on cancel, cleanup of interrupted backups |
+| Discard with undo | Stop-path harness (26 scenarios), `discard_dictation` and `undo_discarded_dictation`, 30 second absolute limit on held audio |
+| Screenshot defects | Command palette clickable, one Inbox, Setup reachable, dropdown truncation, plain API key wording |
+| Follow-ups | Translate to English kept when a profile loads, a cancelled request cannot strand a stop, abandoned imports end as retryable errors |
+| Pill finishing | "Copied, press Command-V", no paste hint after an unconfirmed paste, card actions, 30 second cap on a resting-pointer hold |
+
+Real-app check: a CDP driver (`scratchpad/qa/drive.ts`) launches the development
+build with isolated data and screenshots every view and pill state in both
+themes. It found 13 defects no test saw; all but copy nits are fixed.
+
+Review rounds:
+
+| Reviewer | Round 4 | Round 5 |
+| --- | --- | --- |
+| Claude Opus 5.5 | 8/10 | 8/10 |
+| GPT 6.2 Sol | 5/10 | 5/10 |
+
+Every round 4 finding is fixed. Round 5 findings fixed: the Undo checkpoint
+race, undo under a cancelled request, the session lock held over the checkpoint
+write, restart during a live capture, a busy service marked hung, discarded
+audio held by hover, cards closing under the pointer, a call's consent request
+replaced, Home hiding refresh failures, light-theme changes with no measured
+reason.
+
+Left open knowingly:
+
+- A link can start the microphone a moment before its "Recording from a link"
+  notice paints (the pill itself shows at once).
+- An export can replace a file that a sync client creates in the milliseconds
+  between the existence check and the write.
+- Hands-free reopen and its 2 second device check still run under the audio
+  lock. Core Audio can change the device format during the open, so a safe fix
+  needs capture ownership reworked.
+- The paste-last shortcut and tray paste can still bring the old app forward.
+- Crash-save of audio while recording, and an opt-out for sending dictionary
+  words to cloud speech services: both are Jonathan's privacy decisions.
+- Vellum keeps the system checkbox colour; `--brand-warm-text` would pass
+  contrast if a gold one is wanted.
+- Dependabot PRs #244 to #251 are untouched.
+
+Not verified: real pasting into other apps, real microphones, permissions, the
+updater, and anything in a signed packaged build on real hardware. The release
+gate in `LAUNCH.md` needs those receipts and Jonathan's recorded decisions, so
+no beta was tagged or published.
