@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { getRecordings } from "@/lib/backend/recordings";
+import { formatNumber } from "@/lib/format-locale";
 import type { TranscriptionSettings } from "@/types/settings";
 
 interface Retention {
@@ -30,7 +31,7 @@ async function countDictationsOlderThan(hours: number): Promise<number | null> {
 }
 
 function question(hours: number, count: number | null) {
-  const dictations = `${count?.toLocaleString()} dictation${count === 1 ? "" : "s"}`;
+  const dictations = `${formatNumber(count ?? 0)} dictation${count === 1 ? "" : "s"}`;
   const age = `${hours} hour${hours === 1 ? "" : "s"}`;
   if (hours === 0) {
     const after = "Their text and any kept audio are removed, and new dictations are no longer kept. This can't be undone.";
