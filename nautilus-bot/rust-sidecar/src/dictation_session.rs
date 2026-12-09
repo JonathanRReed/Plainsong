@@ -2991,7 +2991,13 @@ pub(crate) fn reuse_recent_dictation_result(
         return Ok(serde_json::json!({ "pasted": false, "copied": true }));
     }
 
-    let (target_app, target_app_bundle_id) = resolve_recent_dictation_repaste_target();
+    // A named app is brought forward if the user switches away after this
+    // read, so Paste here names none and goes to whatever is in front.
+    let (target_app, target_app_bundle_id) = if params.get("sessionId").is_some() {
+        (None, None)
+    } else {
+        resolve_recent_dictation_repaste_target()
+    };
     let outcome = crate::text_insert::paste_manual_current(
         &state.accessibility_trust_observed,
         &result.text,
@@ -7468,6 +7474,20 @@ mod recent_dictation_result_tests {
         assert!(
             !body.contains("result.app_bundle_id"),
             "the stored session's bundle id must not be reactivated by the recovery hotkey"
+        );
+    }
+
+    /// A named app is brought forward with `open` if the user has switched away
+    /// since it was read. Paste here names none: it goes to whatever is in
+    /// front when it is sent.
+    #[test]
+    fn paste_here_names_no_app_so_none_can_be_brought_forward() {
+        let body = reuse_recent_dictation_result_body();
+        assert!(body.contains("if params.get(\"sessionId\").is_some() {\n        (None, None)"));
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            crate::text_insert::reactivate_target_application(None, None),
+            Ok(crate::text_insert::TargetActivation::Unchanged)
         );
     }
 
