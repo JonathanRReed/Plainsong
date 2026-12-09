@@ -3199,35 +3199,36 @@ export function DictationView() {
 
   const buildCurrentCustomMode = (
     overrides?: Partial<DictationCustomMode>,
+    draft: DictationCustomModeDraft = customModeDraft,
   ): DictationCustomMode => ({
     id:
       overrides?.id ??
       selectedCustomModeId ??
       `custom-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    name: (overrides?.name ?? customModeDraft.name).trim() || "Custom profile",
-    description: (overrides?.description ?? customModeDraft.description).trim(),
+    name: (overrides?.name ?? draft.name).trim() || "Custom profile",
+    description: (overrides?.description ?? draft.description).trim(),
     baseModePreset:
       overrides?.baseModePreset ??
       (dictationModePreset === "custom"
-        ? (selectedCustomMode?.baseModePreset ?? customModeDraft.baseModePreset)
+        ? (selectedCustomMode?.baseModePreset ?? draft.baseModePreset)
         : coerceBaseModePreset(dictationModePreset)),
     customPrompt:
-      overrides?.customPrompt ?? (customModeDraft.customPrompt.trim() || null),
+      overrides?.customPrompt ?? (draft.customPrompt.trim() || null),
     profile: overrides?.profile ?? dictationProfile,
     routePreference: overrides?.routePreference ?? dictationRoutePreference,
     languageOverride:
       overrides?.languageOverride ??
-      (customModeDraft.languageOverride.trim() || null),
+      (draft.languageOverride.trim() || null),
     livePreviewEnabled:
-      overrides?.livePreviewEnabled ?? customModeDraft.livePreviewEnabled,
+      overrides?.livePreviewEnabled ?? draft.livePreviewEnabled,
     numbersAsDigits:
       overrides?.numbersAsDigits ??
-      customModeNumbersValue(customModeDraft.numbersAsDigits),
+      customModeNumbersValue(draft.numbersAsDigits),
     // A model that cannot translate must not save a profile claiming it will.
     translateToEnglish:
       overrides?.translateToEnglish ??
       (profileTranslateAvailability.enabled &&
-        customModeDraft.translateToEnglish),
+        draft.translateToEnglish),
     insertionMode: overrides?.insertionMode ?? dictationInsertionMode,
     contextSource: overrides?.contextSource ?? dictationContextSource,
     saveToInbox: overrides?.saveToInbox ?? saveToInbox,
@@ -3244,11 +3245,11 @@ export function DictationView() {
     activationAppMatcher:
       overrides && "activationAppMatcher" in overrides
         ? (overrides.activationAppMatcher ?? null)
-        : (customModeDraft.activationAppMatcher.trim() || null),
+        : (draft.activationAppMatcher.trim() || null),
     activationDomainMatcher:
       overrides && "activationDomainMatcher" in overrides
         ? (overrides.activationDomainMatcher ?? null)
-        : (customModeDraft.activationDomainMatcher.trim() || null),
+        : (draft.activationDomainMatcher.trim() || null),
   });
 
   const applySavedCustomMode = (mode: DictationCustomMode) => {
@@ -3328,6 +3329,10 @@ export function DictationView() {
   };
 
   const handleInstallRecommendedStyle = async (style: RecommendedAppStyle) => {
+    // A Voice Edit install leaves the editor alone, so it has nothing to ask.
+    if (!style.voiceEdit && profileDraftDirty && !(await askToDiscardProfileDraft())) return;
+    // The baseline is the editor without unsaved edits, which must not travel
+    // into the installed style.
     const nextMode = buildCurrentCustomMode({
       id: style.id,
       name: style.name,
@@ -3349,7 +3354,7 @@ export function DictationView() {
       translateToEnglish:
         dictationCustomModes.find((mode) => mode.id === style.id)
           ?.translateToEnglish ?? false,
-    });
+    }, customModeBaseline);
     const nextModes = dictationCustomModes.some(
       (mode) => mode.id === nextMode.id,
     )

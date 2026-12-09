@@ -1389,9 +1389,11 @@ describe("DictationView modes", () => {
     });
     expect(screen.queryByText(/App undefined/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: /install and use/i })[0]);
+    // The typed website is unsaved, so replacing the editor asks first.
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard changes" }));
 
     await waitFor(() => {
-      expect(backendMocks.saveSettings).toHaveBeenCalled();
+      expect(backendMocks.saveSettings.mock.calls.at(-1)?.[0].transcription.dictationCustomModes).toHaveLength(1);
     });
 
     const saveCalls = backendMocks.saveSettings.mock.calls as unknown as Array<[any]>;
@@ -7538,6 +7540,29 @@ describe("DictationView modes", () => {
       fireEvent.click(screen.getByRole("button", { name: "Use profile" }));
       fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard changes" }));
       await waitFor(() => expect(screen.getByLabelText("Profile name")).toHaveValue("Email"));
+    });
+
+    it("asks before Install and use replaces unsaved profile edits", async () => {
+      const name = await openSelectedProfile();
+      fireEvent.change(name, { target: { value: "Standup, longer" } });
+      fireEvent.change(screen.getByLabelText("Language override"), { target: { value: "de" } });
+      backendMocks.saveSettings.mockClear();
+      const install = () => fireEvent.click(screen.getAllByRole("button", { name: "Install and use" })[0]!);
+
+      install();
+      const ask = await screen.findByRole("dialog", { name: "Discard your unsaved profile changes?" });
+      fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(screen.getByLabelText("Profile name")).toHaveValue("Standup, longer");
+      expect(backendMocks.saveSettings).not.toHaveBeenCalled();
+
+      install();
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard changes" }));
+      await waitFor(() => expect(backendMocks.saveSettings).toHaveBeenCalled());
+      expect(savedModes()).toHaveLength(3);
+      // The discarded choice must not travel into the installed style.
+      expect(savedModes()[2]!.languageOverride).toBeNull();
+      expect(screen.getByLabelText("Profile name")).toHaveValue(savedModes()[2]!.name);
     });
 
     it("asks before leaving with unsaved profile edits", async () => {
