@@ -1482,7 +1482,7 @@ export function DictationPopup() {
 
   // The sidecar picks the recovery buttons. Paste here is withheld from a
   // secure field as a courtesy (the paste itself re-checks the field) and
-  // after one paste from this pill, so the words never go in twice.
+  // after a paste from this pill was sent, so the words never go in twice.
   const pillHasWords = Boolean(finalText?.trim());
   const pillPasteAvailable =
     phase === "done" &&
@@ -1791,16 +1791,22 @@ export function DictationPopup() {
     }
     pillActionPendingRef.current = true;
     if (action === "paste") {
-      // Never re-armed: a paste that errored late may still have landed.
+      // Re-armed only when the sidecar says nothing was sent: a paste that
+      // errored late may still have landed.
       setPillPasteUsed(true);
     }
     setPillActionFeedback(null);
     try {
-      const result = await invoke<{ pasted?: boolean; confirmed?: boolean; copied?: boolean }>(
+      const result = await invoke<{ pasted?: boolean; confirmed?: boolean; copied?: boolean; sent?: boolean }>(
         action === "paste" ? "repaste_dictation_result" : "recopy_dictation_result",
         { sessionId, expectedText: text },
       );
       if (currentReviewSessionIdRef.current === sessionId) {
+        if (action === "paste" && result?.sent === false) {
+          setPillPasteUsed(false);
+          setPillActionFeedback("Couldn't paste");
+          return;
+        }
         setPillActionFeedback(
           action === "copy"
             ? "Copied"

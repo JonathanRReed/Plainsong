@@ -2595,6 +2595,21 @@ describe("DictationPopup", () => {
       expect(popupMocks.invoke.mock.calls.map(([command]) => command)).not.toContain("open_main_window_to");
     });
 
+    it.each([
+      ["nothing was sent", () => ({ pasted: false, copied: false, sent: false }), true],
+      ["the paste may have been sent", () => Promise.reject(new Error("lost")), false],
+    ])("keeps Paste here only when %s", async (_case, reply, offered) => {
+      asMinimalPill((command) => (command === "repaste_dictation_result" ? reply() : undefined));
+      await act(async () => { render(<DictationPopup />); });
+      await finished({ outcome: "error", actions: ["paste", "copy"] });
+      const card = document.querySelector("[data-hud-card]") as HTMLElement;
+      await act(async () => {
+        fireEvent.click(within(card).getByRole("button", { name: "Paste here" }));
+      });
+      expect(screen.getByTestId("dictation-hud-status")).toHaveTextContent("Couldn't paste");
+      expect(Boolean(within(card).queryByRole("button", { name: "Paste here" }))).toBe(offered);
+    });
+
     it("holds a finished pill while the pointer is over it and releases it on leave", async () => {
       const calls: Array<[string, unknown]> = [];
       let finishHold: ((value: unknown) => void) | null = null;

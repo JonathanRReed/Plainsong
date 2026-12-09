@@ -662,6 +662,39 @@ mod focused_application_identity_tests {
     }
 
     #[test]
+    fn only_a_paste_refused_before_the_send_step_counts_as_unsent() {
+        let refusal = || Err(PasteDispatchFailure::Refused("moved".to_string()));
+        let refused = delivery_refusal_outcome("moved".to_string());
+
+        PASTE_ATTEMPTED.set(false);
+        let result = send_native_paste_with_fallback(
+            refusal,
+            || panic!("nothing may be sent"),
+            || panic!("nothing may be sent"),
+        );
+        assert!(result.is_err());
+        assert!(manual_paste_sent_nothing(&refused));
+
+        // System Events failing proves nothing about what it delivered, even
+        // when the check before the second attempt then refuses.
+        let mut checks = 0;
+        let result = send_native_paste_with_fallback(
+            || {
+                checks += 1;
+                if checks == 1 {
+                    Ok(())
+                } else {
+                    refusal()
+                }
+            },
+            || Err("timed out".to_string()),
+            || panic!("the second attempt was refused"),
+        );
+        assert!(result.is_err());
+        assert!(!manual_paste_sent_nothing(&refused));
+    }
+
+    #[test]
     fn native_delivery_dispatch_failure_keeps_the_manual_copy_fallback() {
         use std::cell::Cell;
 
@@ -2773,6 +2806,9 @@ fn insert_text_via_accessibility_owned(
             });
         let mut history = history;
         let eligible = history.is_some();
+        if eligible || value_settable || selected_text_settable {
+            mark_paste_attempted();
+        }
         if eligible {
             if let Err(error) = ax_set_string_attribute(focused_element, "AXSelectedText", text) {
                 return rejected_accessibility_write(error);
@@ -5326,6 +5362,7 @@ fn send_native_paste_with_fallback(
     core_graphics: impl FnOnce() -> Result<(), String>,
 ) -> Result<PasteDispatchStatus, PasteDispatchFailure> {
     verify()?;
+    mark_paste_attempted();
     let system_events_error = match system_events() {
         Ok(()) => return Ok(PasteDispatchStatus::Confirmed),
         Err(error) => error,
@@ -7067,12 +7104,30 @@ impl ManualCurrentPaste {
     }
 }
 
+std::thread_local! {
+    /// Set just before text can leave Plainsong on this thread: an
+    /// Accessibility write or a paste keystroke.
+    static PASTE_ATTEMPTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn mark_paste_attempted() {
+    PASTE_ATTEMPTED.set(true);
+}
+
+/// Whether the `paste_manual_current` just run on this thread provably sent
+/// nothing. False whenever that is unknown, because a second paste could then
+/// insert the words twice.
+pub(crate) fn manual_paste_sent_nothing(outcome: &PasteOutcome) -> bool {
+    !outcome.pasted && !outcome.copied && !PASTE_ATTEMPTED.get()
+}
+
 pub(crate) fn paste_manual_current(
     trust: &Arc<AtomicBool>,
     text: &str,
     keep: bool,
     target: ManualCurrentPaste,
 ) -> PasteOutcome {
+    PASTE_ATTEMPTED.set(false);
     paste_text_systemwide(
         trust,
         text,
@@ -7388,6 +7443,7 @@ fn paste_text_systemwide_inner(
         }
         tracing::info!("Text copied to clipboard successfully");
 
+        mark_paste_attempted();
         let paste_dispatch = dispatch_paste_from_clipboard(
             text,
             keep_text_in_clipboard,

@@ -2936,6 +2936,33 @@ pub(crate) fn claim_recent_dictation_session_paste(
     Ok(())
 }
 
+/// Gives a pill its one paste back after an attempt that sent nothing.
+pub(crate) fn release_recent_dictation_session_paste(
+    results: &mut [RecentDictationResult],
+    params: &serde_json::Value,
+) {
+    let Some(session_id) = params.get("sessionId").and_then(serde_json::Value::as_u64) else {
+        return;
+    };
+    for row in results.iter_mut().filter(|row| {
+        row.owner_session_id == Some(session_id) && row.state == DictationRecoveryState::Completed
+    }) {
+        row.session_paste_claimed = false;
+    }
+}
+
+/// A pill is told nothing was sent, so its Paste here comes back. The shortcut
+/// and the tray have no try to give back and report the error.
+pub(crate) fn unsent_paste_reply(
+    params: &serde_json::Value,
+    error: String,
+) -> Result<serde_json::Value, String> {
+    if params.get("sessionId").is_none() {
+        return Err(error);
+    }
+    Ok(serde_json::json!({ "pasted": false, "copied": false, "sent": false, "error": error }))
+}
+
 /// Hotkeys select completed results; tray entries use an index and expected
 /// text; a pill names its session and expected text.
 pub(crate) fn reuse_recent_dictation_result(
@@ -2948,7 +2975,11 @@ pub(crate) fn reuse_recent_dictation_result(
             .recent_dictation_results
             .lock()
             .map_err(|_| "Dictation recovery is unavailable.".to_string())?;
-        let result = select_recent_dictation_result(&results, params)?;
+        let result = match select_recent_dictation_result(&results, params) {
+            Ok(result) => result,
+            Err(error) if paste => return unsent_paste_reply(params, error),
+            Err(error) => return Err(error),
+        };
         if paste {
             claim_recent_dictation_session_paste(&mut results, params)?;
         }
@@ -2970,6 +3001,20 @@ pub(crate) fn reuse_recent_dictation_result(
             target_app_bundle_id.clone(),
         ),
     );
+    if params.get("sessionId").is_some() && crate::text_insert::manual_paste_sent_nothing(&outcome)
+    {
+        let mut results = state
+            .recent_dictation_results
+            .lock()
+            .map_err(|_| "Dictation recovery is unavailable.".to_string())?;
+        release_recent_dictation_session_paste(&mut results, params);
+        return unsent_paste_reply(
+            params,
+            outcome
+                .error
+                .unwrap_or_else(|| "No paste was sent.".to_string()),
+        );
+    }
     if !outcome.pasted && !outcome.copied {
         return Err(outcome
             .error
@@ -7082,8 +7127,9 @@ mod recent_dictation_result_tests {
         cancel_recent_dictation_result, claim_recent_dictation_session_paste,
         dictation_history_final_text, forget_recent_dictation_results,
         link_recent_dictation_result_to_history, push_recent_dictation_result,
-        recent_dictation_text_for_session, retire_resolved_command_recovery,
-        select_recent_dictation_result, should_persist_completed_dictation, DictationRecoveryState,
+        recent_dictation_text_for_session, release_recent_dictation_session_paste,
+        retire_resolved_command_recovery, select_recent_dictation_result,
+        should_persist_completed_dictation, unsent_paste_reply, DictationRecoveryState,
         RecentDictationResult, RECENT_DICTATION_RESULT_LIMIT,
     };
 
@@ -7317,6 +7363,28 @@ mod recent_dictation_result_tests {
                 .unwrap()
                 .text,
             "older words"
+        );
+    }
+
+    #[test]
+    fn a_paste_that_sent_nothing_gives_the_pill_its_try_back() {
+        let mut row = result("my words");
+        row.owner_session_id = Some(5);
+        let mut rows = vec![row];
+        let pill = serde_json::json!({ "sessionId": 5, "expectedText": "my words" });
+
+        assert!(claim_recent_dictation_session_paste(&mut rows, &pill).is_ok());
+        release_recent_dictation_session_paste(&mut rows, &pill);
+        assert!(claim_recent_dictation_session_paste(&mut rows, &pill).is_ok());
+
+        let reply = unsent_paste_reply(&pill, "No paste was sent.".into()).unwrap();
+        assert_eq!(reply["sent"], false);
+        assert_eq!(reply["pasted"], false);
+        // The shortcut and the tray have no try to give back and still fail.
+        let tray = serde_json::json!({ "index": 0 });
+        assert_eq!(
+            unsent_paste_reply(&tray, "No paste was sent.".into()),
+            Err("No paste was sent.".to_string())
         );
     }
 
