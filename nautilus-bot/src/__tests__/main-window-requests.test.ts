@@ -63,9 +63,7 @@ describe("requests while the main window mounts", () => {
     expect(send).not.toHaveBeenCalled();
     requests.ready();
     requests.ready();
-    expect(send.mock.calls).toEqual([
-      [win, "sidecar:event:main-view-requested", { view: "recordings" }],
-      [win, "sidecar:event:meeting-start-requested", {}],
-    ]);
+    // The renderer opens Meetings itself when it receives the consent request.
+    expect(send.mock.calls).toEqual([[win, "sidecar:event:meeting-start-requested", {}]]);
   });
 });
