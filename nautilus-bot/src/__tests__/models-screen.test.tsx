@@ -824,7 +824,9 @@ describe("Models screen", () => {
     expect(await within(meetingsRow).findByRole("button", { name: "Downloading…" })).toBeDisabled();
     await waitFor(() => expect(emitProgress).not.toBeNull());
     act(() => {
-      emitProgress?.({ payload: ["parakeet", 37.2] });
+      emitProgress?.({ payload: ["parakeet", 37.2, "parakeet-tdt-0.6b-v3"] });
+      // Another model of the same engine, downloading from another screen.
+      emitProgress?.({ payload: ["parakeet", 90, "parakeet-tdt-0.6b-v2"] });
     });
     expect(await within(meetingsRow).findByRole("button", { name: "Downloading 37%" })).toBeDisabled();
 

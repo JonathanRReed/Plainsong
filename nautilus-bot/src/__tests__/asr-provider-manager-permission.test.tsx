@@ -278,3 +278,43 @@ describe("AsrProviderManager cloud speech disclosure", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("AsrProviderManager download errors", () => {
+  it("shows a failed download only on the model that failed", async () => {
+    let selectedModelId = "base.en";
+    const whisper = () => ({
+      providerType: "whisper", name: "Whisper", description: "Local",
+      isAvailable: false, inferenceEnabled: true, selectedModelId,
+      modelOptions: [
+        { id: "base.en", label: "Whisper Base (English)" },
+        { id: "small", label: "Whisper Small" },
+      ],
+      downloadStatus: "not_downloaded", platformReadiness: null,
+      runtimeStatus: "missing_model", runtimeMessage: null,
+      runtimeDetails: { setupAction: null }, engineDiagnostics: null,
+      modelInfo: { name: selectedModelId, sizeMb: 142, languages: ["en"] },
+    });
+    mocks.getSettings.mockResolvedValue(appleSettings);
+    mocks.getPermissionDiagnostics.mockResolvedValue({ notes: [] });
+    mocks.getInventory.mockImplementation(async () => [whisper()]);
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "download_asr_models") throw new Error("The disk is full");
+      if (command === "get_asr_providers") return [whisper()];
+      return command === "list_asr_benchmarks" ? [] : null;
+    });
+    render(<AsrProviderManager />);
+    fireEvent.click(await screen.findByText("Repair speech models"));
+    fireEvent.click(await screen.findByRole("button", { name: /^download/i }));
+    expect(await screen.findByText(/disk is full/i)).toBeInTheDocument();
+
+    const show = async (modelId: string) => {
+      selectedModelId = modelId;
+      fireEvent.click(screen.getByRole("button", { name: "Repair" }));
+      await screen.findByText(modelId);
+    };
+    await show("small");
+    expect(screen.queryByText(/disk is full/i)).not.toBeInTheDocument();
+    await show("base.en");
+    expect(screen.getByText(/disk is full/i)).toBeInTheDocument();
+  });
+});

@@ -152,11 +152,10 @@ export function ModelsScreen({
   const [busyRouteId, setBusyRouteId] = useState<string | null>(null);
   const [removingRouteId, setRemovingRouteId] = useState<string | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
-  // The provider whose model the busy row is downloading, and how far it is.
-  // The sidecar reports progress per provider, so it is shown only for the
-  // one download this screen started.
+  // The model the busy row is downloading, and how far it is.
   const [routeDownload, setRouteDownload] = useState<{
     providerType: string;
+    modelId: string;
     percent: number | null;
   } | null>(null);
   const [cancellingLanguageInstall, setCancellingLanguageInstall] =
@@ -726,10 +725,14 @@ export function ModelsScreen({
     if (!upgradeBusy) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    void listen<[string, number]>("asr-download-progress", ({ payload }) => {
+    void listen<[string, number, string]>("asr-download-progress", ({ payload }) => {
       if (disposed || !Array.isArray(payload)) return;
-      const [providerType, percent] = payload;
-      if (providerType === ggufParakeetRoute?.providerType && Number.isFinite(percent)) {
+      const [providerType, percent, modelId] = payload;
+      if (
+        providerType === ggufParakeetRoute?.providerType &&
+        modelId === ggufParakeetRoute.modelId &&
+        Number.isFinite(percent)
+      ) {
         setUpgradePercent(Math.max(0, Math.min(100, percent)));
       }
     })
@@ -742,20 +745,25 @@ export function ModelsScreen({
       disposed = true;
       unlisten?.();
     };
-  }, [upgradeBusy, ggufParakeetRoute?.providerType]);
+  }, [upgradeBusy, ggufParakeetRoute?.providerType, ggufParakeetRoute?.modelId]);
 
   const routeDownloadProvider = routeDownload?.providerType ?? null;
+  const routeDownloadModel = routeDownload?.modelId ?? null;
   useEffect(() => {
     if (!routeDownloadProvider) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    void listen<[string, number]>("asr-download-progress", ({ payload }) => {
+    void listen<[string, number, string]>("asr-download-progress", ({ payload }) => {
       if (disposed || !Array.isArray(payload)) return;
-      const [providerType, percent] = payload;
-      if (providerType === routeDownloadProvider && Number.isFinite(percent)) {
+      const [providerType, percent, modelId] = payload;
+      if (
+        providerType === routeDownloadProvider &&
+        modelId === routeDownloadModel &&
+        Number.isFinite(percent)
+      ) {
         setRouteDownload((current) =>
-          current?.providerType === providerType
-            ? { providerType, percent: Math.max(0, Math.min(100, percent)) }
+          current?.providerType === providerType && current.modelId === modelId
+            ? { ...current, percent: Math.max(0, Math.min(100, percent)) }
             : current,
         );
       }
@@ -769,7 +777,7 @@ export function ModelsScreen({
       disposed = true;
       unlisten?.();
     };
-  }, [routeDownloadProvider]);
+  }, [routeDownloadProvider, routeDownloadModel]);
   const busyRoutePercent = routeDownload?.percent ?? null;
 
   // The readiness cause names model ids ("…-q8_0 is not downloaded for
@@ -907,7 +915,11 @@ export function ModelsScreen({
       }
 
       setBusyRouteId(route.routeId);
-      setRouteDownload({ providerType: route.providerType, percent: null });
+      setRouteDownload({
+        providerType: route.providerType,
+        modelId: route.modelId,
+        percent: null,
+      });
       setActionError(null);
       try {
         await downloadAsrModels(route.providerType, route.modelId);

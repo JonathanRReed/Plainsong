@@ -845,13 +845,13 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
     [availableRouteIds, configuredMeeting],
   );
   const [downloadPercent, setDownloadPercent] = useState<number | null>(null);
-  const downloadingProviderTypeRef = useRef<AsrProviderType | null>(null);
+  const downloadingModelRef = useRef<string | null>(null);
   const [meetingModelState, setMeetingModelState] = useState<
     "idle" | "downloading" | "done" | "error"
   >("idle");
   const [meetingModelError, setMeetingModelError] = useState<string | null>(null);
   const [meetingDownloadPercent, setMeetingDownloadPercent] = useState<number | null>(null);
-  const meetingDownloadingProviderTypeRef = useRef<AsrProviderType | null>(null);
+  const meetingDownloadingModelRef = useRef<string | null>(null);
   const modelInteractionStartedRef = useRef(false);
   const modelSelectionChangedRef = useRef(false);
   // Captures whatever dictation route was already persisted at mount, so
@@ -1556,18 +1556,19 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
     }
   }, []);
 
-  // The sidecar reports real download progress as ["providerType", percent]
-  // (see download_asr_models in rust-sidecar/src/lib.rs); wire it up instead
+  // The sidecar reports real download progress as [providerType, percent,
+  // modelId] (see download_asr_models in dispatch.rs); wire it up instead
   // of showing only an indeterminate spinner for the whole download.
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let cancelled = false;
-    void listen<[AsrProviderType, number]>("asr-download-progress", (event) => {
-      const [providerType, percent] = event.payload;
-      if (providerType === downloadingProviderTypeRef.current) {
+    void listen<[AsrProviderType, number, string]>("asr-download-progress", (event) => {
+      const [providerType, percent, modelId] = event.payload;
+      const key = `${providerType}:${modelId}`;
+      if (key === downloadingModelRef.current) {
         setDownloadPercent(percent);
       }
-      if (providerType === meetingDownloadingProviderTypeRef.current) {
+      if (key === meetingDownloadingModelRef.current) {
         setMeetingDownloadPercent(percent);
       }
     }).then((fn) => {
@@ -1665,7 +1666,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
     setModelState("downloading");
     setModelError(null);
     setDownloadPercent(0);
-    downloadingProviderTypeRef.current = providerType;
+    downloadingModelRef.current = `${providerType}:${id}`;
     try {
       // Decided before the download, from what the step showed: "One
       // download covers dictation and meetings" is what the reader agreed to.
@@ -1711,7 +1712,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
       setModelError(describeModelDownloadError(error));
       return false;
     } finally {
-      downloadingProviderTypeRef.current = null;
+      downloadingModelRef.current = null;
     }
   }, [meetingsFollowDictation, modelSelectionHydration, routeSummaryFor]);
 
@@ -1728,7 +1729,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
     setPairedMeetingError(null);
     if (needsDownload) {
       setMeetingDownloadPercent(0);
-      meetingDownloadingProviderTypeRef.current = providerType;
+      meetingDownloadingModelRef.current = `${providerType}:${modelId}`;
     }
     try {
       if (needsDownload) {
@@ -1750,7 +1751,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
       setPairedMeetingError(describeModelDownloadError(error));
       return false;
     } finally {
-      meetingDownloadingProviderTypeRef.current = null;
+      meetingDownloadingModelRef.current = null;
     }
   }, [availableRouteIds]);
 
@@ -1954,7 +1955,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
         return true;
       }
 
-      meetingDownloadingProviderTypeRef.current = route.providerType;
+      meetingDownloadingModelRef.current = `${route.providerType}:${route.modelId}`;
       await downloadAsrModels(route.providerType, route.modelId);
       if (!mountedRef.current) {
         return false;
@@ -1980,7 +1981,7 @@ export function FirstRunWizard({ mode = "full", onComplete }: Props) {
       setMeetingModelError(describeModelDownloadError(error));
       return false;
     } finally {
-      meetingDownloadingProviderTypeRef.current = null;
+      meetingDownloadingModelRef.current = null;
     }
   }, [applyRecommendedMeetingRoute, meetingTarget, refreshMeetingSetup]);
 

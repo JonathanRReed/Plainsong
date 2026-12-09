@@ -3296,8 +3296,8 @@ describe("FirstRunWizard", () => {
       () => new Promise<void>((resolve) => { resolveDownload = resolve; })
     );
 
-    let progressHandler: ((event: { payload: [string, number] }) => void) | undefined;
-    vi.mocked(listen).mockImplementationOnce(((_event: string, handler: (event: { payload: [string, number] }) => void) => {
+    let progressHandler: ((event: { payload: [string, number, string] }) => void) | undefined;
+    vi.mocked(listen).mockImplementationOnce(((_event: string, handler: (event: { payload: [string, number, string] }) => void) => {
       progressHandler = handler;
       return Promise.resolve(() => {});
     }) as typeof listen);
@@ -3315,7 +3315,9 @@ describe("FirstRunWizard", () => {
 
     expect(progressHandler).toBeDefined();
     act(() => {
-      progressHandler?.({ payload: ["whisper", 42] });
+      progressHandler?.({ payload: ["whisper", 42, "base.en"] });
+      // Another model of the same engine is not this download.
+      progressHandler?.({ payload: ["whisper", 90, "small"] });
     });
 
     expect(await screen.findByText(/42%/)).toBeInTheDocument();

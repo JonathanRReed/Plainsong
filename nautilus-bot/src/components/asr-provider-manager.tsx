@@ -111,6 +111,10 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
   const [providerErrors, setProviderErrors] = useState<Record<string, string>>(
     {},
   );
+  // Keyed like progress: a failure belongs to the model that failed.
+  const [downloadErrors, setDownloadErrors] = useState<Record<string, string>>(
+    {},
+  );
   const [downloadProgress, setDownloadProgress] = useState<
     Record<string, number>
   >({});
@@ -573,6 +577,11 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
       delete next[providerType];
       return next;
     });
+    setDownloadErrors((prev) => {
+      const next = { ...prev };
+      delete next[progressKey];
+      return next;
+    });
 
     try {
       await invoke("download_asr_models", { providerType });
@@ -581,10 +590,7 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
     } catch (error) {
       console.error("Failed to download models:", error);
       const message = describeModelDownloadError(error);
-      setProviderErrors((prev) => ({
-        ...prev,
-        [providerType]: message,
-      }));
+      setDownloadErrors((prev) => ({ ...prev, [progressKey]: message }));
     } finally {
       // Clear progress on completion (success or failure)
       setDownloadProgress((prev) => {
@@ -1413,7 +1419,9 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
       selection.reason === "runtime_unavailable"
         ? (provider.runtimeMessage ?? "Needs setup.")
         : null;
-    const providerError = providerErrors[provider.providerType];
+    const providerError =
+      providerErrors[provider.providerType] ??
+      downloadErrors[`${provider.providerType}:${provider.selectedModelId}`];
     const modelOptions = provider.modelOptions ?? [];
     const selectedModelId =
       provider.selectedModelId || modelOptions[0]?.id || "";
