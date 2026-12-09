@@ -3330,6 +3330,15 @@ export function SettingsView() {
           onContactsChange={(enabled) => updateTranscription({ dictationContactNames: enabled })}
         />
         <SettingsSwitch
+          settingId="cloud-saved-words"
+          label="Send saved words to cloud speech services"
+          description="Helps a cloud speech service spell names and terms from your dictionary and snippets. Turn off to send audio only. Speech models on this Mac use them either way, and meetings never send them."
+          checked={settings.transcription.dictationSendSavedWordsToCloud ?? true}
+          onCheckedChange={(checked) =>
+            updateTranscription({ dictationSendSavedWordsToCloud: checked })
+          }
+        />
+        <SettingsSwitch
           settingId="match-surrounding"
           label="Match surrounding text"
           description="Mid-sentence, adds the space and keeps lowercase, and spells names the way the field already does. Password fields are skipped, and nothing it reads is kept or sent."
