@@ -6,6 +6,12 @@ import {
 } from "../../electron/meeting-transcription-quit-guard";
 import { createDictationQuitGuard } from "../../electron/dictation-quit-guard";
 import { createMeetingQuitDraftCoordinator } from "../../electron/meeting-quit-drafts";
+import {
+  lifecycleEventForFinishedTranscription,
+  nextActiveMeetingPhase,
+  nextActiveMeetingRecordingId,
+  type MeetingLifecyclePhase,
+} from "../../electron/meeting-lifecycle";
 
 async function settle() {
   for (let index = 0; index < 10; index += 1) await Promise.resolve();
@@ -202,5 +208,40 @@ describe("meeting transcription quit guard", () => {
     const timedOut = meetingTranscriptionQuitPromptContent(true);
     expect(timedOut.buttons).toEqual(["Wait", "Quit and Transcribe Later"]);
     expect(timedOut.detail).toMatch(/could not confirm that transcription finished/);
+  });
+});
+
+describe("a meeting that finishes transcribing while another owns the overlay", () => {
+  it("stops counting as transcribing once its status says so", async () => {
+    const quit = vi.fn();
+    const guard = createMeetingTranscriptionQuitGuard({ ask: async () => "wait", quit });
+    let activeId: string | null = "a";
+    let activePhase: MeetingLifecyclePhase | null = "processing";
+    // Import B owns the overlay now, so A's deferral arrives as a status only.
+    for (const event of [{ phase: "processing" as const, recordingId: "b" }, { phase: "ready" as const, recordingId: "b" }]) {
+      activeId = nextActiveMeetingRecordingId(activeId, event, activePhase);
+      activePhase = nextActiveMeetingPhase(activePhase, activeId, event);
+    }
+    expect([activeId, activePhase]).toEqual(["a", "processing"]);
+    expect(guard.beforeQuit(activePhase)).toBe(false);
+    await settle();
+
+    const finished = lifecycleEventForFinishedTranscription(activeId, activePhase, "a", "pending");
+    expect(finished).toEqual({ phase: "recoverable", recordingId: "a" });
+    activeId = nextActiveMeetingRecordingId(activeId, finished!, activePhase);
+    activePhase = nextActiveMeetingPhase(activePhase, activeId, finished!);
+    expect([activeId, activePhase]).toEqual([null, null]);
+    guard.onMeetingPhase(activePhase);
+    expect(quit).toHaveBeenCalledOnce();
+  });
+
+  it("leaves a capturing meeting and other meetings alone", () => {
+    expect(lifecycleEventForFinishedTranscription("a", "recording", "a", "completed")).toBeNull();
+    expect(lifecycleEventForFinishedTranscription("a", "processing", "b", "completed")).toBeNull();
+    expect(lifecycleEventForFinishedTranscription("a", "processing", "a", "processing")).toBeNull();
+    expect(lifecycleEventForFinishedTranscription("a", "processing", "a", "error")).toEqual({
+      phase: "error",
+      recordingId: "a",
+    });
   });
 });

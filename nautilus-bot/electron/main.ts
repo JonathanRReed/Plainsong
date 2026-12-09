@@ -222,6 +222,7 @@ import { trustedSenderFrameUrl } from "./trusted-sender";
 import {
   finalizeMeetingWithinBudget,
   interruptedMeetingMessage,
+  lifecycleEventForFinishedTranscription,
   nextActiveMeetingPhase,
   nextActiveMeetingRecordingId,
   resolveMeetingStopId,
@@ -4811,6 +4812,22 @@ async function bootstrap() {
       const { recordingId, status } = payload as { recordingId?: unknown; status?: unknown };
       if (typeof recordingId === "string" && typeof status === "string") {
         meetingTranscriptionQuitGuard.onRecordingStatus(recordingId, status);
+        const finished = lifecycleEventForFinishedTranscription(
+          activeMeetingRecordingId,
+          activeMeetingPhase,
+          recordingId,
+          status,
+        );
+        if (finished) {
+          activeMeetingRecordingId = nextActiveMeetingRecordingId(
+            activeMeetingRecordingId,
+            finished,
+            activeMeetingPhase,
+          );
+          activeMeetingPhase = nextActiveMeetingPhase(activeMeetingPhase, activeMeetingRecordingId, finished);
+          meetingTranscriptionQuitGuard.onMeetingPhase(activeMeetingPhaseForQuit());
+          refreshTray();
+        }
       }
     }
 
