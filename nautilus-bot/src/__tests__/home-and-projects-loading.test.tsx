@@ -154,6 +154,51 @@ describe("Refreshing keeps what is already on screen", () => {
   });
 });
 
+describe("Projects before the first load finishes", () => {
+  it("does not claim a project has no recordings", async () => {
+    mocks.getRecordings.mockImplementation(never);
+    renderCached(<ProjectsView />);
+
+    expect(await screen.findByText("Client calls")).toBeInTheDocument();
+    expect(screen.queryByText("0 recordings")).not.toBeInTheDocument();
+  });
+
+  it("does not claim a count after recordings fail to load", async () => {
+    mocks.getRecordings.mockRejectedValue(new Error("database is locked"));
+    renderCached(<ProjectsView />);
+
+    expect(await screen.findByText("Recording count unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("0 recordings")).not.toBeInTheDocument();
+  });
+});
+
+describe("Home's Projects tab", () => {
+  async function openProjectsTab() {
+    renderCached(<DashboardView />);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Projects" }), { button: 0 });
+  }
+
+  it("says it is loading, not that there are no projects", async () => {
+    mocks.getProjects.mockImplementation(never);
+    await openProjectsTab();
+
+    expect(await screen.findByText("Loading projects…")).toBeInTheDocument();
+    expect(screen.queryByText("No projects yet")).not.toBeInTheDocument();
+  });
+
+  it("offers a Retry after a failed load", async () => {
+    mocks.getProjects.mockRejectedValue(new Error("database is locked"));
+    await openProjectsTab();
+
+    expect(await screen.findByText("Couldn't load projects")).toBeInTheDocument();
+    expect(screen.queryByText("No projects yet")).not.toBeInTheDocument();
+
+    mocks.getProjects.mockResolvedValue([project]);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Client calls")).toBeInTheDocument();
+  });
+});
+
 describe("Home people memory", () => {
   it("offers a Retry in plain words after a failure", async () => {
     mocks.getRelationshipMemory

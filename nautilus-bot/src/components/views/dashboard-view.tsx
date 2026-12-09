@@ -94,7 +94,12 @@ function openRecording(recording: Recording) {
 }
 
 export function DashboardView() {
-  const { projects } = useProjects();
+  const {
+    projects,
+    hasLoaded: projectsHasLoaded,
+    error: projectsError,
+    refetch: refetchProjects,
+  } = useProjects();
   const {
     recordings,
     isLoading: recordingsLoading,
@@ -645,7 +650,19 @@ export function DashboardView() {
             </TabsContent>
 
             <TabsContent value="projects" className="space-y-4">
-              {projects.length === 0 ? (
+              {projects.length === 0 && projectsError ? (
+                <div role="alert" className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+                  <p className="font-serif text-base font-medium">Couldn't load projects</p>
+                  <Button type="button" variant="outline" size="sm" onClick={() => void refetchProjects()}>
+                    Retry
+                  </Button>
+                </div>
+              ) : projects.length === 0 && !projectsHasLoaded ? (
+                <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
+                  <span className="neume" aria-hidden="true" />
+                  <p className="font-serif text-sm text-muted-foreground">Loading projects…</p>
+                </div>
+              ) : projects.length === 0 ? (
                 <div className="flex flex-col items-center justify-center gap-2 py-16 text-center">
                   <span className="neume neume-hollow" />
                   <p className="font-serif text-base font-medium">No projects yet</p>

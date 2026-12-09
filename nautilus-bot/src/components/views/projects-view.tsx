@@ -15,7 +15,11 @@ import { AlertCircle, ChevronRight, Folder, Loader2, Plus } from "lucide-react";
 export function ProjectsView() {
   const { projects, isLoading, hasLoaded, error, createProject, refetch } = useProjects();
   const loadingFirstProjects = isLoading && !hasLoaded;
-  const { recordings } = useRecordings();
+  const {
+    recordings,
+    hasLoaded: recordingsHasLoaded,
+    error: recordingsError,
+  } = useRecordings();
   const [showNewProject, setShowNewProject] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
   const [newProjectDescription, setNewProjectDescription] = useState("");
@@ -122,7 +126,11 @@ export function ProjectsView() {
                         <div className="min-w-0">
                           <CardTitle className="text-lg">{project.name}</CardTitle>
                           <p className="text-sm text-muted-foreground">
-                            {recordingCountByProject[project.id] ?? 0} recordings
+                            {recordingsHasLoaded
+                              ? `${recordingCountByProject[project.id] ?? 0} recordings`
+                              : recordingsError
+                                ? "Recording count unavailable"
+                                : "Counting recordings…"}
                           </p>
                         </div>
                       </div>

@@ -24,6 +24,7 @@ const recordingsMock = vi.hoisted(() => ({
     },
   ],
   isLoading: false,
+  hasLoaded: true,
   error: null as string | null,
 }));
 
@@ -77,6 +78,7 @@ describe("ExportsView", () => {
       },
     ];
     recordingsMock.isLoading = false;
+    recordingsMock.hasLoaded = true;
     recordingsMock.error = null;
     exportsMocks.listExportTemplates.mockResolvedValue([
       {
@@ -593,5 +595,26 @@ describe("ExportsView", () => {
       "Settings > Privacy & data > Export folder",
     );
     expect(screen.queryByText(/outside approved/)).not.toBeInTheDocument();
+  });
+
+  it("shows the empty state only once loaded, and keeps it through a refresh", () => {
+    recordingsMock.recordings = [];
+    recordingsMock.isLoading = true;
+    recordingsMock.hasLoaded = false;
+    const view = render(<ExportsView />);
+    expect(screen.queryByText("No recordings to export")).not.toBeInTheDocument();
+
+    recordingsMock.isLoading = false;
+    view.rerender(<ExportsView />);
+    // A first load that failed has nothing to say about what exists.
+    expect(screen.queryByText("No recordings to export")).not.toBeInTheDocument();
+
+    recordingsMock.hasLoaded = true;
+    view.rerender(<ExportsView />);
+    expect(screen.getByText("No recordings to export")).toBeInTheDocument();
+
+    recordingsMock.isLoading = true;
+    view.rerender(<ExportsView />);
+    expect(screen.getByText("No recordings to export")).toBeInTheDocument();
   });
 });

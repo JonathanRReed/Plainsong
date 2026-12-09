@@ -112,7 +112,7 @@ function PreviewPlaceholder({ children }: { children: string }) {
 }
 
 export function ExportsView() {
-  const { recordings, isLoading: recordingsLoading, error: recordingsError } = useRecordings();
+  const { recordings, hasLoaded: recordingsHasLoaded, error: recordingsError } = useRecordings();
   const [recordingId, setRecordingId] = useState<string>("");
   const [format, setFormat] = useState<ExportFormat>("markdown");
   const [redactionLevel, setRedactionLevel] = useState<RedactionLevel>("basic");
@@ -348,7 +348,7 @@ export function ExportsView() {
             </div>
           ) : null}
 
-          {!recordingsLoading && !recordingsError && recordings.length === 0 ? (
+          {recordingsHasLoaded && !recordingsError && recordings.length === 0 ? (
             <EmptyState
               icon={<FileAudio className="h-8 w-8" />}
               title="No recordings to export"
