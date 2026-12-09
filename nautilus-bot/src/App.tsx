@@ -685,7 +685,7 @@ function AppShell() {
           ref={mainRef}
           tabIndex={-1}
           aria-label={`${activeViewLabel} workspace`}
-          className="app-main-surface min-w-0 flex-1 overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
+          className="app-main-surface min-w-0 flex-1 overflow-hidden outline-none"
         >
           <Suspense
             fallback={

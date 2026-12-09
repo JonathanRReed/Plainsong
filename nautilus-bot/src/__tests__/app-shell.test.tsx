@@ -393,6 +393,9 @@ describe("App shell", () => {
       name: "Dictation workspace",
     });
     expect(initialMain).toHaveAttribute("tabindex", "-1");
+    // The region takes focus for screen readers without framing the page.
+    expect(initialMain).toHaveClass("outline-none");
+    expect(initialMain.className).not.toMatch(/focus(-visible)?:(outline-\d|ring)/);
 
     fireEvent.keyDown(window, { key: "h", ctrlKey: true, shiftKey: true });
 

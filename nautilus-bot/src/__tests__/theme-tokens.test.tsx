@@ -317,6 +317,12 @@ describe("control boundaries", () => {
     expect(pale).toEqual([]);
   });
 
+  it("tints native checkboxes with the theme's gold, not the system blue", () => {
+    expect(css).toMatch(
+      /input\[type="checkbox"\],\s*input\[type="radio"\] \{\s*accent-color: var\(--color-gold\);/,
+    );
+  });
+
   it("edges an on switch at 3:1 on Vellum", () => {
     render(<Switch aria-label="Setting" defaultChecked />);
     const edge = classToken(

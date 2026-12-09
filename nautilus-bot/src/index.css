@@ -316,6 +316,10 @@
   [role="combobox"] {
     border-color: var(--control-edge);
   }
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--color-gold);
+  }
   body {
     @apply bg-background text-foreground font-sans;
     -webkit-font-smoothing: antialiased;
