@@ -7564,6 +7564,50 @@ describe("DictationView modes", () => {
       await expect(canLeaveMainView("dictation")).resolves.toBe(true);
     });
 
+    // Every optional field a saved profile can carry, each away from its default.
+    const fullProfile = {
+      id: "full", name: "French replies", description: "Answers in English", baseModePreset: "email",
+      customPrompt: "Keep it short", profile: "power_rewrite", routePreference: "cloud",
+      languageOverride: "fr", livePreviewEnabled: false, numbersAsDigits: false,
+      insertionMode: "clipboard_only", contextSource: "selected_text", saveToInbox: false,
+      copyToClipboard: true, commandModeEnabled: true, dictationProvider: "whisper",
+      dictationModelId: "base", aiProvider: "openai", aiModelId: "gpt-test",
+      activationAppMatcher: "Mail", activationDomainMatcher: "mail.example.com",
+      translateToEnglish: true, voiceEdit: true,
+    };
+    const savedModes = () => (backendMocks.saveSettings.mock.calls.at(-1)![0] as Settings)
+      .transcription.dictationCustomModes!;
+
+    it("saves every field of a loaded profile unchanged, twice over", async () => {
+      backendMocks.transcriptionOverrides.dictationCustomModes = [fullProfile];
+      render(<DictationView />);
+      await openConfigTab("Profiles");
+      fireEvent.click(await screen.findByRole("button", { name: "Use profile" }));
+      await waitFor(() => expect(screen.getByLabelText("Profile name")).toHaveValue("French replies"));
+      expect(screen.getByRole("checkbox", { name: "Translate to English" })).toBeChecked();
+
+      for (let press = 0; press < 2; press += 1) {
+        backendMocks.saveSettings.mockClear();
+        fireEvent.click(screen.getByRole("button", { name: "Update profile" }));
+        await waitFor(() => expect(backendMocks.saveSettings).toHaveBeenCalled());
+        expect(savedModes()).toEqual([fullProfile]);
+      }
+      expect(screen.getByRole("checkbox", { name: "Translate to English" })).toBeChecked();
+    });
+
+    it("does not copy the loaded profile's translation into an installed style", async () => {
+      backendMocks.transcriptionOverrides.dictationCustomModes = [{ ...fullProfile, voiceEdit: false }];
+      render(<DictationView />);
+      await openConfigTab("Profiles");
+      fireEvent.click(await screen.findByRole("button", { name: "Use profile" }));
+      await waitFor(() => expect(screen.getByRole("checkbox", { name: "Translate to English" })).toBeChecked());
+      backendMocks.saveSettings.mockClear();
+      fireEvent.click(screen.getAllByRole("button", { name: "Install and use" })[0]!);
+      await waitFor(() => expect(backendMocks.saveSettings).toHaveBeenCalled());
+      expect(savedModes()).toHaveLength(2);
+      expect(savedModes()[1]!.translateToEnglish).toBe(false);
+    });
+
     const snippet = { id: "snippet-1", trigger: "brb", expansion: "be right back", appScope: null,
       caseSensitive: false, enabled: true, categoryScope: null,
       createdAt: "2026-03-14T10:00:00Z", updatedAt: "2026-03-14T10:00:00Z" };

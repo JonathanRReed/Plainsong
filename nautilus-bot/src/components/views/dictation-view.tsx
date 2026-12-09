@@ -808,6 +808,24 @@ function createCustomModeDraft(
   };
 }
 
+function customModeDraftFrom(
+  mode: DictationCustomMode,
+  livePreviewFallback: boolean,
+): DictationCustomModeDraft {
+  return createCustomModeDraft({
+    name: mode.name,
+    description: mode.description,
+    baseModePreset: mode.baseModePreset ?? DEFAULT_BASE_MODE,
+    customPrompt: mode.customPrompt ?? "",
+    activationAppMatcher: mode.activationAppMatcher ?? "",
+    activationDomainMatcher: mode.activationDomainMatcher ?? "",
+    languageOverride: mode.languageOverride ?? "",
+    livePreviewEnabled: mode.livePreviewEnabled ?? livePreviewFallback,
+    numbersAsDigits: customModeNumbersChoice(mode.numbersAsDigits),
+    translateToEnglish: mode.translateToEnglish ?? false,
+  });
+}
+
 function getDictationPhaseSummary(
   phase: DictationPhase,
   message: string | null,
@@ -3240,21 +3258,7 @@ export function DictationView() {
     const insertionMode = normalizeInsertionMode(mode.insertionMode);
     setDictationModePreset("custom");
     setSelectedCustomModeId(mode.id);
-    loadCustomModeDraft(
-      createCustomModeDraft({
-        name: mode.name,
-        description: mode.description,
-        baseModePreset: mode.baseModePreset ?? DEFAULT_BASE_MODE,
-        customPrompt: mode.customPrompt ?? "",
-        activationAppMatcher: mode.activationAppMatcher ?? "",
-        activationDomainMatcher: mode.activationDomainMatcher ?? "",
-        languageOverride: mode.languageOverride ?? "",
-        livePreviewEnabled:
-          mode.livePreviewEnabled ?? dictationLivePreviewEnabled,
-        numbersAsDigits: customModeNumbersChoice(mode.numbersAsDigits),
-        translateToEnglish: mode.translateToEnglish ?? false,
-      }),
-    );
+    loadCustomModeDraft(customModeDraftFrom(mode, dictationLivePreviewEnabled));
     setDictationProfile(mode.profile);
     setDictationRoutePreference(
       mode.routePreference ?? dictationRoutePreference,
@@ -3305,20 +3309,7 @@ export function DictationView() {
     setDictationCustomModes(nextModes);
     setDictationModePreset("custom");
     setSelectedCustomModeId(nextMode.id);
-    loadCustomModeDraft(
-      createCustomModeDraft({
-        name: nextMode.name,
-        description: nextMode.description,
-        baseModePreset: nextMode.baseModePreset ?? DEFAULT_BASE_MODE,
-        customPrompt: nextMode.customPrompt ?? "",
-        activationAppMatcher: nextMode.activationAppMatcher ?? "",
-        activationDomainMatcher: nextMode.activationDomainMatcher ?? "",
-        languageOverride: nextMode.languageOverride ?? "",
-        livePreviewEnabled:
-          nextMode.livePreviewEnabled ?? dictationLivePreviewEnabled,
-        numbersAsDigits: customModeNumbersChoice(nextMode.numbersAsDigits),
-      }),
-    );
+    loadCustomModeDraft(customModeDraftFrom(nextMode, dictationLivePreviewEnabled));
     await persistDictationPreferences({
       engineMode: nextMode,
       modePreset: "custom",
@@ -3355,6 +3346,9 @@ export function DictationView() {
       livePreviewEnabled:
         style.livePreviewEnabled ?? dictationLivePreviewEnabled,
       voiceEdit: style.voiceEdit ?? false,
+      translateToEnglish:
+        dictationCustomModes.find((mode) => mode.id === style.id)
+          ?.translateToEnglish ?? false,
     });
     const nextModes = dictationCustomModes.some(
       (mode) => mode.id === nextMode.id,
@@ -3379,20 +3373,7 @@ export function DictationView() {
     setDictationCustomModes(nextModes);
     setDictationModePreset("custom");
     setSelectedCustomModeId(nextMode.id);
-    loadCustomModeDraft(
-      createCustomModeDraft({
-        name: nextMode.name,
-        description: nextMode.description,
-        baseModePreset: nextMode.baseModePreset ?? DEFAULT_BASE_MODE,
-        customPrompt: nextMode.customPrompt ?? "",
-        activationAppMatcher: nextMode.activationAppMatcher ?? "",
-        activationDomainMatcher: nextMode.activationDomainMatcher ?? "",
-        languageOverride: nextMode.languageOverride ?? "",
-        livePreviewEnabled:
-          nextMode.livePreviewEnabled ?? dictationLivePreviewEnabled,
-        numbersAsDigits: customModeNumbersChoice(nextMode.numbersAsDigits),
-      }),
-    );
+    loadCustomModeDraft(customModeDraftFrom(nextMode, dictationLivePreviewEnabled));
     setDictationProfile(nextMode.profile);
     setDictationRoutePreference(
       nextMode.routePreference ?? dictationRoutePreference,
@@ -3445,25 +3426,7 @@ export function DictationView() {
 
   useEffect(() => {
     if (selectedCustomMode) {
-      loadCustomModeDraft(
-        createCustomModeDraft({
-          name: selectedCustomMode.name,
-          description: selectedCustomMode.description,
-          baseModePreset:
-            selectedCustomMode.baseModePreset ?? DEFAULT_BASE_MODE,
-          customPrompt: selectedCustomMode.customPrompt ?? "",
-          activationAppMatcher: selectedCustomMode.activationAppMatcher ?? "",
-          activationDomainMatcher:
-            selectedCustomMode.activationDomainMatcher ?? "",
-          languageOverride: selectedCustomMode.languageOverride ?? "",
-          livePreviewEnabled:
-            selectedCustomMode.livePreviewEnabled ??
-            dictationLivePreviewEnabled,
-          numbersAsDigits: customModeNumbersChoice(
-            selectedCustomMode.numbersAsDigits,
-          ),
-        }),
-      );
+      loadCustomModeDraft(customModeDraftFrom(selectedCustomMode, dictationLivePreviewEnabled));
       return;
     }
     if (dictationModePreset === "custom") {
