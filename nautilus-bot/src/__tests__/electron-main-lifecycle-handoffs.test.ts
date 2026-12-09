@@ -107,6 +107,7 @@ describe("main-process lifecycle handoffs", () => {
       {
         LINK_NOTICE_LOAD_WAIT_MS: 50,
         OVERLAY_EVENT_SETTLE_MS: 0,
+        pendingLinkStart: null,
         showDictationOverlayEnabled: false,
         getOrCreateOverlayWindow: () => overlay,
         showOverlayWindow: () => actions.push("show pill"),
@@ -127,6 +128,50 @@ describe("main-process lifecycle handoffs", () => {
     ]);
     expect(resend).toHaveBeenCalledWith(overlay, "dictation-source-notice", {
       source: "deep_link", message: "Recording from a link", durationMs: 1000,
+    });
+  });
+
+  it("starts once for two record links, and not at all when a stop link arrives first", async () => {
+    const run = async (second: "record" | "stop") => {
+      const started: string[] = [];
+      let loaded: () => void = () => {};
+      const overlay = {
+        webContents: {
+          isLoadingMainFrame: () => true,
+          once: (_event: string, done: () => void) => { loaded = done; },
+        },
+      };
+      const perform = evaluate(
+        ["overlayLoaded", "announceLinkStartedRecording", "performDeepLink"].map(functionSource).join("\n"),
+        "performDeepLink",
+        {
+          LINK_NOTICE_LOAD_WAIT_MS: 5_000,
+          OVERLAY_EVENT_SETTLE_MS: 0,
+          pendingLinkStart: null,
+          getOrCreateOverlayWindow: () => overlay,
+          showOverlayWindow: () => {},
+          broadcastRendererEvent: () => {},
+          resendOverlayEventWhenReady: () => {},
+          LINK_RECORDING_NOTICE, LINK_RECORDING_NOTICE_MS, deepLinkNeedsRecordingNotice,
+          isDictationLive: () => false,
+          ipcBridge: { invoke: async (command: string) => started.push(command) },
+        },
+      );
+      const first = perform({ kind: "record" });
+      const other = await perform({ kind: second });
+      loaded();
+      return { first: await first, other, started };
+    };
+
+    expect(await run("record")).toEqual({
+      first: "performed",
+      other: "ignored_already_starting",
+      started: ["start_dictation"],
+    });
+    expect(await run("stop")).toEqual({
+      first: "cancelled_before_start",
+      other: "performed",
+      started: [],
     });
   });
 

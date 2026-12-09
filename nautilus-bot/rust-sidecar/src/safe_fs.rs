@@ -452,11 +452,41 @@ where
     atomic_replace_with_after_parent_check(path, || Ok(()), writer)
 }
 
+/// Write `bytes` to `path` only if nothing is there. `Ok(false)` means the
+/// destination exists and was left untouched. The staged file is published
+/// with a hard link, which never replaces, so nothing that appears at `path`
+/// while the bytes are being written can be overwritten.
+pub(crate) fn atomic_write_new(path: &Path, bytes: &[u8]) -> Result<bool> {
+    atomic_publish_after_parent_check(
+        path,
+        || Ok(()),
+        |file: &mut File| {
+            file.write_all(bytes)
+                .with_context(|| format!("Failed to write staged file for {}", path.display()))
+        },
+        true,
+    )
+}
+
 fn atomic_replace_with_after_parent_check<F, H>(
     path: &Path,
     before_parent_open: H,
     writer: F,
 ) -> Result<()>
+where
+    F: FnOnce(&mut File) -> Result<()>,
+    H: FnOnce() -> Result<()>,
+{
+    atomic_publish_after_parent_check(path, before_parent_open, writer, false).map(|_| ())
+}
+
+/// `exclusive` publishes only onto a free name; `Ok(false)` reports a taken one.
+fn atomic_publish_after_parent_check<F, H>(
+    path: &Path,
+    before_parent_open: H,
+    writer: F,
+    exclusive: bool,
+) -> Result<bool>
 where
     F: FnOnce(&mut File) -> Result<()>,
     H: FnOnce() -> Result<()>,
@@ -477,12 +507,12 @@ where
 
     #[cfg(unix)]
     {
-        atomic_replace_with_unix(&canonical_parent, file_name, writer)
+        atomic_replace_with_unix(&canonical_parent, file_name, writer, exclusive)
     }
 
     #[cfg(not(unix))]
     {
-        atomic_replace_with_portable(&canonical_parent, file_name, writer)
+        atomic_replace_with_portable(&canonical_parent, file_name, writer, exclusive)
     }
 }
 
@@ -544,7 +574,8 @@ fn atomic_replace_with_unix<F>(
     canonical_parent: &Path,
     file_name: &std::ffi::OsStr,
     writer: F,
-) -> Result<()>
+    exclusive: bool,
+) -> Result<bool>
 where
     F: FnOnce(&mut File) -> Result<()>,
 {
@@ -586,6 +617,56 @@ where
         return Err(error);
     }
 
+    if exclusive {
+        let unlink_stage = || unsafe {
+            libc::unlinkat(directory.as_raw_fd(), temporary_c.as_ptr(), 0);
+        };
+        let linked = unsafe {
+            libc::linkat(
+                directory.as_raw_fd(),
+                temporary_c.as_ptr(),
+                directory.as_raw_fd(),
+                destination_c.as_ptr(),
+                0,
+            )
+        };
+        if linked == 0 {
+            unlink_stage();
+            directory
+                .sync_all()
+                .context("Failed to sync destination directory")?;
+            return Ok(true);
+        }
+        let error = std::io::Error::last_os_error();
+        let code = error.raw_os_error();
+        if code == Some(libc::EEXIST) {
+            unlink_stage();
+            return Ok(false);
+        }
+        let no_hard_links = code == Some(libc::ENOTSUP)
+            || code == Some(libc::EOPNOTSUPP)
+            || code == Some(libc::EPERM);
+        if !no_hard_links {
+            unlink_stage();
+            return Err(error).context("Failed to publish atomic destination without replacement");
+        }
+        // No hard links on this volume (exFAT, some network shares): look, then
+        // rename. Not atomic, and the best such a volume allows.
+        let mut found = std::mem::MaybeUninit::<libc::stat>::uninit();
+        let exists = unsafe {
+            libc::fstatat(
+                directory.as_raw_fd(),
+                destination_c.as_ptr(),
+                found.as_mut_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        } == 0;
+        if exists {
+            unlink_stage();
+            return Ok(false);
+        }
+    }
+
     let rename_result = unsafe {
         libc::renameat(
             directory.as_raw_fd(),
@@ -605,7 +686,7 @@ where
     directory
         .sync_all()
         .context("Failed to sync destination directory")?;
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(not(unix))]
@@ -613,7 +694,8 @@ fn atomic_replace_with_portable<F>(
     canonical_parent: &Path,
     file_name: &std::ffi::OsStr,
     writer: F,
-) -> Result<()>
+    exclusive: bool,
+) -> Result<bool>
 where
     F: FnOnce(&mut File) -> Result<()>,
 {
@@ -633,6 +715,27 @@ where
     }
     drop(file);
 
+    if exclusive {
+        return match std::fs::hard_link(&temporary, &destination) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&temporary);
+                Ok(true)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let _ = std::fs::remove_file(&temporary);
+                Ok(false)
+            }
+            Err(_) if std::fs::symlink_metadata(&destination).is_ok() => {
+                let _ = std::fs::remove_file(&temporary);
+                Ok(false)
+            }
+            // No hard links on this volume: the name is free as far as can be told.
+            Err(_) => std::fs::rename(&temporary, &destination)
+                .map(|()| true)
+                .context("Failed to publish atomic destination"),
+        };
+    }
+
     if let Ok(metadata) = std::fs::symlink_metadata(&destination) {
         if metadata.is_dir() {
             let _ = std::fs::remove_file(&temporary);
@@ -641,12 +744,46 @@ where
         std::fs::remove_file(&destination)
             .context("Failed to replace existing atomic destination")?;
     }
-    std::fs::rename(&temporary, &destination).context("Failed to publish atomic destination")
+    std::fs::rename(&temporary, &destination)
+        .map(|()| true)
+        .context("Failed to publish atomic destination")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_file_is_written_only_onto_a_free_name() {
+        let root =
+            std::env::temp_dir().join(format!("plainsong-safe-fs-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).expect("create test root");
+        let root = root.canonicalize().expect("canonical test root");
+        let destination = root.join("output.txt");
+
+        assert!(atomic_write_new(&destination, b"first").expect("free name"));
+        assert!(!atomic_write_new(&destination, b"second").expect("taken name"));
+        assert_eq!(
+            std::fs::read_to_string(&destination).expect("read destination"),
+            "first"
+        );
+        // A dangling link counts as taken: it is never followed or replaced.
+        #[cfg(unix)]
+        {
+            let link = root.join("link.txt");
+            std::os::unix::fs::symlink(root.join("elsewhere.txt"), &link).expect("make link");
+            assert!(!atomic_write_new(&link, b"third").expect("a link is taken"));
+            assert!(!root.join("elsewhere.txt").exists());
+        }
+        let leftovers: Vec<_> = std::fs::read_dir(&root)
+            .expect("list")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn ordinary_atomic_write_replaces_existing_content() {

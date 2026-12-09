@@ -222,6 +222,17 @@ advisories; all 6 non-shipped feature combinations compile. CI passed,
 including "Package and verify (macOS)" on the branch, and the unsigned test
 build succeeded.
 
+Round 7 (GPT only, the last three fixes): 6/10, hold. Fixed since: exports
+onto a chosen name are published with a hard link, which never replaces, and a
+second record link or a stop link during a link start's short wait no longer
+starts twice or is ignored. Not done, and the reason GPT still holds: the
+microphone start after a link waits for the pill to load and for the notice to
+be sent, not for proof that the notice was painted, and it still starts if the
+pill fails to load within 2 seconds. `main` starts with no notice at all. A
+paint acknowledgement that cancels the start on timeout could break link
+dictation in ways only a real Mac would show, so it is left for a build that
+can be tried by hand.
+
 Left open knowingly:
 
 - A call's consent request that arrives during a cold start wins over a later

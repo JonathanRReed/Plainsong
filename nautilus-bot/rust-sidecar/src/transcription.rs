@@ -26,36 +26,22 @@ pub fn refuse_unconfirmed_replace(target: Option<&str>, replace: bool) -> Result
 }
 
 /// Write an export. A chosen file that the request did not agree to replace
-/// is first reserved with create-new, which is atomic, so a file that appears
-/// after `refuse_unconfirmed_replace` looked (a sync client, another app) is
-/// never overwritten.
+/// is published without replacement, so a file that appears after
+/// `refuse_unconfirmed_replace` looked (a sync client, another app) is never
+/// overwritten, whenever it appears.
 pub fn publish_export(
     path: &std::path::Path,
     bytes: &[u8],
     chosen: bool,
     replace: bool,
 ) -> Result<()> {
-    let reserve = chosen && !replace;
-    if reserve {
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-        {
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                anyhow::bail!("EXPORT_TARGET_EXISTS: {}", path.display());
-            }
-            Err(error) => {
-                return Err(error).with_context(|| format!("Could not create {}", path.display()));
-            }
+    if chosen && !replace {
+        if !crate::safe_fs::atomic_write_new(path, bytes)? {
+            anyhow::bail!("EXPORT_TARGET_EXISTS: {}", path.display());
         }
+        return Ok(());
     }
-    let written = crate::safe_fs::atomic_write(path, bytes);
-    if written.is_err() && reserve {
-        let _ = std::fs::remove_file(path);
-    }
-    written
+    crate::safe_fs::atomic_write(path, bytes)
 }
 
 #[allow(clippy::too_many_arguments)]

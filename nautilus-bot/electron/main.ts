@@ -4500,6 +4500,10 @@ async function announceLinkStartedRecording(): Promise<void> {
 
 const LINK_NOTICE_LOAD_WAIT_MS = 2_000;
 
+// A record link whose notice is still going up. Another record link joins it
+// instead of starting twice, and a stop link cancels it.
+let pendingLinkStart: { cancelled: boolean } | null = null;
+
 /** Resolves once the overlay's page has loaded, or after `waitMs` if it stalls. */
 function overlayLoaded(overlay: BrowserWindow, waitMs: number): Promise<void> {
   return new Promise((resolve) => {
@@ -4528,7 +4532,19 @@ async function performDeepLink(command: DeepLinkCommand): Promise<string> {
         // the one command that opens the microphone. Show the HUD with the
         // reason on it before the capture starts, so the microphone never
         // comes on without something on screen saying why.
-        await announceLinkStartedRecording();
+        if (pendingLinkStart) {
+          return "ignored_already_starting";
+        }
+        const pending = { cancelled: false };
+        pendingLinkStart = pending;
+        try {
+          await announceLinkStartedRecording();
+        } finally {
+          if (pendingLinkStart === pending) pendingLinkStart = null;
+        }
+        if (pending.cancelled) {
+          return "cancelled_before_start";
+        }
       }
       await ipcBridge.invoke(
         live ? "stop_dictation" : "start_dictation",
@@ -4539,6 +4555,10 @@ async function performDeepLink(command: DeepLinkCommand): Promise<string> {
     case "stop": {
       if (!ipcBridge) {
         return "failed_no_sidecar";
+      }
+      if (pendingLinkStart) {
+        pendingLinkStart.cancelled = true;
+        return "performed";
       }
       if (!isDictationLive()) {
         return "ignored_not_dictating";
