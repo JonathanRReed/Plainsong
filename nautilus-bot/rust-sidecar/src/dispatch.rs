@@ -5951,7 +5951,16 @@ pub async fn dispatch_command(
             } else {
                 rendered.as_bytes().to_vec()
             };
-            write_template_export(&export_path_buf, &bytes)?;
+            if target.is_some() {
+                if let Some(parent) = export_path_buf.parent() {
+                    crate::safe_fs::ensure_directory_without_links(parent)
+                        .map_err(|error| error.to_string())?;
+                }
+                transcription::publish_export(&export_path_buf, &bytes, true, replace)
+                    .map_err(|error| error.to_string())?;
+            } else {
+                write_template_export(&export_path_buf, &bytes)?;
+            }
             let mut db = state.db.lock().await;
             let _ = db.log_audit_event("recording_template_exported", Some(serde_json::json!({"recording_id": &recording_id, "template_id": &template_id, "bytes": bytes.len()})), "info");
             serde_json::to_value(models::TemplateExportResponse {

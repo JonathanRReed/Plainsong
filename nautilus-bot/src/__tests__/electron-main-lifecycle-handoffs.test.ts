@@ -91,12 +91,22 @@ describe("main-process lifecycle handoffs", () => {
 
   it("shows an inactive pill before a record link starts with the usual pill disabled", async () => {
     const actions: string[] = [];
-    const overlay = { webContents: { isLoadingMainFrame: () => true } };
+    const overlay = {
+      webContents: {
+        isLoadingMainFrame: () => true,
+        once: (event: string, loaded: () => void) => {
+          actions.push(`wait for ${event}`);
+          loaded();
+        },
+      },
+    };
     const resend = vi.fn();
     const perform = evaluate(
-      `${functionSource("announceLinkStartedRecording")}\n${functionSource("performDeepLink")}`,
+      ["overlayLoaded", "announceLinkStartedRecording", "performDeepLink"].map(functionSource).join("\n"),
       "performDeepLink",
       {
+        LINK_NOTICE_LOAD_WAIT_MS: 50,
+        OVERLAY_EVENT_SETTLE_MS: 0,
         showDictationOverlayEnabled: false,
         getOrCreateOverlayWindow: () => overlay,
         showOverlayWindow: () => actions.push("show pill"),
@@ -108,7 +118,13 @@ describe("main-process lifecycle handoffs", () => {
       },
     );
     await perform({ kind: "record" });
-    expect(actions).toEqual(["show pill", "dictation-source-notice", "start_dictation"]);
+    // The microphone waits for a cold pill to load, so the notice is up first.
+    expect(actions).toEqual([
+      "show pill",
+      "wait for did-finish-load",
+      "dictation-source-notice",
+      "start_dictation",
+    ]);
     expect(resend).toHaveBeenCalledWith(overlay, "dictation-source-notice", {
       source: "deep_link", message: "Recording from a link", durationMs: 1000,
     });

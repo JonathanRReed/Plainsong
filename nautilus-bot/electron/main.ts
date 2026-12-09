@@ -4479,7 +4479,7 @@ function recordAutomationAudit(action: string, outcome: string): void {
  * second. The overlay is shown here rather than waiting for the sidecar's own
  * show command so the notice is up before the microphone is.
  */
-function announceLinkStartedRecording(): void {
+async function announceLinkStartedRecording(): Promise<void> {
   const overlay = getOrCreateOverlayWindow("dictation");
   const wasLoading = overlay.webContents.isLoadingMainFrame();
   showOverlayWindow(overlay);
@@ -4488,10 +4488,27 @@ function announceLinkStartedRecording(): void {
     message: LINK_RECORDING_NOTICE,
     durationMs: LINK_RECORDING_NOTICE_MS,
   };
-  broadcastRendererEvent("dictation-source-notice", notice);
   if (wasLoading) {
     resendOverlayEventWhenReady(overlay, "dictation-source-notice", notice);
+    // A pill that is still loading cannot show the notice. Hold the
+    // microphone until it can; a load that stalls does not hold it for long.
+    await overlayLoaded(overlay, LINK_NOTICE_LOAD_WAIT_MS);
+    await new Promise((resolve) => setTimeout(resolve, OVERLAY_EVENT_SETTLE_MS));
   }
+  broadcastRendererEvent("dictation-source-notice", notice);
+}
+
+const LINK_NOTICE_LOAD_WAIT_MS = 2_000;
+
+/** Resolves once the overlay's page has loaded, or after `waitMs` if it stalls. */
+function overlayLoaded(overlay: BrowserWindow, waitMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, waitMs);
+    overlay.webContents.once("did-finish-load", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 }
 
 async function performDeepLink(command: DeepLinkCommand): Promise<string> {
@@ -4511,7 +4528,7 @@ async function performDeepLink(command: DeepLinkCommand): Promise<string> {
         // the one command that opens the microphone. Show the HUD with the
         // reason on it before the capture starts, so the microphone never
         // comes on without something on screen saying why.
-        announceLinkStartedRecording();
+        await announceLinkStartedRecording();
       }
       await ipcBridge.invoke(
         live ? "stop_dictation" : "start_dictation",

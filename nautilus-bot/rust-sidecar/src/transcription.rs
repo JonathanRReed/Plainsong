@@ -25,6 +25,39 @@ pub fn refuse_unconfirmed_replace(target: Option<&str>, replace: bool) -> Result
     Ok(())
 }
 
+/// Write an export. A chosen file that the request did not agree to replace
+/// is first reserved with create-new, which is atomic, so a file that appears
+/// after `refuse_unconfirmed_replace` looked (a sync client, another app) is
+/// never overwritten.
+pub fn publish_export(
+    path: &std::path::Path,
+    bytes: &[u8],
+    chosen: bool,
+    replace: bool,
+) -> Result<()> {
+    let reserve = chosen && !replace;
+    if reserve {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+        {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                anyhow::bail!("EXPORT_TARGET_EXISTS: {}", path.display());
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("Could not create {}", path.display()));
+            }
+        }
+    }
+    let written = crate::safe_fs::atomic_write(path, bytes);
+    if written.is_err() && reserve {
+        let _ = std::fs::remove_file(path);
+    }
+    written
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn export_with_policy(
     recording: &Recording,
@@ -87,7 +120,7 @@ pub fn export_with_policy(
         crate::safe_fs::ensure_directory_without_links(parent)?;
     }
     let bytes = export::encode_export(export_format, &redacted_content)?;
-    crate::safe_fs::atomic_write(&export_path, &bytes)?;
+    publish_export(&export_path, &bytes, target.is_some(), replace)?;
 
     Ok(crate::models::ExportResponse {
         format: format.to_string(),
@@ -150,7 +183,7 @@ pub fn export(
 
     let content = export_recording(recording, transcript, export_format, true, context)?;
     let bytes = export::encode_export(export_format, &content)?;
-    crate::safe_fs::atomic_write(&export_path, &bytes)?;
+    publish_export(&export_path, &bytes, target.is_some(), replace)?;
 
     tracing::info!("Exported recording {} to {:?}", recording.id, export_path);
 
@@ -706,6 +739,37 @@ mod tests {
             assert!(!srt.contains("[REDACTED_NUMBER]"), "{level}");
             assert!(!srt.contains("[REDACTED_PHONE]"), "{level}");
         }
+    }
+
+    #[test]
+    fn a_file_that_appears_after_the_check_is_not_replaced() {
+        let root = crate::test_fs::TempDir::new("export-reserve");
+        let destination = root
+            .path()
+            .canonicalize()
+            .expect("canonical root")
+            .join("notes.md");
+        // The earlier check saw no file; a sync client wrote one since.
+        refuse_unconfirmed_replace(destination.to_str(), false).expect("nothing there yet");
+        std::fs::write(&destination, "synced from another Mac").expect("late arrival");
+
+        let error = publish_export(&destination, b"export", true, false)
+            .expect_err("a late arrival needs a yes too");
+        assert!(error.to_string().starts_with("EXPORT_TARGET_EXISTS:"));
+        assert_eq!(
+            std::fs::read_to_string(&destination).expect("read back"),
+            "synced from another Mac"
+        );
+
+        publish_export(&destination, b"export", true, true).expect("replacing was agreed to");
+        assert_eq!(
+            std::fs::read(&destination).expect("read replaced"),
+            b"export"
+        );
+
+        let fresh = destination.with_file_name("fresh.md");
+        publish_export(&fresh, b"export", true, false).expect("a free name is written");
+        assert_eq!(std::fs::read(&fresh).expect("read fresh"), b"export");
     }
 
     #[test]
