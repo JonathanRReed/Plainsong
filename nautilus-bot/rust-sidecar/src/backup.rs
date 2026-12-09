@@ -2441,6 +2441,7 @@ async fn commit_restore_units(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn restore_backup_into_targets(
     backup_path: &Path,
     data_dir: &Path,
