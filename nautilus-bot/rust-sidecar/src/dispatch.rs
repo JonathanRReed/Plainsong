@@ -704,14 +704,25 @@ pub async fn dispatch_command(
                 .get("sessionId")
                 .and_then(|value| value.as_u64())
                 .ok_or_else(|| "Undo needs the discarded dictation's session.".to_string())?;
-            let result = crate::dictation_discard::undo_discarded_dictation_for_sidecar(
-                state.as_ref(),
-                handle,
-                session_id,
-            )
-            .await;
-            reconcile_hands_free_monitor(state.as_ref(), handle).await;
-            result
+            // Undo runs the stop path, so it finishes even if the request is
+            // cancelled, like `stop_dictation`.
+            let undo_lease = state
+                .operation_coordinator
+                .try_acquire(operation_coordinator::OperationKind::Command)?;
+            let undo_state = Arc::clone(state);
+            let undo_handle = handle.clone();
+            finish_even_if_cancelled(async move {
+                let _undo_lease = undo_lease;
+                let result = crate::dictation_discard::undo_discarded_dictation_for_sidecar(
+                    undo_state.as_ref(),
+                    &undo_handle,
+                    session_id,
+                )
+                .await;
+                reconcile_hands_free_monitor(undo_state.as_ref(), &undo_handle).await;
+                result
+            })
+            .await
         }
         "refresh_hands_free_input" => {
             let reopen = params.get("reopen").and_then(|value| value.as_bool()) == Some(true);

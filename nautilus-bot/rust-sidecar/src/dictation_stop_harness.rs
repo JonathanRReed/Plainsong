@@ -1412,6 +1412,51 @@ mod tests {
         assert!(next_launch_recovery(root.path()).is_some());
     }
 
+    // ── A cancelled undo request still finishes the dictation ───────────
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_cancelled_undo_request() {
+        let Some(harness) = Harness::start("restored anyway").await else {
+            return;
+        };
+        let session_id = harness.begin_session().await;
+        assert_eq!(discard(&harness, session_id).await["undoAvailable"], true);
+        harness.hold_transcription();
+        let state = Arc::clone(&harness.state);
+        let handle = harness.handle.clone();
+        let request = tokio::spawn(async move {
+            Box::pin(crate::dispatch_command(
+                &state,
+                &handle,
+                "undo_discarded_dictation",
+                serde_json::json!({ "sessionId": session_id }),
+            ))
+            .await
+        });
+        harness.transcription_entered().await;
+        // Electron's deadline or shutdown cancels the request.
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        harness.release_transcription();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while *harness.state.dictation_runtime_state.lock().await != DictationSessionState::Idle {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the restored dictation never finished"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let text = harness.inserted().first().cloned().expect("delivered");
+        assert_delivered_once(&harness, &text).await;
+    }
+
+    #[test]
+    fn a_cancelled_undo_request_still_finishes_the_restored_dictation() {
+        let root = run_child("child_cancelled_undo_request");
+        assert!(next_launch_recovery(root.path()).is_none());
+    }
+
     // ── A discard never waits on the checkpoint write ───────────────────
 
     #[tokio::test(flavor = "multi_thread")]
