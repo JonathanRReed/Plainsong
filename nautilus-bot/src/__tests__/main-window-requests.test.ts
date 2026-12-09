@@ -40,6 +40,17 @@ describe("requests while the main window mounts", () => {
     expect(send).toHaveBeenCalledExactlyOnceWith("meeting-call-capture-requested", call);
   });
 
+  it("never lets a later request replace a call's consent request", () => {
+    const send = vi.fn();
+    const requests = createMainWindowRequests(send);
+    const call = { appName: "Fixture call" };
+    requests.request("meeting-call-capture-requested", call);
+    requests.request("meeting-start-requested", {});
+    requests.request("main-view-requested", { view: "settings" });
+    requests.ready();
+    expect(send).toHaveBeenCalledExactlyOnceWith("meeting-call-capture-requested", call);
+  });
+
   it.each(["cold launch", "reload"])("delivers one meeting consent request after %s", (startup) => {
     const send = vi.fn();
     const win = {};

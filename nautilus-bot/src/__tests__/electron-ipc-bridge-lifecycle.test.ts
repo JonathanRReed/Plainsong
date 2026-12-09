@@ -544,6 +544,48 @@ describe("IpcBridge crash-loop containment", () => {
     bridge.shutdown();
   });
 
+  it("does not end a live capture on Retry unless told to", async () => {
+    const child = fakeChildProcess();
+    const spawnProcess = vi.fn().mockReturnValue(child);
+    let responding = true;
+    replyToSidecarRequests(child, () => (responding ? { result: {} } : null));
+    const { IpcBridge } = await import("../../electron/ipc-bridge");
+    const bridge = new IpcBridge("/tmp/plainsong-sidecar", spawnProcess, {}, () => true);
+    bridge.start();
+    await bridge.invokeSidecar("get_settings");
+    responding = false;
+    const timeout = expect(bridge.invokeSidecar("get_settings")).rejects.toThrow("Command timed out");
+    await vi.advanceTimersByTimeAsync(getCommandTimeoutMs("get_settings"));
+    await timeout;
+    await vi.advanceTimersByTimeAsync(getCommandTimeoutMs("get_update_status"));
+
+    expect(bridge.canRetryAfterFailure()).toBe(true);
+    expect(bridge.retryWouldEndCapture()).toBe(true);
+    expect(bridge.retryAfterFailure()).toBe(false);
+    expect(child.kill).not.toHaveBeenCalled();
+    expect(bridge.retryAfterFailure(true)).toBe(true);
+    expect(child.kill).toHaveBeenCalledExactlyOnceWith("SIGTERM");
+    bridge.shutdown();
+  });
+
+  it("keeps a sidecar ready when it answers another request while the probe is outstanding", async () => {
+    const child = fakeChildProcess();
+    const spawnProcess = vi.fn().mockReturnValue(child);
+    replyToSidecarRequests(child, ({ method }) => (method === "get_settings" ? { result: {} } : null));
+    const { IpcBridge } = await import("../../electron/ipc-bridge");
+    const bridge = new IpcBridge("/tmp/plainsong-sidecar", spawnProcess);
+    bridge.start();
+    await bridge.invokeSidecar("get_settings");
+    const slow = expect(bridge.invokeSidecar("get_permission_diagnostics")).rejects.toThrow("Command timed out");
+    await vi.advanceTimersByTimeAsync(getCommandTimeoutMs("get_permission_diagnostics"));
+    await slow;
+    await bridge.invokeSidecar("get_settings");
+    await vi.advanceTimersByTimeAsync(getCommandTimeoutMs("get_update_status"));
+
+    expect(bridge.getRuntimeStatus()).toEqual({ ready: true });
+    bridge.shutdown();
+  });
+
   it("keeps a responsive sidecar ready when a long transcription times out", async () => {
     const child = fakeChildProcess();
     const spawnProcess = vi.fn().mockReturnValue(child);

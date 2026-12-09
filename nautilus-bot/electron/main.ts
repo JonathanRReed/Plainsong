@@ -798,8 +798,22 @@ function buildTrayMenu(): Menu {
     ...(ipcBridge?.canRetryAfterFailure() ? [{
       label: "Retry Audio Service",
       click: () => {
-        ipcBridge?.retryAfterFailure();
-        refreshTray();
+        void (async () => {
+          if (ipcBridge?.retryWouldEndCapture()) {
+            const { response } = await dialog.showMessageBox({
+              type: "warning",
+              message: "Restart the audio service during a capture?",
+              detail:
+                "A dictation or meeting is still open. Restarting ends it now, and anything not yet saved may be lost.",
+              buttons: ["Keep Waiting", "Restart Anyway"],
+              defaultId: 0,
+              cancelId: 0,
+            });
+            if (response !== 1) return;
+          }
+          ipcBridge?.retryAfterFailure(true);
+          refreshTray();
+        })();
       },
     }] : []),
     { type: "separator" },

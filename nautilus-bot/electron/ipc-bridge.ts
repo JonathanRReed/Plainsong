@@ -449,6 +449,7 @@ export class IpcBridge {
   private sidecarGeneration = 0;
   private runtimeStatus: SidecarRuntimeStatus = Object.freeze({ ready: false });
   private healthProbeProcess: ChildProcess | null = null;
+  private repliesSeen = 0;
   private unresponsiveProcess: ChildProcess | null = null;
 
   constructor(
@@ -539,8 +540,13 @@ export class IpcBridge {
       );
   }
 
-  retryAfterFailure(): boolean {
-    if (!this.canRetryAfterFailure()) {
+  /** True when Retry would signal a running process under a live dictation or meeting. */
+  retryWouldEndCapture(): boolean {
+    return this.process !== null && this.isCaptureActive();
+  }
+
+  retryAfterFailure(endCapture = false): boolean {
+    if (!this.canRetryAfterFailure() || (this.retryWouldEndCapture() && !endCapture)) {
       return false;
     }
     if (this.restartTimer) {
@@ -770,6 +776,7 @@ export class IpcBridge {
       return;
     }
     const answersPendingRequest = typeof msg.id === "string" && this.pending.has(msg.id);
+    if (answersPendingRequest) this.repliesSeen += 1;
     if (!this.firstResponseSeen && answersPendingRequest) {
       this.firstResponseSeen = true;
       this.firstResponseCallback?.();
@@ -899,8 +906,10 @@ export class IpcBridge {
     const clearProbe = () => {
       if (this.healthProbeProcess === child) this.healthProbeProcess = null;
     };
+    const repliesBeforeProbe = this.repliesSeen;
     void this.requestSidecar(SIDECAR_HEALTH_COMMAND, {}, () => {
-      this.markSidecarUnresponsive(child);
+      // A service that answered anything since the probe began is busy, not hung.
+      if (this.repliesSeen === repliesBeforeProbe) this.markSidecarUnresponsive(child);
     }).then(clearProbe, clearProbe);
   }
 
