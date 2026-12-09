@@ -481,10 +481,10 @@ export function DashboardView() {
                       {meetingRecovery ? <p>Meetings: {meetingRecovery.message}</p> : null}
                     </div>
                   ) : null}
-                  {/* Dictation is the header CTA and every view is in the
-                      sidebar, so the hero only carries what those do not:
-                      the meetings entry point and, while a lane is not
-                      ready, the way to set it up. */}
+                  {/* Dictation is the header CTA, so the hero carries the
+                      meetings entry point and, while a lane is not ready, the
+                      way to set it up. Setup sits below the sidebar fold in a
+                      small window, so it is linked here. */}
                   <div className="mt-6 flex flex-wrap gap-2">
                     {!setupLoading && !dictationReady ? (
                       <Button variant="outline" onClick={recoverDictation}>
@@ -502,7 +502,7 @@ export function DashboardView() {
                       <AudioWaveform data-icon="inline-start" />
                       {meetingReady ? "Open meetings" : meetingRecovery ? `Meetings: ${meetingRecovery.action.label}` : "Set up meetings"}
                     </Button>
-                    {!setupLoading && dictationReady && meetingReady && !fullCaptureReady ? (
+                    {!setupLoading && !fullCaptureReady ? (
                       <Button variant="ghost" onClick={() => requestMainView("setup")}>
                         <Rocket data-icon="inline-start" />
                         Finish setup

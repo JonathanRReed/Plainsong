@@ -2881,7 +2881,7 @@ describe("FirstRunWizard", () => {
     expect(onComplete).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Cmd + Shift + Space")).toBeInTheDocument();
     expect(
-      screen.getByText(/not set up, as you chose\. set them up any time from more > setup/i),
+      screen.getByText(/not set up, as you chose\. set them up any time with finish setup on home/i),
     ).toBeInTheDocument();
     expect(screen.queryByText("Meeting notes")).not.toBeInTheDocument();
     // The model was skipped too, so the shortcut card does not pretend it

@@ -3656,7 +3656,7 @@ function ReadyStep({
   const meetingsRow = meetingsSkipped
     ? {
         label: "Meetings",
-        detail: "Not set up, as you chose. Set them up any time from More > Setup in the sidebar.",
+        detail: "Not set up, as you chose. Set them up any time with Finish setup on Home.",
         tone: "neutral" as const,
       }
     : {
@@ -3664,8 +3664,8 @@ function ReadyStep({
         detail: fullMeetingCaptureReady
           ? "Records both you and the other people on the call."
           : meetingReady
-            ? "Records your microphone. Set up meeting audio later from More > Setup in the sidebar to record the other people too."
-            : "Needs the meeting model. You can download it later from More > Setup in the sidebar.",
+            ? "Records your microphone. To record the other people too, set up meeting audio later with Finish setup on Home."
+            : "Needs the meeting model. You can download it later with Finish setup on Home.",
         tone: meetingReady ? ("ready" as const) : ("attention" as const),
       };
   const modeSummary =
@@ -4955,7 +4955,7 @@ function MeetingSetupStep({
       <p className="max-w-xl text-sm text-muted-foreground">
         Plainsong can also record and transcribe your calls, on this Mac.{" "}
         {MEETING_AUDIO_EXPLAINER} This part is optional: you can skip it now and
-        set it up later from More &gt; Setup in the sidebar.
+        set it up later with Finish setup on Home.
       </p>
 
       <div className="space-y-2">
