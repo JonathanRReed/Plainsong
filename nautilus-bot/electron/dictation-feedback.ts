@@ -35,6 +35,8 @@ export const DICTATION_DELIVERY_FEEDBACK = {
   },
   error: { label: "Not inserted", tone: "alert", sound: "error" },
   aborted: { label: "Cancelled", tone: "quiet", sound: null },
+  // Withheld, and Undo can still bring it back while the pill is up.
+  discarded: { label: "Discarded", tone: "quiet", sound: null },
   previewed: { label: "Ready", tone: "quiet", sound: "attention" },
   ready: { label: "Ready", tone: "quiet", sound: "attention" },
   empty: { label: "No speech", tone: "quiet", sound: null },

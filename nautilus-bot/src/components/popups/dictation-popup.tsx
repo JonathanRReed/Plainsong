@@ -18,6 +18,7 @@ import {
   TextCursorInput,
   Trash2,
   TriangleAlert,
+  Undo2,
   Volume2,
   Wand2,
   X,
@@ -209,6 +210,10 @@ function formatDoneTitle(
   // insertion did not happen. Both have to win over the command arms below:
   // a command applied to text the user never received is not something to
   // report as applied.
+  if (outcome === "discarded") {
+    return "Discarded";
+  }
+
   const refusal = describeDictationDeliveryRefusal(outcome);
   if (refusal) {
     return refusal.title;
@@ -359,7 +364,7 @@ function pillCssPx(base: number, renderedFloor: number, scale: number): number {
 
 function normalizeOutcomeActions(actions: unknown): DictationOutcomeAction[] {
   if (!Array.isArray(actions)) return [];
-  return (["paste", "copy"] as const).filter((action) => actions.includes(action));
+  return (["paste", "copy", "undo"] as const).filter((action) => actions.includes(action));
 }
 
 /** True when the message only restates the title ("Inserted at cursor."). */
@@ -609,6 +614,9 @@ export function DictationPopup() {
   const [transcriptionLatencyMs, setTranscriptionLatencyMs] = useState<number | null>(null);
   const [insertLatencyMs, setInsertLatencyMs] = useState<number | null>(null);
   const lastSessionIdRef = useRef<number | null>(null);
+  // A discarded session's own late progress events must not take the pill
+  // back from "Discarded".
+  const discardedSessionIdRef = useRef<number | null>(null);
   const lastActiveStartedAtRef = useRef<number | null>(null);
   const sessionClockStartedAtRef = useRef<number | null>(null);
   const previousPhaseRef = useRef<DictationPhase>("idle");
@@ -771,6 +779,16 @@ export function DictationPopup() {
       incomingSessionId !== null &&
       lastSessionIdRef.current !== null &&
       incomingSessionId < lastSessionIdRef.current
+    ) {
+      return;
+    }
+    // Events are folded together, so a late one still carries the outcome.
+    if (payload.phase === "done" && payload.outcome === "discarded") {
+      discardedSessionIdRef.current = incomingSessionId;
+    } else if (
+      incomingSessionId !== null &&
+      incomingSessionId === discardedSessionIdRef.current &&
+      payload.phase !== "idle"
     ) {
       return;
     }
@@ -1492,8 +1510,11 @@ export function DictationPopup() {
     !pillPasteUsed;
   const pillCopyAvailable =
     phase === "done" && pillHasWords && outcomeActions.includes("copy");
+  // A discarded dictation has no words on show; Undo brings them back.
+  const pillUndoAvailable =
+    phase === "done" && outcome === "discarded" && outcomeActions.includes("undo");
   const pillShowsActions =
-    phase === "done" && pillHasWords && outcomeActions.length > 0;
+    phase === "done" && ((pillHasWords && outcomeActions.length > 0) || pillUndoAvailable);
 
   useEffect(() => {
     const { width, height } = getPopupSize(
@@ -1698,7 +1719,7 @@ export function DictationPopup() {
     setCancellingSessionId(sessionId);
     setCancelError(null);
     try {
-      await invoke("force_stop_dictation", { sessionId });
+      await invoke("discard_dictation", { sessionId });
     } catch {
       if (
         lastSessionIdRef.current === sessionId &&
@@ -1777,6 +1798,10 @@ export function DictationPopup() {
   // Paste here and Copy name this session and its exact words; the sidecar
   // refuses either if its recent result has moved on.
   const handlePillAction = async (action: DictationOutcomeAction) => {
+    if (action === "undo") {
+      await handlePillUndo();
+      return;
+    }
     const sessionId = currentReviewSessionIdRef.current;
     const text = finalTextRef.current;
     if (
@@ -1823,6 +1848,34 @@ export function DictationPopup() {
       console.error(`Failed to ${action} the dictation from the pill:`, error);
       if (currentReviewSessionIdRef.current === sessionId) {
         setPillActionFeedback(action === "paste" ? "Couldn't paste" : "Couldn't copy");
+      }
+    } finally {
+      pillActionPendingRef.current = false;
+    }
+  };
+
+  // Undo names the discarded session; the sidecar refuses it once the pill
+  // has closed, for another session, or a second time. The restored words
+  // arrive as a new session's events.
+  const handlePillUndo = async () => {
+    const sessionId = currentReviewSessionIdRef.current;
+    if (
+      pillActionPendingRef.current ||
+      currentPhaseRef.current !== "done" ||
+      typeof sessionId !== "number" ||
+      !Number.isSafeInteger(sessionId) ||
+      sessionId <= 0
+    ) {
+      return;
+    }
+    pillActionPendingRef.current = true;
+    setPillActionFeedback(null);
+    try {
+      await invoke("undo_discarded_dictation", { sessionId });
+    } catch (error) {
+      console.error("Failed to undo the discarded dictation:", error);
+      if (currentReviewSessionIdRef.current === sessionId) {
+        setPillActionFeedback("Couldn't undo");
       }
     } finally {
       pillActionPendingRef.current = false;
@@ -2004,7 +2057,7 @@ export function DictationPopup() {
       pillScale,
     );
     const pasteLaterHint =
-      pillShowsActions && repasteShortcut
+      pillShowsActions && !pillUndoAvailable && repasteShortcut
         ? `${formatShortcutForDisplay(repasteShortcut)} to paste later`
         : null;
     const listening = phase === "recording" && !meetingAside;
@@ -2102,6 +2155,7 @@ export function DictationPopup() {
     );
     const pillActions = pillShowsActions ? (
       <>
+        {pillUndoAvailable && pillActionButton("undo", "Undo")}
         {pillPasteAvailable && pillActionButton("paste", "Paste here")}
         {pillCopyAvailable && pillActionButton("copy", "Copy")}
       </>
@@ -2520,6 +2574,8 @@ export function DictationPopup() {
           <div className="flex items-start gap-3 text-foreground">
             {outcome === "error" || deliveryRefusal ? (
               <TriangleAlert className="mt-1 h-5 w-5 shrink-0 text-rust" />
+            ) : outcome === "discarded" ? (
+              <Trash2 className="mt-1 h-5 w-5 shrink-0 text-muted-foreground" />
             ) : heardNothing ? (
               <MicOff className="mt-1 h-5 w-5 shrink-0 text-muted-foreground" />
             ) : outcome === "paste_dispatched" ? (
@@ -2544,7 +2600,7 @@ export function DictationPopup() {
                   ))}
                 </div>
               )}
-              {!compact && (
+              {!compact && outcome !== "discarded" && (
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-foreground">
                   {commandLabel && (
                     <span className="rounded-full border border-foreground/10 bg-foreground/5 px-2.5 py-1">
@@ -2605,6 +2661,15 @@ export function DictationPopup() {
               {!compact && (
                 <div className="mt-3">
                   <div className="flex flex-wrap gap-1.5">
+                    {outcome === "discarded" && outcomeActions.includes("undo") && (
+                      <PopupActionButton
+                        icon={Undo2}
+                        label="Undo"
+                        detail="Bring the discarded dictation back and insert it."
+                        onClick={() => void handlePillUndo()}
+                        tone="primary"
+                      />
+                    )}
                     {finalText?.trim() && (
                       <PopupActionButton
                         icon={Clipboard}

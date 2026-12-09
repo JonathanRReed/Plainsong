@@ -1467,6 +1467,8 @@ fn app_reset_invalidates_dictation_generation_and_clears_session_state() {
         stopping_session_id: Some(42),
         cancellation_requested_session_id: Some(42),
         delivery_started_session_id: Some(42),
+        committed_session_id: Some(42),
+        ..DictationSessionTracker::default()
     };
     let old_active_session_id = tracker.active_session_id.unwrap();
     let staged_idle_generation = tracker.next_session_id;
@@ -1475,6 +1477,7 @@ fn app_reset_invalidates_dictation_generation_and_clears_session_state() {
     assert_ne!(tracker.next_session_id, old_active_session_id);
     assert_ne!(tracker.next_session_id, staged_idle_generation);
     assert!(tracker.active_session_id.is_none());
+    assert!(tracker.committed_session_id.is_none());
     assert!(tracker.started_at.is_none());
     assert!(tracker.started_at_epoch_ms.is_none());
     assert!(tracker.startup_latency_ms.is_none());

@@ -660,6 +660,36 @@ pub async fn dispatch_command(
             reconcile_hands_free_monitor(state.as_ref(), handle).await;
             Ok(serde_json::json!({ "text": "" }))
         }
+        // The pill's discard control, Escape and the tray cancel. Quit and
+        // internal cleanup keep `force_stop_dictation`.
+        "discard_dictation" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(|value| value.as_u64())
+                .ok_or_else(|| "Discard needs the dictation's session.".to_string())?;
+            let result = crate::dictation_discard::discard_dictation_for_sidecar(
+                state.as_ref(),
+                handle,
+                session_id,
+            )
+            .await;
+            reconcile_hands_free_monitor(state.as_ref(), handle).await;
+            result
+        }
+        "undo_discarded_dictation" => {
+            let session_id = params
+                .get("sessionId")
+                .and_then(|value| value.as_u64())
+                .ok_or_else(|| "Undo needs the discarded dictation's session.".to_string())?;
+            let result = crate::dictation_discard::undo_discarded_dictation_for_sidecar(
+                state.as_ref(),
+                handle,
+                session_id,
+            )
+            .await;
+            reconcile_hands_free_monitor(state.as_ref(), handle).await;
+            result
+        }
         "refresh_hands_free_input" => {
             let reopen = params.get("reopen").and_then(|value| value.as_bool()) == Some(true);
             let (needs_reconcile, was_active) = {

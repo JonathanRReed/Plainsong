@@ -207,6 +207,8 @@ const ALLOWED_RENDERER_COMMANDS = new Set<string>([
   "extract_action_items",
   "extract_action_items_grounded",
   "force_stop_dictation",
+  "discard_dictation",
+  "undo_discarded_dictation",
   "get_pending_dictation_recovery",
   "recover_pending_dictation",
   "discard_pending_dictation_recovery",

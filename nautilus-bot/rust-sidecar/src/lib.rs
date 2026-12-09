@@ -71,6 +71,7 @@ pub mod dictation_correction_capture;
 #[cfg(test)]
 mod dictation_delivery_field_tests;
 mod dictation_dictionary_csv;
+mod dictation_discard;
 #[cfg(all(test, feature = "asr-transcribe-cpp"))]
 mod dictation_e2e_harness;
 mod dictation_fidelity;
@@ -945,7 +946,7 @@ fn describe_dictation_cursor_insert_status(
 type DictationCommandAction = crate::dictation_parity::DictationCommandAction;
 use crate::dictation_parity::apply_contextual_phrase_replacement;
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct DictationSessionTracker {
     next_session_id: u64,
     active_session_id: Option<u64>,
@@ -971,6 +972,16 @@ struct DictationSessionTracker {
     cancellation_requested_session_id: Option<u64>,
     /// Delivery has crossed its final cancellation boundary.
     delivery_started_session_id: Option<u64>,
+    /// The stop path has begun saving and delivering this session, or kept
+    /// its audio after a failure: a discard can no longer withhold it.
+    committed_session_id: Option<u64>,
+    /// The audio of the session being finished, in memory, so a discard
+    /// while it is processed can hold it for Undo. Cleared with the session.
+    finishing_audio: Option<dictation_discard::SessionAudio>,
+    /// A discarded dictation that Undo can still restore. Memory only.
+    discard_hold: Option<dictation_discard::DiscardedDictation>,
+    /// The audio an undo hands to the stop path of the session restoring it.
+    undo_audio: Option<dictation_discard::SessionAudio>,
 }
 
 impl DictationSessionTracker {

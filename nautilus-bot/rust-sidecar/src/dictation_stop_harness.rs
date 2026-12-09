@@ -181,6 +181,17 @@ impl Harness {
     /// A session recording into the fake microphone, the way a real start
     /// leaves it: claimed, recording, and owning the overlay.
     pub(crate) async fn begin_session(&self) -> u64 {
+        let session_id = self.begin_session_without_audio().await;
+        self.state
+            .audio_capture
+            .lock()
+            .await
+            .begin_test_dictation_capture(session_id, &speech_samples(), 16_000);
+        session_id
+    }
+
+    /// A claimed session whose microphone has not opened yet.
+    pub(crate) async fn begin_session_without_audio(&self) -> u64 {
         let options = models::DictationStartOptions {
             context_app_name: Some("Notes".to_string()),
             context_app_bundle_id: Some("com.example.notes".to_string()),
@@ -200,15 +211,18 @@ impl Harness {
         .expect("claim a session");
         *self.state.dictation_runtime_state.lock().await = DictationSessionState::Recording;
         if let Ok(mut overlay) = self.state.dictation_overlay_state.lock() {
-            overlay.phase = "recording".to_string();
-            overlay.session_id = Some(session_id);
+            *overlay = DictationOverlayState {
+                phase: "recording".to_string(),
+                session_id: Some(session_id),
+                ..DictationOverlayState::default()
+            };
         }
-        self.state
-            .audio_capture
-            .lock()
-            .await
-            .begin_test_dictation_capture(session_id, &speech_samples(), 16_000);
         session_id
+    }
+
+    /// Tell the parent this child reached the point it should be killed at.
+    pub(crate) fn ready(&self) {
+        std::fs::write(self.root.join("ready"), b"ready").expect("ready file");
     }
 
     pub(crate) async fn stop(&self, session_id: u64) -> Result<String, String> {
@@ -346,20 +360,54 @@ pub(crate) fn next_launch_recovery(
     crate::dictation_checkpoint::pending_dictation_recovery(&dir, now)
 }
 
+fn child_command(name: &str, root: &Path) -> std::process::Command {
+    for dir in ["data", "config", "tmp"] {
+        std::fs::create_dir_all(root.join(dir)).expect("child directory");
+    }
+    let test = format!("dictation_stop_harness::tests::{name}");
+    let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
+    command
+        .args([test.as_str(), "--exact", "--ignored", "--test-threads=1"])
+        .env(ROOT_ENV, root)
+        .env("PLAINSONG_DATA_DIR", root.join("data"))
+        .env("PLAINSONG_CONFIG_DIR", root.join("config"))
+        .env("TMPDIR", root.join("tmp"));
+    command
+}
+
+/// Run one child scenario until it says it is ready, then kill it the way a
+/// crash ends a process: no destructors, no cleanup.
+pub(crate) fn kill_child_when_ready(name: &str, discard: bool) -> crate::test_fs::TempDir {
+    let root = crate::test_fs::TempDir::new("stop-harness-crash");
+    let mut command = child_command(name, root.path());
+    if discard {
+        command.env("PLAINSONG_STOP_HARNESS_DISCARD", "1");
+    }
+    let mut child = command
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("start the child");
+    let ready = root.path().join("ready");
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
+    while !ready.exists() {
+        if std::time::Instant::now() > deadline || child.try_wait().ok().flatten().is_some() {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("{name} never reached its crash point");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    child.kill().expect("kill the child");
+    child.wait().expect("reap the child");
+    root
+}
+
 /// Run one child scenario in its own process and directories. Returns the
 /// root so the caller can look at what the child left on disk.
 pub(crate) fn run_child(name: &str) -> crate::test_fs::TempDir {
     let root = crate::test_fs::TempDir::new("stop-harness");
-    for dir in ["data", "config", "tmp"] {
-        std::fs::create_dir_all(root.path().join(dir)).expect("child directory");
-    }
-    let test = format!("dictation_stop_harness::tests::{name}");
-    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
-        .args([test.as_str(), "--exact", "--ignored", "--test-threads=1"])
-        .env(ROOT_ENV, root.path())
-        .env("PLAINSONG_DATA_DIR", root.path().join("data"))
-        .env("PLAINSONG_CONFIG_DIR", root.path().join("config"))
-        .env("TMPDIR", root.path().join("tmp"))
+    let output = child_command(name, root.path())
         .output()
         .expect("start the child");
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -497,5 +545,579 @@ mod tests {
     fn a_cancel_while_transcribing_delivers_nothing_and_leaves_nothing() {
         let root = run_child("child_cancel_while_transcribing");
         assert!(next_launch_recovery(root.path()).is_none());
+    }
+
+    // ── Discard with undo ────────────────────────────────────────────────
+
+    const UNDO_WINDOW_PASSED: Duration =
+        Duration::from_millis(crate::dictation_discard::DICTATION_DISCARD_UNDO_MS + 700);
+
+    /// Nothing of a discarded, not undone dictation is delivered, saved or
+    /// recoverable, and the microphone is closed.
+    async fn assert_nothing_left(harness: &Harness) {
+        assert!(harness.inserted().is_empty(), "nothing inserted");
+        assert!(harness.clipboard().is_empty(), "the clipboard is untouched");
+        assert!(harness.history().await.is_empty(), "no history entry");
+        assert!(harness.kept_audio().is_empty(), "no kept audio");
+        assert!(
+            harness.checkpoint_files().is_empty(),
+            "nothing recoverable on disk"
+        );
+        assert!(
+            !harness.state.audio_capture.lock().await.is_dictating(),
+            "the microphone is closed"
+        );
+    }
+
+    /// The undone dictation ends up as a normal one: inserted once, one
+    /// history entry with its audio, and its checkpoint resolved.
+    async fn assert_delivered_once(harness: &Harness, text: &str) {
+        assert_eq!(harness.inserted(), vec![text.to_string()], "delivered once");
+        assert!(harness.clipboard().is_empty());
+        let history = harness.history().await;
+        assert_eq!(history.len(), 1, "one history entry");
+        assert_eq!(history[0].1.as_deref(), Some(text));
+        assert!(
+            !history[0].0.audio_path.is_empty(),
+            "the entry keeps its audio"
+        );
+        assert_eq!(harness.kept_audio().len(), 1, "one kept audio file");
+        assert!(
+            harness.checkpoint_files().is_empty(),
+            "the checkpoint is resolved"
+        );
+    }
+
+    async fn undo_on_offer(harness: &Harness, session_id: u64) -> bool {
+        let held = harness
+            .state
+            .dictation_session_tracker
+            .lock()
+            .await
+            .discard_hold
+            .as_ref()
+            .is_some_and(|held| held.session_id == session_id);
+        let open = harness
+            .state
+            .dictation_overlay_state
+            .lock()
+            .map(|overlay| crate::dictation_discard::discard_undo_open(&overlay, session_id))
+            .unwrap_or(false);
+        held && open
+    }
+
+    fn recent_text(harness: &Harness, session_id: u64) -> Option<String> {
+        let results = harness.state.recent_dictation_results.lock().unwrap();
+        recent_dictation_text_for_session(&results, session_id)
+    }
+
+    async fn discard(harness: &Harness, session_id: u64) -> serde_json::Value {
+        harness
+            .command(
+                "discard_dictation",
+                serde_json::json!({ "sessionId": session_id }),
+            )
+            .await
+            .expect("discard")
+    }
+
+    async fn undo(harness: &Harness, session_id: u64) -> Result<serde_json::Value, String> {
+        harness
+            .command(
+                "undo_discarded_dictation",
+                serde_json::json!({ "sessionId": session_id }),
+            )
+            .await
+    }
+
+    fn assert_discarded_pill(harness: &mut Harness, session_id: u64) {
+        let states = harness.states(session_id);
+        let last = states.last().expect("a discard state");
+        assert_eq!(last["phase"], "done");
+        assert_eq!(last["outcome"], "discarded");
+        assert_eq!(last["message"], "Discarded");
+        assert_eq!(last["actions"], serde_json::json!(["undo"]));
+        assert_eq!(last["holdMs"], 5000);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_discard_while_recording_then_undo() {
+        let Some(mut harness) = Harness::start("keep these words").await else {
+            return;
+        };
+        let session_id = harness.begin_session().await;
+        assert_eq!(discard(&harness, session_id).await["undoAvailable"], true);
+        assert_nothing_left(&harness).await;
+        assert_eq!(harness.transcriptions(), 0, "held, not processed");
+        assert_eq!(
+            *harness.state.dictation_runtime_state.lock().await,
+            DictationSessionState::Idle
+        );
+        assert_discarded_pill(&mut harness, session_id);
+        assert!(undo_on_offer(&harness, session_id).await);
+
+        let restored = undo(&harness, session_id).await.expect("undo");
+        let restored_id = restored["sessionId"].as_u64().expect("a new session");
+        assert!(restored_id > session_id);
+        let text = restored["text"].as_str().expect("text").to_string();
+        assert!(text.contains("words"), "{text}");
+        assert_delivered_once(&harness, &text).await;
+        let done = harness.states(restored_id);
+        let done = done.last().expect("a terminal state");
+        assert_eq!(done["phase"], "done");
+        assert_eq!(done["outcome"], "pasted");
+        // The discarded session stays tombstoned; the restored one is offered.
+        assert_eq!(recent_text(&harness, session_id), None);
+        assert_eq!(
+            recent_text(&harness, restored_id).as_deref(),
+            Some(text.as_str())
+        );
+        assert!(!undo_on_offer(&harness, session_id).await);
+        assert_eq!(
+            *harness.state.dictation_runtime_state.lock().await,
+            DictationSessionState::Idle
+        );
+    }
+
+    #[test]
+    fn discard_while_recording_closes_the_mic_and_undo_delivers_it_as_a_normal_dictation() {
+        let root = run_child("child_discard_while_recording_then_undo");
+        assert!(next_launch_recovery(root.path()).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_discard_while_transcribing_then_undo() {
+        let Some(harness) = Harness::start("keep these words").await else {
+            return;
+        };
+        let session_id = harness.begin_session().await;
+        harness.hold_transcription();
+        let state = Arc::clone(&harness.state);
+        let handle = harness.handle.clone();
+        let stop = tokio::spawn(async move {
+            stop_dictation_for_sidecar(&state, &handle, "manual", Some(session_id), None).await
+        });
+        harness.transcription_entered().await;
+        assert_eq!(
+            harness.checkpoint_files().len(),
+            1,
+            "the stopped audio is checkpointed"
+        );
+        assert_eq!(discard(&harness, session_id).await["undoAvailable"], true);
+        // The held words live in memory only: the checkpoint goes at once.
+        assert!(harness.checkpoint_files().is_empty());
+        harness.release_transcription();
+        assert_eq!(stop.await.unwrap(), Ok(String::new()));
+        assert_nothing_left(&harness).await;
+        assert_eq!(
+            recent_text(&harness, session_id),
+            None,
+            "not offered for re-paste"
+        );
+
+        let restored = undo(&harness, session_id).await.expect("undo");
+        let text = restored["text"].as_str().expect("text").to_string();
+        assert_delivered_once(&harness, &text).await;
+        assert_eq!(
+            harness.transcriptions(),
+            2,
+            "undo transcribes the held audio again"
+        );
+    }
+
+    #[test]
+    fn discard_while_transcribing_withholds_delivery_and_undo_delivers_once() {
+        let root = run_child("child_discard_while_transcribing_then_undo");
+        assert!(next_launch_recovery(root.path()).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_discard_then_expiry() {
+        let Some(mut harness) = Harness::start("gone for good").await else {
+            return;
+        };
+        let session_id = harness.begin_session().await;
+        discard(&harness, session_id).await;
+        tokio::time::sleep(UNDO_WINDOW_PASSED).await;
+        assert!(
+            harness
+                .state
+                .dictation_session_tracker
+                .lock()
+                .await
+                .discard_hold
+                .is_none(),
+            "the held audio is dropped when the pill closes"
+        );
+        assert!(
+            undo(&harness, session_id).await.is_err(),
+            "undo after expiry is refused"
+        );
+        assert_nothing_left(&harness).await;
+        assert_eq!(harness.transcriptions(), 0);
+        assert_eq!(harness.states(session_id).last().unwrap()["phase"], "idle");
+    }
+
+    #[test]
+    fn discard_then_expiry_drops_the_words_and_undo_does_nothing() {
+        let root = run_child("child_discard_then_expiry");
+        assert!(next_launch_recovery(root.path()).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_discard_held_while_pointing() {
+        let Some(harness) = Harness::start("still here").await else {
+            return;
+        };
+        let session_id = harness.begin_session().await;
+        discard(&harness, session_id).await;
+        harness
+            .command(
+                "hold_dictation_overlay_review",
+                serde_json::json!({ "sessionId": session_id }),
+            )
+            .await
+            .expect("hold");
+        tokio::time::sleep(UNDO_WINDOW_PASSED).await;
+        assert!(
+            undo_on_offer(&harness, session_id).await,
+            "pointing keeps Undo on offer"
+        );
+        harness
+            .command(
+                "release_dictation_overlay_review",
+                serde_json::json!({ "sessionId": session_id }),
+            )
+            .await
+            .expect("release");
+        tokio::time::sleep(Duration::from_millis(1_000)).await;
+        assert!(
+            undo_on_offer(&harness, session_id).await,
+            "leaving starts a fresh countdown"
+        );
+        tokio::time::sleep(UNDO_WINDOW_PASSED).await;
+        assert!(!undo_on_offer(&harness, session_id).await);
+        assert!(undo(&harness, session_id).await.is_err());
+        assert_nothing_left(&harness).await;
+    }
+
+    #[test]
+    fn pointing_at_the_pill_holds_the_undo_window_and_leaving_restarts_it() {
+        let root = run_child("child_discard_held_while_pointing");
+        assert!(next_launch_recovery(root.path()).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_discard_then_new_dictation() {
+        let Some(harness) = Harness::start("the newer words").await else {
+            return;
+        };
+        let discarded = harness.begin_session().await;
+        discard(&harness, discarded).await;
+        let next = harness.begin_session().await;
+        assert!(
+            harness
+                .state
+                .dictation_session_tracker
+                .lock()
+                .await
+                .discard_hold
+                .is_none(),
+            "a new dictation drops the held audio"
+        );
+        assert!(undo(&harness, discarded).await.is_err());
+        let text = harness.stop(next).await.expect("stop the new dictation");
+        assert_delivered_once(&harness, &text).await;
+        assert_eq!(
+            harness.transcriptions(),
+            1,
+            "the discarded audio was never processed"
+        );
+    }
+
+    #[test]
+    fn discard_then_a_new_dictation_drops_the_discarded_words() {
+        let root = run_child("child_discard_then_new_dictation");
+        assert!(next_launch_recovery(root.path()).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_double_undo() {
+        let Some(harness) = Harness::start("only once").await else {
+            return;
+        };
+        let session_id = harness.begin_session().await;
+        discard(&harness, session_id).await;
+        let (first, second) = tokio::join!(undo(&harness, session_id), undo(&harness, session_id));
+        assert_eq!(
+            [first.is_ok(), second.is_ok()]
+                .iter()
+                .filter(|ok| **ok)
+                .count(),
+            1,
+            "{first:?} {second:?}"
+        );
+        let text = first.or(second).unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_delivered_once(&harness, &text).await;
+        assert!(undo(&harness, session_id).await.is_err());
+        assert_eq!(harness.inserted().len(), 1);
+    }
+
+    #[test]
+    fn a_double_undo_delivers_once() {
+        run_child("child_double_undo");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_undo_wrong_session() {
+        let Some(harness) = Harness::start("mine only").await else {
+            return;
+        };
+        let session_id = harness.begin_session().await;
+        discard(&harness, session_id).await;
+        for wrong in [session_id + 1, session_id.saturating_sub(1), 0] {
+            assert!(
+                undo(&harness, wrong).await.is_err(),
+                "session {wrong} refused"
+            );
+        }
+        assert!(harness.inserted().is_empty());
+        assert!(harness.history().await.is_empty());
+        assert!(
+            undo_on_offer(&harness, session_id).await,
+            "a refused undo keeps the real one"
+        );
+        let text = undo(&harness, session_id).await.expect("undo")["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_delivered_once(&harness, &text).await;
+    }
+
+    #[test]
+    fn an_undo_for_another_session_is_refused() {
+        run_child("child_undo_wrong_session");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_undo_after_focus_moved() {
+        let Some(mut harness) = Harness::start("not here").await else {
+            return;
+        };
+        let session_id = harness.begin_session().await;
+        discard(&harness, session_id).await;
+        harness.focus(Some(8));
+        let restored = undo(&harness, session_id).await.expect("undo");
+        let restored_id = restored["sessionId"].as_u64().unwrap();
+        let text = restored["text"].as_str().unwrap().to_string();
+        assert!(
+            harness.inserted().is_empty(),
+            "the field check refused the insert"
+        );
+        assert!(
+            harness.clipboard().is_empty(),
+            "an undo never falls back to the clipboard"
+        );
+        let done = harness.states(restored_id);
+        let done = done.last().expect("a terminal state");
+        assert_eq!(done["phase"], "done");
+        assert_eq!(done["outcome"], "error");
+        assert_eq!(done["actions"], serde_json::json!(["paste", "copy"]));
+        // Paste here and Copy work from the restored session's words.
+        assert_eq!(
+            recent_text(&harness, restored_id).as_deref(),
+            Some(text.as_str())
+        );
+        assert_eq!(
+            harness.history().await.len(),
+            1,
+            "saved like a normal dictation"
+        );
+    }
+
+    #[test]
+    fn an_undo_into_a_moved_field_shows_not_inserted_and_leaves_the_clipboard() {
+        run_child("child_undo_after_focus_moved");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_normal_stop_after_focus_moved() {
+        let Some(mut harness) = Harness::start("not here").await else {
+            return;
+        };
+        let session_id = harness.begin_session().await;
+        harness.focus(Some(8));
+        let text = harness.stop(session_id).await.expect("stop");
+        assert!(harness.inserted().is_empty());
+        assert_eq!(
+            harness.clipboard(),
+            vec![text],
+            "a normal stop still copies instead"
+        );
+        assert_eq!(
+            harness.states(session_id).last().unwrap()["outcome"],
+            "copied_instead"
+        );
+    }
+
+    #[test]
+    fn a_normal_stop_into_a_moved_field_still_copies_instead() {
+        run_child("child_normal_stop_after_focus_moved");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_discard_then_dismiss() {
+        let Some(harness) = Harness::start("hidden").await else {
+            return;
+        };
+        let session_id = harness.begin_session().await;
+        discard(&harness, session_id).await;
+        harness
+            .command("dismiss_dictation_overlay", serde_json::json!({}))
+            .await
+            .expect("hide");
+        assert!(
+            undo(&harness, session_id).await.is_err(),
+            "a hidden pill offers no Undo"
+        );
+        assert_nothing_left(&harness).await;
+    }
+
+    #[test]
+    fn hiding_the_discarded_pill_ends_its_undo() {
+        run_child("child_discard_then_dismiss");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_discard_before_capture() {
+        let Some(mut harness) = Harness::start("never spoken").await else {
+            return;
+        };
+        let session_id = harness.begin_session_without_audio().await;
+        assert_eq!(discard(&harness, session_id).await["undoAvailable"], false);
+        assert!(undo(&harness, session_id).await.is_err());
+        assert_nothing_left(&harness).await;
+        let aborted = harness
+            .all_states()
+            .iter()
+            .filter(|payload| payload["outcome"] == "aborted")
+            .count();
+        assert_eq!(aborted, 1, "nothing to hold: the same outcome as cancel");
+        assert_eq!(
+            *harness.state.dictation_runtime_state.lock().await,
+            DictationSessionState::Idle
+        );
+    }
+
+    #[test]
+    fn a_discard_with_nothing_captured_is_a_plain_cancel() {
+        run_child("child_discard_before_capture");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_discard_refused_once_committed() {
+        let Some(harness) = Harness::start("already saving").await else {
+            return;
+        };
+        let session_id = harness.begin_session().await;
+        harness
+            .state
+            .dictation_session_tracker
+            .lock()
+            .await
+            .committed_session_id = Some(session_id);
+        assert!(harness
+            .command(
+                "discard_dictation",
+                serde_json::json!({ "sessionId": session_id })
+            )
+            .await
+            .is_err());
+        assert!(
+            harness.state.audio_capture.lock().await.is_dictating(),
+            "untouched"
+        );
+        harness
+            .state
+            .dictation_session_tracker
+            .lock()
+            .await
+            .committed_session_id = None;
+        let text = harness.stop(session_id).await.expect("stop");
+        assert_delivered_once(&harness, &text).await;
+    }
+
+    #[test]
+    fn a_dictation_already_being_saved_cannot_be_discarded() {
+        run_child("child_discard_refused_once_committed");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_discard_then_quit() {
+        let Some(harness) = Harness::start("left behind").await else {
+            return;
+        };
+        let session_id = harness.begin_session().await;
+        discard(&harness, session_id).await;
+        assert_nothing_left(&harness).await;
+        // The process ends here with Undo still on offer.
+    }
+
+    #[test]
+    fn discard_then_quit_leaves_nothing_for_the_next_launch() {
+        let root = run_child("child_discard_then_quit");
+        assert!(next_launch_recovery(root.path()).is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_crash_while_transcribing() {
+        let Some(harness) = Harness::start("crash").await else {
+            return;
+        };
+        let discard_first = std::env::var("PLAINSONG_STOP_HARNESS_DISCARD").is_ok();
+        let session_id = harness.begin_session().await;
+        harness.hold_transcription();
+        let state = Arc::clone(&harness.state);
+        let handle = harness.handle.clone();
+        let _stop = tokio::spawn(async move {
+            stop_dictation_for_sidecar(&state, &handle, "manual", Some(session_id), None).await
+        });
+        harness.transcription_entered().await;
+        if discard_first {
+            discard(&harness, session_id).await;
+        }
+        harness.ready();
+        loop {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    #[test]
+    fn a_crash_after_discard_does_not_bring_the_words_back() {
+        let root = kill_child_when_ready("child_crash_while_transcribing", true);
+        assert!(next_launch_recovery(root.path()).is_none());
+    }
+
+    #[test]
+    fn a_crash_without_discard_still_offers_recovery() {
+        let root = kill_child_when_ready("child_crash_while_transcribing", false);
+        assert!(next_launch_recovery(root.path()).is_some());
     }
 }

@@ -19,6 +19,7 @@ const outcomes = [
   ["clipboard_kept", "Clipboard kept", "alert", "error"],
   ["error", "Not inserted", "alert", "error"],
   ["aborted", "Cancelled", "quiet", null],
+  ["discarded", "Discarded", "quiet", null],
   ["previewed", "Ready", "quiet", "attention"],
   ["ready", "Ready", "quiet", "attention"],
   ["empty", "No speech", "quiet", null],
@@ -35,7 +36,8 @@ describe("dictation delivery feedback", () => {
   });
 
   it("covers every native delivery result and terminal outcome", () => {
-    const source = readFileSync("rust-sidecar/src/dictation_session.rs", "utf8");
+    const source = readFileSync("rust-sidecar/src/dictation_session.rs", "utf8")
+      + readFileSync("rust-sidecar/src/dictation_discard.rs", "utf8");
     const resolver = source.split("pub(crate) fn resolve_dictation_delivery_outcome")[1].split("/// Facts")[0];
     const native = [...resolver.matchAll(/"([a-z_]+)"\.to_string\(\)/g)].map(match => match[1]);
     const terminal = [...source.matchAll(/(?:outcome\s*=\s*|"outcome":\s*)"([a-z_]+)"/g)].map(match => match[1]);

@@ -542,7 +542,8 @@ describe("DictationPopup", () => {
     mockInitialOverlaySnapshot({ phase, sessionId: 9, startedAtMs: Date.now() } as any);
     render(<DictationPopup />);
     fireEvent.click(await screen.findByRole("button", { name: "Cancel (discard)" }));
-    expect(popupMocks.invoke).toHaveBeenCalledWith("force_stop_dictation", { sessionId: 9 });
+    expect(popupMocks.invoke).toHaveBeenCalledWith("discard_dictation", { sessionId: 9 });
+    expect(popupMocks.invoke).not.toHaveBeenCalledWith("force_stop_dictation", expect.anything());
     expect(popupMocks.stopDictation).not.toHaveBeenCalled();
   });
 
@@ -1690,7 +1691,7 @@ describe("DictationPopup", () => {
           preview: "Keep this draft visible.",
         };
       }
-      if (command === "force_stop_dictation") {
+      if (command === "discard_dictation") {
         return cancellation.promise;
       }
       return originalInvoke(command);
@@ -1707,8 +1708,8 @@ describe("DictationPopup", () => {
     fireEvent.click(cancel);
     fireEvent.click(cancel);
 
-    expect(popupMocks.invoke.mock.calls.filter(([command]) => command === "force_stop_dictation"))
-      .toEqual([["force_stop_dictation", { sessionId: 73 }]]);
+    expect(popupMocks.invoke.mock.calls.filter(([command]) => command === "discard_dictation"))
+      .toEqual([["discard_dictation", { sessionId: 73 }]]);
     expect(await screen.findByRole("button", { name: "Cancelling…" })).toBeDisabled();
     expect(screen.getByTestId("dictation-hud-status")).toHaveTextContent("Polishing");
 
@@ -1749,7 +1750,7 @@ describe("DictationPopup", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Cancel dictation" }));
       expect(screen.getByText("Esc to cancel")).toBeInTheDocument();
       await waitFor(() => {
-        expect(popupMocks.invoke).toHaveBeenCalledWith("force_stop_dictation", {
+        expect(popupMocks.invoke).toHaveBeenCalledWith("discard_dictation", {
           sessionId: 74,
         });
       });
@@ -1799,7 +1800,7 @@ describe("DictationPopup", () => {
           preview: "Draft that must not be lost.",
         };
       }
-      if (command === "force_stop_dictation") {
+      if (command === "discard_dictation") {
         cancellationAttempts += 1;
         if (cancellationAttempts === 1) {
           throw new Error("sidecar channel closed: raw transport detail");
@@ -2143,7 +2144,7 @@ describe("DictationPopup", () => {
       expect(popupMocks.stopDictation).not.toHaveBeenCalled();
       expect(
         popupMocks.invoke.mock.calls.some(([command]) =>
-          ["force_stop_dictation", "hide_dictation_popup", "open_main_window"].includes(command),
+          ["force_stop_dictation", "discard_dictation", "hide_dictation_popup", "open_main_window"].includes(command),
         ),
       ).toBe(false);
     });
@@ -2643,6 +2644,135 @@ describe("DictationPopup", () => {
       ]);
       // The pill stays a pill: holding it is not opening details.
       expect(screen.getByTestId("dictation-hud-status")).toBeInTheDocument();
+    });
+
+    describe("discard with undo", () => {
+      const discarded = async (sessionId = 81) => {
+        await send({ phase: "preparing", sessionId });
+        await send({ phase: "transcribing", sessionId });
+        await send({
+          phase: "done", sessionId, outcome: "discarded", stopReason: "discard", message: "Discarded",
+          preview: "", actions: ["undo"], historySaved: false, holdMs: 5000,
+        });
+      };
+
+      it("discards a transcribing dictation with its session id, then shows Discarded with Undo", async () => {
+        asMinimalPill();
+        await act(async () => { render(<DictationPopup />); });
+        await send({ phase: "preparing", sessionId: 81 });
+        await send({ phase: "transcribing", sessionId: 81 });
+        const card = document.querySelector("[data-hud-card]") as HTMLElement;
+        await act(async () => {
+          fireEvent.click(within(card).getByRole("button", { name: "Discard dictation" }));
+        });
+        expect(popupMocks.invoke).toHaveBeenCalledWith("discard_dictation", { sessionId: 81 });
+        expect(popupMocks.invoke).not.toHaveBeenCalledWith("force_stop_dictation", expect.anything());
+
+        await discarded();
+        expect(screen.getByTestId("dictation-hud-status")).toHaveTextContent("Discarded");
+        expect(pillButtons()).toContain("Undo");
+        expect(pillButtons()).not.toContain("Paste here");
+        expect(pillButtons()).not.toContain("Copy");
+        // Hiding is labelled apart from discarding.
+        expect(pillButtons()).toContain("Hide popup");
+        expect(pillButtons()).not.toContain("Discard dictation");
+      });
+
+      it("sends Undo with the discarded session id, once, and never opens a window", async () => {
+        const calls: Array<[string, Record<string, unknown> | undefined]> = [];
+        let finishUndo: ((value: unknown) => void) | null = null;
+        asMinimalPill((command, args) => {
+          if (command === "undo_discarded_dictation") {
+            calls.push([command, args]);
+            return new Promise((resolve) => { finishUndo = resolve; });
+          }
+          return undefined;
+        });
+        await act(async () => { render(<DictationPopup />); });
+        await discarded(82);
+        const card = document.querySelector("[data-hud-card]") as HTMLElement;
+        await act(async () => {
+          fireEvent.click(within(card).getByRole("button", { name: "Undo" }));
+          fireEvent.click(within(card).getByRole("button", { name: "Undo" }));
+        });
+        expect(calls).toEqual([["undo_discarded_dictation", { sessionId: 82 }]]);
+        await act(async () => { finishUndo?.({ sessionId: 83, text: "Ship it." }); });
+        // The restored words arrive as a new session.
+        await send({ phase: "stopping", sessionId: 83, stopReason: "undo" });
+        await send({ phase: "done", sessionId: 83, outcome: "pasted", preview: "Ship it.", actions: [] });
+        expect(screen.getByTestId("dictation-hud-status")).toHaveTextContent("Inserted");
+        expect(pillButtons()).not.toContain("Undo");
+        expect(popupMocks.invoke.mock.calls.map(([command]) => command)).not.toContain("open_main_window");
+        expect(popupMocks.invoke.mock.calls.map(([command]) => command)).not.toContain("open_main_window_to");
+      });
+
+      it("says so when Undo is refused", async () => {
+        asMinimalPill((command) =>
+          command === "undo_discarded_dictation"
+            ? Promise.reject(new Error("This dictation can no longer be restored."))
+            : undefined);
+        await act(async () => { render(<DictationPopup />); });
+        await discarded(84);
+        const card = document.querySelector("[data-hud-card]") as HTMLElement;
+        await act(async () => {
+          fireEvent.click(within(card).getByRole("button", { name: "Undo" }));
+        });
+        expect(screen.getByTestId("dictation-hud-status")).toHaveTextContent("Couldn't undo");
+      });
+
+      it("keeps Discarded when the discarded session's late progress arrives", async () => {
+        asMinimalPill();
+        await act(async () => { render(<DictationPopup />); });
+        await discarded(85);
+        await send({ phase: "transcribing", sessionId: 85, processingStage: "polishing" });
+        expect(screen.getByTestId("dictation-hud-status")).toHaveTextContent("Discarded");
+        expect(pillButtons()).toContain("Undo");
+      });
+
+      it("holds the Undo window while the pointer rests on the pill and releases it on leave", async () => {
+        const calls: Array<[string, unknown]> = [];
+        asMinimalPill((command, args) => {
+          if (command === "hold_dictation_overlay_review") {
+            calls.push([command, args]);
+            return { held: true, sessionId: args?.sessionId };
+          }
+          if (command === "release_dictation_overlay_review") {
+            calls.push([command, args]);
+            return { released: true };
+          }
+          return undefined;
+        });
+        await act(async () => { render(<DictationPopup />); });
+        await discarded(86);
+        const card = () => document.querySelector("[data-hud-card]") as HTMLElement;
+        await act(async () => { fireEvent.mouseEnter(card()); });
+        await act(async () => { fireEvent.mouseLeave(card()); });
+        expect(calls).toEqual([
+          ["hold_dictation_overlay_review", { sessionId: 86 }],
+          ["release_dictation_overlay_review", { sessionId: 86 }],
+        ]);
+      });
+
+      it("offers Undo in the full card too", async () => {
+        const calls: Array<[string, unknown]> = [];
+        const originalInvoke = popupMocks.invoke.getMockImplementation()!;
+        popupMocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+          if (command === "undo_discarded_dictation") {
+            calls.push([command, args]);
+            return { sessionId: 88, text: "" };
+          }
+          return originalInvoke(command, args);
+        });
+        onTestFinished(() => { popupMocks.invoke.mockImplementation(originalInvoke); });
+        await act(async () => { render(<DictationPopup />); });
+        await discarded(87);
+        expect((await screen.findAllByText("Discarded")).length).toBeGreaterThan(0);
+        expect(screen.queryByText("Transcription ready")).toBeNull();
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
+        });
+        expect(calls).toEqual([["undo_discarded_dictation", { sessionId: 87 }]]);
+      });
     });
 
     it("says Kept in history only when a history entry was saved", async () => {

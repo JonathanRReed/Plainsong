@@ -150,6 +150,7 @@ const LONG_COMMANDS = new Set<string>([
   "extract_action_items",
   "extract_action_items_grounded",
   "force_stop_dictation",
+  "discard_dictation",
   "open_installed_nautilus_app",
   "open_permission_settings",
   "repair_cursor_insert_permissions",
@@ -175,6 +176,8 @@ const LONG_COMMANDS = new Set<string>([
   "stop_dictation",
   "stop_recording",
   "test_system_audio_capture",
+  // Runs the whole stop path again on the held audio.
+  "undo_discarded_dictation",
   "unlock_vault",
   "verify_backup_cloud_connection",
   "verify_dictation_setup",

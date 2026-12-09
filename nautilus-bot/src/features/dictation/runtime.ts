@@ -37,7 +37,7 @@ export type DictationContextSource =
 export type DictationInsertionMode = "auto" | "clipboard_only";
 
 /** A recovery button on the finished pill, chosen by the sidecar. */
-export type DictationOutcomeAction = "paste" | "copy";
+export type DictationOutcomeAction = "paste" | "copy" | "undo";
 
 export interface DictationStateChangedEvent {
   phase: DictationPhase;
@@ -319,7 +319,11 @@ export function useDictationRuntime() {
       if (!validId(payload.sessionId)) return true;
       const startedAtMs = validId(payload.startedAtMs) ? payload.startedAtMs : null;
       const startsCapture = payload.phase === "preparing"
-        || ((payload.phase === "primed" || payload.phase === "recording") && startedAtMs !== null);
+        || ((payload.phase === "primed" || payload.phase === "recording") && startedAtMs !== null)
+        // Undo restores a discarded dictation as a new session that begins
+        // at "stopping"; it is newer than the one it restores.
+        || (payload.phase === "stopping" && payload.stopReason === "undo"
+          && (!currentSession || payload.sessionId > currentSession.id));
       if (!currentSession) {
         currentSession = { id: payload.sessionId, startedAtMs };
         return true;

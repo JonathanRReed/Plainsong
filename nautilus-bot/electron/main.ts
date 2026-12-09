@@ -819,10 +819,9 @@ function buildTrayMenu(): Menu {
             label: "Cancel Dictation",
             enabled: ready,
             click: () =>
-              invokeFromTray(
-                "force_stop_dictation",
-                typeof dictationSessionId === "number" ? { sessionId: dictationSessionId } : {},
-              ),
+              typeof dictationSessionId === "number"
+                ? invokeFromTray("discard_dictation", { sessionId: dictationSessionId })
+                : invokeFromTray("force_stop_dictation", {}),
           },
         ]
       : []),
@@ -2818,7 +2817,7 @@ const dictationEscapeFallback = createDictationEscapeFallback({
   register: (accelerator, callback) => globalShortcut.register(accelerator, callback),
   unregister: (accelerator) => globalShortcut.unregister(accelerator),
   cancel: (sessionId) => ipcBridge
-    ? ipcBridge.invoke("force_stop_dictation", { sessionId })
+    ? ipcBridge.invoke("discard_dictation", { sessionId })
     : Promise.reject(new Error("IPC bridge is not ready")),
   onError: (error) => surfaceDictationShortcutFailure("dictation cancel", error),
 });

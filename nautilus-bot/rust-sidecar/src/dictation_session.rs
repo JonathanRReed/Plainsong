@@ -627,6 +627,11 @@ pub(crate) async fn claim_dictation_start_session(
     tracker.stopping_session_id = None;
     tracker.cancellation_requested_session_id = None;
     tracker.delivery_started_session_id = None;
+    tracker.committed_session_id = None;
+    tracker.finishing_audio = None;
+    tracker.undo_audio = None;
+    // A new dictation ends any Undo still on offer.
+    tracker.discard_hold = None;
     tracker.started_at = Some(std::time::Instant::now());
     tracker.started_at_epoch_ms = Some(session_started_at_ms);
     tracker.startup_latency_ms = None;
@@ -2297,6 +2302,9 @@ pub(crate) async fn reset_dictation_session_runtime(
         tracker.stopping_session_id = None;
         tracker.cancellation_requested_session_id = None;
         tracker.delivery_started_session_id = None;
+        tracker.committed_session_id = None;
+        tracker.finishing_audio = None;
+        tracker.undo_audio = None;
         tracker.started_at = None;
         tracker.started_at_epoch_ms = None;
         tracker.startup_latency_ms = None;
@@ -2366,6 +2374,9 @@ async fn reset_dictation_session_runtime_if_owned(
     tracker.stopping_session_id = None;
     tracker.cancellation_requested_session_id = None;
     tracker.delivery_started_session_id = None;
+    tracker.committed_session_id = None;
+    tracker.finishing_audio = None;
+    tracker.undo_audio = None;
     tracker.started_at = None;
     tracker.started_at_epoch_ms = None;
     tracker.startup_latency_ms = None;
@@ -3285,6 +3296,9 @@ pub(crate) async fn stop_dictation_for_sidecar(
     let mut selection_used = false;
 
     let preview_only = !should_deliver_dictation_text(dictation_options.delivery_mode);
+    // An undo of a discard runs this path on held audio. A refused insert
+    // then leaves the clipboard alone.
+    let restoring_discard = stop_reason == crate::dictation_discard::UNDO_STOP_REASON;
     let requested_insertion_mode = if preview_only {
         "preview".to_string()
     } else {
@@ -3363,6 +3377,10 @@ pub(crate) async fn stop_dictation_for_sidecar(
     let was_meeting_aside = state.audio_capture.lock().await.is_meeting_aside();
     let (audio_stop_result, preview_handoff, ()) = tokio::join!(
         async {
+            if let Some(audio) = crate::dictation_discard::take_undo_audio(state, session_id).await
+            {
+                return Ok((audio, false, 0, false));
+            }
             let aside_clock = state.audio_capture.lock().await.aside_tail_clock();
             let tail_incomplete = if let Some((tap, start, tail_frames)) = aside_clock {
                 let deadline = tokio::time::Instant::now() + Duration::from_millis(400);
@@ -3427,6 +3445,14 @@ pub(crate) async fn stop_dictation_for_sidecar(
         match audio_stop_result {
             Ok(result) => result,
             Err(error) => {
+                // A discard or cancel that took the capture first owns the
+                // outcome; this is not a failure.
+                if !dictation_processing_owned_by(
+                    &*state.dictation_session_tracker.lock().await,
+                    session_id,
+                ) {
+                    return Ok(String::new());
+                }
                 return Err(fail_dictation_stop(
                     state,
                     handle,
@@ -3473,7 +3499,21 @@ pub(crate) async fn stop_dictation_for_sidecar(
     // Before recognition, put the stopped audio on disk. It is deleted when
     // this function returns with the outcome recorded (the checkpoint's drop),
     // so only a process that dies before then leaves it for the next launch.
-    let mut checkpoint = crate::dictation_checkpoint::begin_dictation_checkpoint(&audio_bytes);
+    let mut checkpoint = {
+        let mut tracker = state.dictation_session_tracker.lock().await;
+        if !dictation_processing_owned_by(&tracker, session_id) {
+            return Ok(String::new());
+        }
+        // Kept in memory too, so a discard while this session is processed
+        // can still offer Undo. Cleared with the session.
+        tracker.finishing_audio = Some(crate::dictation_discard::SessionAudio::new(
+            session_id,
+            audio_bytes.clone(),
+        ));
+        // Written under the claim a discard or cancel takes, so neither can
+        // miss a checkpoint written after it.
+        crate::dictation_checkpoint::begin_dictation_checkpoint(&audio_bytes)
+    };
     if checkpoint.is_some() {
         state
             .audio_capture
@@ -3487,14 +3527,16 @@ pub(crate) async fn stop_dictation_for_sidecar(
         && drain_pending_dictation_live_preview(&state.dictation_live_preview, session_id).await
             == DictationLivePreviewStop::Pending
     {
-        if !dictation_processing_owned_by(
-            &*state.dictation_session_tracker.lock().await,
-            session_id,
-        ) {
-            return Ok(String::new());
-        }
         let reason = "Couldn't finish this dictation while the live text was still processing.";
-        let recovery = keep_failed_dictation_audio(&mut checkpoint, handle, true, reason);
+        let recovery = {
+            let mut tracker = state.dictation_session_tracker.lock().await;
+            if !dictation_processing_owned_by(&tracker, session_id) {
+                return Ok(String::new());
+            }
+            // Audio kept for retry is not withheld by a later discard.
+            tracker.committed_session_id = Some(session_id);
+            keep_failed_dictation_audio(&mut checkpoint, handle, true, reason)
+        };
         return Err(fail_dictation_stop(
             state,
             handle,
@@ -3774,21 +3816,21 @@ pub(crate) async fn stop_dictation_for_sidecar(
             let name =
                 provider_type.speech_model_name(actual_model_id.as_deref().unwrap_or_default());
             let user_message = format!("Couldn't transcribe with {name}. {detail}");
-            if !dictation_processing_owned_by(
-                &*state.dictation_session_tracker.lock().await,
-                session_id,
-            ) {
-                return Ok(String::new());
-            }
-            let user_message = format!(
-                "{user_message}{}",
+            let kept = {
+                let mut tracker = state.dictation_session_tracker.lock().await;
+                if !dictation_processing_owned_by(&tracker, session_id) {
+                    return Ok(String::new());
+                }
+                // Audio kept for retry is not withheld by a later discard.
+                tracker.committed_session_id = Some(session_id);
                 keep_failed_dictation_audio(
                     &mut checkpoint,
                     handle,
                     preview_was_pending,
-                    &error.to_string()
+                    &error.to_string(),
                 )
-            );
+            };
+            let user_message = format!("{user_message}{kept}");
             return Err(fail_dictation_stop_with_recovery(
                 state,
                 handle,
@@ -3807,7 +3849,11 @@ pub(crate) async fn stop_dictation_for_sidecar(
     };
 
     if let Some(checkpoint) = checkpoint.as_mut() {
-        checkpoint.advance(crate::dictation_checkpoint::DictationCheckpointStage::Recognized);
+        // Renamed under the claim, so a discard's delete cannot miss it.
+        let tracker = state.dictation_session_tracker.lock().await;
+        if dictation_processing_owned_by(&tracker, session_id) {
+            checkpoint.advance(crate::dictation_checkpoint::DictationCheckpointStage::Recognized);
+        }
     }
 
     // Built is what the dictionary offered; applied is what the route that
@@ -4717,12 +4763,18 @@ pub(crate) async fn stop_dictation_for_sidecar(
     // text land anyway would be a lie, and force_stop has already reset the
     // runtime and emitted its terminal phase, so there is nothing left to
     // clean up here.
-    if !dictation_processing_owned_by(&*state.dictation_session_tracker.lock().await, session_id) {
-        tracing::info!(
-            "Dictation session {} was cancelled before insertion; discarding the result",
-            session_id
-        );
-        return Ok(String::new());
+    {
+        let mut tracker = state.dictation_session_tracker.lock().await;
+        if !dictation_processing_owned_by(&tracker, session_id) {
+            tracing::info!(
+                "Dictation session {} was cancelled before insertion; discarding the result",
+                session_id
+            );
+            return Ok(String::new());
+        }
+        // From here the words are saved and delivered: a discard can no
+        // longer withhold them. Force-stop keeps its own boundary below.
+        tracker.committed_session_id = Some(session_id);
     }
 
     let startup_latency_ms = {
@@ -5087,14 +5139,18 @@ pub(crate) async fn stop_dictation_for_sidecar(
             secure_field: None,
             error: Some(error),
         };
-        let (fallback, clipboard_kept) = apply_refused_delivery_fallback(
-            state,
-            session_id,
-            refusal,
-            &final_text,
-            crate::text_insert::clipboard_change_count(),
-        )
-        .await;
+        let (fallback, clipboard_kept) = if restoring_discard {
+            (refusal, false)
+        } else {
+            apply_refused_delivery_fallback(
+                state,
+                session_id,
+                refusal,
+                &final_text,
+                crate::text_insert::clipboard_change_count(),
+            )
+            .await
+        };
         let newer_clipboard_kept = clipboard_kept;
         copied = fallback.copied;
         if copied {
@@ -5510,14 +5566,18 @@ pub(crate) async fn stop_dictation_for_sidecar(
             // Plainsong changed the clipboard during delivery (the user copied
             // something). A refused paste that staged the words and put the
             // user's clipboard back still counts as untouched.
-            let (paste_outcome, clipboard_kept) = apply_refused_delivery_fallback(
-                state,
-                session_id,
-                paste_outcome,
-                &final_text,
-                clipboard_count_before_delivery,
-            )
-            .await;
+            let (paste_outcome, clipboard_kept) = if restoring_discard {
+                (paste_outcome, false)
+            } else {
+                apply_refused_delivery_fallback(
+                    state,
+                    session_id,
+                    paste_outcome,
+                    &final_text,
+                    clipboard_count_before_delivery,
+                )
+                .await
+            };
             let newer_clipboard_kept = clipboard_kept;
             insert_latency_ms = Some(
                 insert_started_at
@@ -6208,6 +6268,7 @@ pub(crate) fn schedule_dictation_overlay_idle_reset(
     delay_ms: u64,
 ) {
     let overlay_state = Arc::clone(&state.dictation_overlay_state);
+    let session_tracker = Arc::clone(&state.dictation_session_tracker);
     let epoch = overlay_state
         .lock()
         .map(|overlay| overlay.idle_reset_epoch)
@@ -6226,6 +6287,8 @@ pub(crate) fn schedule_dictation_overlay_idle_reset(
         if !reset {
             return;
         }
+        // The pill is gone, and with it any Undo it offered.
+        crate::dictation_discard::drop_discarded_dictation(&session_tracker, session_id).await;
         idle_handle.emit_event(
             "dictation-state-changed",
             serde_json::json!({
