@@ -602,6 +602,8 @@ export function DictationPopup() {
   const pillMovedOverResultRef = useRef(false);
   const pillRestingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pillRestingExpiredRef = useRef(false);
+  // A review opened with Details stays held; the pointer must not release it.
+  const openedReviewSessionRef = useRef<number | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
   const [isCopyingResult, setIsCopyingResult] = useState(false);
   const finalTextRef = useRef<string | null>(null);
@@ -913,6 +915,7 @@ export function DictationPopup() {
         setFinalText(payload.preview);
       }
       if (payload.reviewHeld === true) {
+        openedReviewSessionRef.current = payload.sessionId ?? null;
         setReviewHoldError(null);
         setShowTemporaryDetails(true);
       }
@@ -1496,6 +1499,10 @@ export function DictationPopup() {
         : effectiveDisplayMode === "compact"
           ? "minimal"
           : "full";
+    // The result card under the pointer is replaced without a leave event.
+    if (currentPhaseRef.current === "done" || currentPhaseRef.current === "error") {
+      void handlePillPointer(false);
+    }
     setShowTemporaryDetails(false);
     setDisplayMode(next);
     try {
@@ -1627,6 +1634,7 @@ export function DictationPopup() {
     }
 
     const requestEpoch = ++reviewHoldEpochRef.current;
+    openedReviewSessionRef.current = sessionId;
     reviewHoldPendingRef.current = true;
     setIsHoldingReview(true);
     setReviewHoldError(null);
@@ -1643,6 +1651,7 @@ export function DictationPopup() {
         if (result?.held === true && result.sessionId === sessionId) {
           setShowTemporaryDetails(true);
         } else {
+          openedReviewSessionRef.current = null;
           setReviewHoldError(
             "Couldn't keep this review open. It may close automatically. Retry keep open or open the app to continue reviewing.",
           );
@@ -1651,6 +1660,7 @@ export function DictationPopup() {
       }
     } catch (error) {
       console.error("Failed to hold dictation overlay review:", error);
+      openedReviewSessionRef.current = null;
       if (
         reviewHoldEpochRef.current === requestEpoch &&
         currentReviewSessionIdRef.current === sessionId &&
@@ -1671,7 +1681,7 @@ export function DictationPopup() {
 
   const releasePillHold = async () => {
     const held = pillHoverHeldSessionRef.current;
-    if (held !== null) {
+    if (held !== null && held !== openedReviewSessionRef.current) {
       pillHoverHeldSessionRef.current = null;
       await invoke("release_dictation_overlay_review", { sessionId: held }).catch(() => {
         // The result is already gone or replaced; nothing is held.
@@ -1692,7 +1702,8 @@ export function DictationPopup() {
       typeof sessionId !== "number" ||
       !Number.isSafeInteger(sessionId) ||
       sessionId <= 0 ||
-      pillHoverHeldSessionRef.current === sessionId
+      pillHoverHeldSessionRef.current === sessionId ||
+      openedReviewSessionRef.current === sessionId
     ) {
       return;
     }
@@ -1739,10 +1750,18 @@ export function DictationPopup() {
     if (phase === "idle") {
       pillPointerInsideRef.current = false;
       pillHoverHeldSessionRef.current = null;
+      openedReviewSessionRef.current = null;
     } else if ((phase === "done" || phase === "error") && pillPointerInsideRef.current) {
       void handlePillPointer(true);
     }
   }, [phase]);
+
+  // The pill and both cards: the pointer over a finished result holds it.
+  const resultHoldHandlers = {
+    onMouseEnter: () => void handlePillPointer(true),
+    onMouseLeave: () => void handlePillPointer(false),
+    onMouseMove: handlePillMove,
+  };
 
   const handleCancelProcessing = async () => {
     const sessionId = displayedSessionId;
@@ -2269,9 +2288,7 @@ export function DictationPopup() {
           data-hud-card
           data-tone={pill.tone}
           data-dock={pillDock}
-          onMouseEnter={() => void handlePillPointer(true)}
-          onMouseLeave={() => void handlePillPointer(false)}
-          onMouseMove={handlePillMove}
+          {...resultHoldHandlers}
           onDoubleClick={() =>
             void (phase === "done" || phase === "error"
               ? handleShowDetails()
@@ -2447,6 +2464,7 @@ export function DictationPopup() {
     <div className="flex h-screen w-screen flex-col justify-end bg-transparent p-3">
       <div
         data-hud-card
+        {...resultHoldHandlers}
         className={cn(
           "overflow-hidden rounded-[20px] border border-foreground/10 bg-popover px-4 py-3.5 shadow-[0_6px_18px_hsl(34_26%_4%/0.35)]",
           phase === "done" && !compact &&

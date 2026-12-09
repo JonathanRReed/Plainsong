@@ -2835,6 +2835,78 @@ describe("DictationPopup", () => {
       });
     });
 
+    describe.each(["compact", "full"])("the %s card takes the pill's hold", (displayMode) => {
+      const card = () => document.querySelector("[data-hud-card]") as HTMLElement;
+      const holdCalls = () => popupMocks.invoke.mock.calls
+        .map(([command]) => command)
+        .filter((command) => command.endsWith("_dictation_overlay_review"))
+        .map((command) => command.split("_")[0]);
+      const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      const asCard = async () => {
+        const original = popupMocks.invoke.getMockImplementation()!;
+        popupMocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+          if (command === "__overlay_placement__") return { displayMode };
+          if (command === "release_dictation_overlay_review") return { released: true };
+          return original(command, args);
+        });
+        onTestFinished(() => { popupMocks.invoke.mockImplementation(original); });
+        await act(async () => { render(<DictationPopup />); });
+      };
+
+      it("holds a failed insert while the pointer is over it and releases it on leave", async () => {
+        await asCard();
+        await finished({ outcome: "error", actions: ["paste", "copy"] });
+        await act(async () => { fireEvent.mouseEnter(card()); });
+        expect(popupMocks.invoke).toHaveBeenCalledWith("hold_dictation_overlay_review", { sessionId: 61 });
+        expect(holdCalls()).toEqual(["hold"]);
+        await act(async () => { fireEvent.mouseLeave(card()); });
+        expect(holdCalls()).toEqual(["hold", "release"]);
+      });
+
+      it("caps a hold that began without pointer movement at 30 seconds", async () => {
+        document.elementFromPoint = () => card();
+        onTestFinished(() => { delete (document as Partial<Document>).elementFromPoint; });
+        await asCard();
+        vi.useFakeTimers();
+        onTestFinished(() => { vi.useRealTimers(); });
+        await send({ phase: "preparing", sessionId: 92 });
+        await act(async () => { fireEvent.mouseEnter(card()); });
+        await send({ phase: "done", sessionId: 92, outcome: "error", actions: ["paste", "copy"], preview: "Ship it." });
+        expect(holdCalls()).toEqual(["hold"]);
+        await wait(30_000);
+        expect(holdCalls()).toEqual(["hold", "release"]);
+        await act(async () => { fireEvent.mouseMove(card(), { screenX: 410, screenY: 700 }); });
+        await wait(120_000);
+        expect(holdCalls()).toEqual(["hold", "release", "hold"]);
+      });
+
+      it("releases its hold when the card is switched away from under the pointer", async () => {
+        await asCard();
+        await finished({ outcome: "error", actions: ["paste", "copy"] });
+        await act(async () => { fireEvent.mouseEnter(card()); });
+        await act(async () => {
+          fireEvent.click(within(card()).getByRole("button", {
+            name: displayMode === "compact" ? "Show pill" : "Show compact controls",
+          }));
+        });
+        expect(holdCalls()).toEqual(["hold", "release"]);
+      });
+    });
+
+    it("keeps an opened Details review held when the pointer leaves the card", async () => {
+      asMinimalPill((command) =>
+        command === "release_dictation_overlay_review" ? { released: true } : undefined);
+      await act(async () => { render(<DictationPopup />); });
+      await finished({ outcome: "error", actions: ["paste", "copy"] });
+      const card = () => document.querySelector("[data-hud-card]") as HTMLElement;
+      await act(async () => { fireEvent.mouseEnter(card()); });
+      await act(async () => { fireEvent.doubleClick(card()); });
+      await screen.findByRole("button", { name: /^Open history/ });
+      await act(async () => { fireEvent.mouseEnter(card()); });
+      await act(async () => { fireEvent.mouseLeave(card()); });
+      expect(popupMocks.invoke).not.toHaveBeenCalledWith("release_dictation_overlay_review", expect.anything());
+    });
+
     describe("discard with undo", () => {
       const discarded = async (sessionId = 81) => {
         await send({ phase: "preparing", sessionId });
