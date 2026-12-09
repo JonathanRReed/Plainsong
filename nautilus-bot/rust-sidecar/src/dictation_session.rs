@@ -3505,7 +3505,7 @@ pub(crate) async fn stop_dictation_for_sidecar(
     // Before recognition, put the stopped audio on disk. It is deleted when
     // this function returns with the outcome recorded (the checkpoint's drop),
     // so only a process that dies before then leaves it for the next launch.
-    let mut checkpoint = {
+    {
         let mut tracker = state.dictation_session_tracker.lock().await;
         if !dictation_processing_owned_by(&tracker, session_id) {
             return Ok(String::new());
@@ -3521,9 +3521,19 @@ pub(crate) async fn stop_dictation_for_sidecar(
                 interrupted: capture_interrupted,
             },
         ));
-        // Written under the claim a discard or cancel takes, so neither can
-        // miss a checkpoint written after it.
-        crate::dictation_checkpoint::begin_dictation_checkpoint(&audio_bytes)
+    }
+    // Written without the claim, so a discard, a cancel or the next
+    // dictation never waits on the disk.
+    let staged = crate::dictation_checkpoint::stage_dictation_checkpoint(audio_bytes.clone()).await;
+    let mut checkpoint = {
+        let tracker = state.dictation_session_tracker.lock().await;
+        // Published under the claim a discard or cancel takes, so neither can
+        // miss it. A session ended meanwhile publishes nothing, and dropping
+        // the staged file deletes it.
+        if !dictation_processing_owned_by(&tracker, session_id) {
+            return Ok(String::new());
+        }
+        staged.and_then(crate::dictation_checkpoint::publish_dictation_checkpoint)
     };
     if checkpoint.is_some() {
         state

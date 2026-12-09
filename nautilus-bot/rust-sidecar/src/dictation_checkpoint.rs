@@ -16,14 +16,18 @@
 //! Layout, under the app's data folder (`Plainsong/dictation-checkpoint`, mode
 //! 0700, outside `recordings`, so backups and support bundles never see it):
 //!
-//! - `in-flight.<stage>.wav`: the dictation this process is finishing. The
-//!   stage in the name moves `stopped` -> `recognized` -> `delivering` with a
-//!   rename, so a leftover says how far the session got.
+//! - `in-flight.<stage>.<id>.wav`: the dictation this process is finishing.
+//!   The stage in the name moves `stopped` -> `recognized` -> `delivering`
+//!   with a rename, so a leftover says how far the session got. Each write
+//!   has its own id, so a discarded session that finishes late removes only
+//!   its own file, never the next session's. Releases before the id wrote
+//!   `in-flight.<stage>.wav`, which is still found and recovered.
 //! - `recover.<stage>.wav`: a leftover from an earlier process, renamed at
 //!   startup so it can never be confused with the session now running.
 //!
-//! The in-flight name holds one entry. Recoverable files also carry a unique
-//! suffix, so another failure cannot replace unrecovered audio. Files are mode
+//! Publishing a checkpoint removes any other in-flight file, so there is one
+//! at a time. Recoverable files also carry a unique suffix, so another failure
+//! cannot replace unrecovered audio. Files are mode
 //! 0600 and any older than 24 hours are deleted.
 
 use crate::recording_audio;
@@ -64,19 +68,20 @@ impl DictationCheckpointStage {
         }
     }
 
-    fn file_name(self, prefix: &str) -> String {
-        format!("{prefix}{}{CHECKPOINT_EXTENSION}", self.as_str())
+    fn in_flight_file_name(self, id: &str) -> String {
+        format!(
+            "{IN_FLIGHT_PREFIX}{}.{id}{CHECKPOINT_EXTENSION}",
+            self.as_str()
+        )
     }
 
+    /// The stage comes first after the prefix; a unique suffix may follow.
     fn from_file_name(name: &str, prefix: &str) -> Option<Self> {
         let stage = name
             .strip_prefix(prefix)?
-            .strip_suffix(CHECKPOINT_EXTENSION)?;
-        let stage = if prefix == RECOVER_PREFIX {
-            stage.split('.').next()?
-        } else {
-            stage
-        };
+            .strip_suffix(CHECKPOINT_EXTENSION)?
+            .split('.')
+            .next()?;
         Self::ALL.into_iter().find(|value| value.as_str() == stage)
     }
 }
@@ -280,36 +285,67 @@ fn promote_capture_checkpoints(dir: &Path, now: SystemTime) {
 #[derive(Debug)]
 pub(crate) struct DictationCheckpoint {
     dir: PathBuf,
+    id: String,
     stage: DictationCheckpointStage,
     resolved: bool,
 }
 
-impl DictationCheckpoint {
-    /// Write `audio` as the in-flight checkpoint, replacing any earlier one.
+/// A checkpoint's audio in a private temporary file, not yet published.
+/// Dropping it deletes the file; a leftover from a crash is removed at startup.
+pub(crate) struct StagedDictationCheckpoint {
+    dir: PathBuf,
+    file: recording_audio::DurableTempFile,
+}
+
+impl StagedDictationCheckpoint {
+    /// Write `audio` to the checkpoint folder. This is the slow part, so it
+    /// runs without the session claim.
     pub(crate) fn write(dir: &Path, audio: &[u8]) -> Result<Self, String> {
         ensure_private_directory(dir)?;
         let staged = dir.join(format!(
             "{TEMPORARY_PREFIX}{}.tmp",
             uuid::Uuid::new_v4().simple()
         ));
-        let guard = recording_audio::write_secure_temporary_audio(&staged, audio)
+        let file = recording_audio::write_secure_temporary_audio(&staged, audio)
             .map_err(|error| format!("Could not write the dictation checkpoint: {error:#}"))?;
-        for (path, _) in checkpoint_files(dir, IN_FLIGHT_PREFIX) {
-            remove_quietly(&path);
-        }
-        let stage = DictationCheckpointStage::Stopped;
-        std::fs::rename(guard.path(), dir.join(stage.file_name(IN_FLIGHT_PREFIX)))
-            .map_err(|error| format!("Could not publish the dictation checkpoint: {error}"))?;
-        guard.disarm();
+        #[cfg(test)]
+        crate::dictation_stop_harness::checkpoint_staged();
         Ok(Self {
             dir: dir.to_path_buf(),
+            file,
+        })
+    }
+
+    /// Make it the in-flight checkpoint, replacing any earlier one. Called
+    /// under the session claim, so a discard or cancel cannot miss it.
+    pub(crate) fn publish(self) -> Result<DictationCheckpoint, String> {
+        let Self { dir, file } = self;
+        for (path, _) in checkpoint_files(&dir, IN_FLIGHT_PREFIX) {
+            remove_quietly(&path);
+        }
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let stage = DictationCheckpointStage::Stopped;
+        std::fs::rename(file.path(), dir.join(stage.in_flight_file_name(&id)))
+            .map_err(|error| format!("Could not publish the dictation checkpoint: {error}"))?;
+        file.disarm();
+        Ok(DictationCheckpoint {
+            dir,
+            id,
             stage,
             resolved: false,
         })
     }
+}
+
+impl DictationCheckpoint {
+    /// Write `audio` as the in-flight checkpoint, replacing any earlier one.
+    #[cfg(test)]
+    pub(crate) fn write(dir: &Path, audio: &[u8]) -> Result<Self, String> {
+        StagedDictationCheckpoint::write(dir, audio)?.publish()
+    }
 
     fn path(&self) -> PathBuf {
-        self.dir.join(self.stage.file_name(IN_FLIGHT_PREFIX))
+        self.dir.join(self.stage.in_flight_file_name(&self.id))
     }
 
     /// Record that the session reached `stage`. Best effort: a failed rename
@@ -320,7 +356,7 @@ impl DictationCheckpoint {
             return;
         }
         let from = self.path();
-        let to = self.dir.join(stage.file_name(IN_FLIGHT_PREFIX));
+        let to = self.dir.join(stage.in_flight_file_name(&self.id));
         match std::fs::rename(&from, &to) {
             Ok(()) => self.stage = stage,
             Err(error) => tracing::warn!(
@@ -380,12 +416,33 @@ impl Drop for DictationCheckpoint {
     }
 }
 
-/// Write the checkpoint for a session that just stopped. A failure is logged
-/// and the dictation carries on: the checkpoint is a safety net, not a gate.
-pub(crate) fn begin_dictation_checkpoint(audio: &[u8]) -> Option<DictationCheckpoint> {
-    let result =
-        dictation_checkpoint_directory().and_then(|dir| DictationCheckpoint::write(&dir, audio));
+/// Write the checkpoint audio for a session that just stopped, off the async
+/// workers. A failure is logged and the dictation carries on: the checkpoint
+/// is a safety net, not a gate.
+pub(crate) async fn stage_dictation_checkpoint(
+    audio: Vec<u8>,
+) -> Option<StagedDictationCheckpoint> {
+    let result = tokio::task::spawn_blocking(move || {
+        dictation_checkpoint_directory()
+            .and_then(|dir| StagedDictationCheckpoint::write(&dir, &audio))
+    })
+    .await
+    .map_err(|error| error.to_string())
+    .and_then(|result| result);
     match result {
+        Ok(staged) => Some(staged),
+        Err(error) => {
+            tracing::warn!("Dictation checkpoint was not written: {}", error);
+            None
+        }
+    }
+}
+
+/// Publish a staged checkpoint. Call it under the session claim.
+pub(crate) fn publish_dictation_checkpoint(
+    staged: StagedDictationCheckpoint,
+) -> Option<DictationCheckpoint> {
+    match staged.publish() {
         Ok(checkpoint) => Some(checkpoint),
         Err(error) => {
             tracing::warn!("Dictation checkpoint was not written: {}", error);
@@ -687,7 +744,10 @@ mod tests {
         let first = DictationCheckpoint::write(&dir, b"first").unwrap();
         std::mem::forget(first);
         let second = DictationCheckpoint::write(&dir, AUDIO).unwrap();
-        assert_eq!(only_file(&dir), vec!["in-flight.stopped.wav".to_string()]);
+        let files = only_file(&dir);
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(files[0].starts_with("in-flight.stopped."), "{files:?}");
+        assert_eq!(dir.join(&files[0]), second.path());
         assert_eq!(std::fs::read(second.path()).unwrap(), AUDIO);
         #[cfg(unix)]
         {
@@ -704,10 +764,9 @@ mod tests {
         let mut checkpoint = DictationCheckpoint::write(&dir, AUDIO).unwrap();
         checkpoint.advance(DictationCheckpointStage::Recognized);
         checkpoint.advance(DictationCheckpointStage::Delivering);
-        assert_eq!(
-            only_file(&dir),
-            vec!["in-flight.delivering.wav".to_string()]
-        );
+        let files = only_file(&dir);
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert!(files[0].starts_with("in-flight.delivering."), "{files:?}");
         checkpoint.resolve();
         assert!(only_file(&dir).is_empty());
 
@@ -901,6 +960,49 @@ mod tests {
         std::mem::forget(checkpoint);
         promote_leftover_dictation_checkpoint(&dir, SystemTime::now());
         assert!(pending_dictation_recovery(&dir, SystemTime::now()).is_none());
+    }
+
+    #[test]
+    fn a_session_that_finishes_late_never_touches_the_next_checkpoint() {
+        let root = TempDir::new("checkpoint-late");
+        let dir = root.path().join(CHECKPOINT_DIRECTORY);
+        let mut late = DictationCheckpoint::write(&dir, b"discarded").unwrap();
+        discard_in_flight_checkpoint(&dir);
+        let next = DictationCheckpoint::write(&dir, AUDIO).unwrap();
+        late.advance(DictationCheckpointStage::Recognized);
+        drop(late);
+        assert_eq!(std::fs::read(next.path()).unwrap(), AUDIO);
+        next.keep_for_retry().unwrap();
+        let pending = pending_dictation_recovery(&dir, SystemTime::now()).unwrap();
+        assert_eq!(std::fs::read(&pending.path).unwrap(), AUDIO);
+    }
+
+    #[test]
+    fn a_checkpoint_left_by_the_previous_release_is_still_recovered() {
+        let root = TempDir::new("checkpoint-previous-release");
+        let dir = root.path().join(CHECKPOINT_DIRECTORY);
+        ensure_private_directory(&dir).unwrap();
+        std::fs::write(dir.join("in-flight.recognized.wav"), AUDIO).unwrap();
+        promote_leftover_dictation_checkpoint(&dir, SystemTime::now());
+        let pending = pending_dictation_recovery(&dir, SystemTime::now()).expect("offered");
+        assert_eq!(pending.stage, DictationCheckpointStage::Recognized);
+        assert_eq!(std::fs::read(&pending.path).unwrap(), AUDIO);
+
+        // A cancel still deletes one.
+        std::fs::write(dir.join("in-flight.stopped.wav"), AUDIO).unwrap();
+        discard_in_flight_checkpoint(&dir);
+        assert_eq!(checkpoint_files(&dir, IN_FLIGHT_PREFIX).len(), 0);
+    }
+
+    #[test]
+    fn a_staged_checkpoint_that_is_never_published_leaves_nothing() {
+        let root = TempDir::new("checkpoint-unpublished");
+        let dir = root.path().join(CHECKPOINT_DIRECTORY);
+        let staged = StagedDictationCheckpoint::write(&dir, AUDIO).unwrap();
+        assert_eq!(only_file(&dir).len(), 1);
+        assert!(checkpoint_files(&dir, IN_FLIGHT_PREFIX).is_empty());
+        drop(staged);
+        assert!(only_file(&dir).is_empty());
     }
 
     #[test]

@@ -23,6 +23,10 @@ const ROOT_ENV: &str = "PLAINSONG_STOP_HARNESS_ROOT";
 struct FakePlatform {
     transcript: String,
     hold_transcription: bool,
+    /// The next recognizer call fails with this error.
+    fail_next_transcription: Option<String>,
+    hold_checkpoint_staging: bool,
+    checkpoint_staging_entered: bool,
     transcriptions: usize,
     focused_field: Option<DeliveryFieldFingerprint>,
     inserted: Vec<String>,
@@ -35,6 +39,8 @@ static TRANSCRIPTION_GATE: LazyLock<tokio::sync::Semaphore> =
     LazyLock::new(|| tokio::sync::Semaphore::new(0));
 static TRANSCRIPTION_ENTERED: LazyLock<tokio::sync::Notify> =
     LazyLock::new(tokio::sync::Notify::new);
+static CHECKPOINT_STAGING_RELEASED: (StdMutex<bool>, std::sync::Condvar) =
+    (StdMutex::new(false), std::sync::Condvar::new());
 
 fn with_fake<T>(work: impl FnOnce(&mut FakePlatform) -> T) -> Option<T> {
     FAKE.lock()
@@ -81,10 +87,37 @@ pub(crate) fn fake_paste(text: &str) -> Option<crate::text_insert::PasteOutcome>
     })
 }
 
+/// Called once the checkpoint's temporary file is written, before it is
+/// published. Blocks while the harness holds staging.
+pub(crate) fn checkpoint_staged() {
+    let hold = with_fake(|fake| {
+        if fake.hold_checkpoint_staging {
+            fake.checkpoint_staging_entered = true;
+        }
+        fake.hold_checkpoint_staging
+    });
+    if hold != Some(true) {
+        return;
+    }
+    let (released, signal) = &CHECKPOINT_STAGING_RELEASED;
+    let mut released = released
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    while !*released {
+        released = signal
+            .wait(released)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+}
+
 pub(crate) async fn fake_transcription() -> Option<anyhow::Result<asr::TranscriptionResult>> {
-    let (text, hold) = with_fake(|fake| {
+    let (text, hold, failure) = with_fake(|fake| {
         fake.transcriptions += 1;
-        (fake.transcript.clone(), fake.hold_transcription)
+        (
+            fake.transcript.clone(),
+            fake.hold_transcription,
+            fake.fail_next_transcription.take(),
+        )
     })?;
     if hold {
         TRANSCRIPTION_ENTERED.notify_one();
@@ -93,6 +126,9 @@ pub(crate) async fn fake_transcription() -> Option<anyhow::Result<asr::Transcrip
             .await
             .expect("transcription gate")
             .forget();
+    }
+    if let Some(error) = failure {
+        return Some(Err(anyhow::anyhow!(error)));
     }
     Some(Ok(asr::TranscriptionResult {
         text: text.clone(),
@@ -252,6 +288,41 @@ impl Harness {
     pub(crate) fn release_transcription(&self) {
         with_fake(|fake| fake.hold_transcription = false);
         TRANSCRIPTION_GATE.add_permits(1);
+    }
+
+    /// Let the longest-waiting held recognizer call finish; later ones stay held.
+    pub(crate) fn release_one_transcription(&self) {
+        TRANSCRIPTION_GATE.add_permits(1);
+    }
+
+    /// The next recognizer call to start fails with `error`.
+    pub(crate) fn fail_next_transcription(&self, error: &str) {
+        with_fake(|fake| fake.fail_next_transcription = Some(error.to_string()));
+    }
+
+    /// Hold the stop path once its checkpoint's temporary file is written.
+    pub(crate) fn hold_checkpoint_staging(&self) {
+        with_fake(|fake| fake.hold_checkpoint_staging = true);
+    }
+
+    pub(crate) async fn checkpoint_staging_entered(&self) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while with_fake(|fake| fake.checkpoint_staging_entered) != Some(true) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the stop path reached the checkpoint write"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    pub(crate) fn release_checkpoint_staging(&self) {
+        with_fake(|fake| fake.hold_checkpoint_staging = false);
+        let (released, signal) = &CHECKPOINT_STAGING_RELEASED;
+        *released
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+        signal.notify_all();
     }
 
     pub(crate) fn transcriptions(&self) -> usize {
@@ -1192,5 +1263,193 @@ mod tests {
     fn a_crash_without_discard_still_offers_recovery() {
         let root = kill_child_when_ready("child_crash_while_transcribing", false);
         assert!(next_launch_recovery(root.path()).is_some());
+    }
+
+    // ── A late stop never touches the next session's checkpoint ─────────
+
+    const HEADROOM_REFUSAL: &str = "Not enough verified memory headroom for native inference working buffers alongside other applications.";
+
+    /// Session A is held in its recognizer and ended, by a discard then Undo
+    /// or by a force-stop then a new dictation. The next session reaches its
+    /// own recognizer, and only then does A finish. Returns the next
+    /// session's stop, still held in its recognizer.
+    async fn late_first_stop(
+        harness: &Harness,
+        undo_first: bool,
+        fail_next: bool,
+    ) -> tokio::task::JoinHandle<Result<String, String>> {
+        let first = harness.begin_session().await;
+        harness.hold_transcription();
+        let state = Arc::clone(&harness.state);
+        let handle = harness.handle.clone();
+        let first_stop = tokio::spawn(async move {
+            stop_dictation_for_sidecar(&state, &handle, "manual", Some(first), None).await
+        });
+        harness.transcription_entered().await;
+        if fail_next {
+            harness.fail_next_transcription(HEADROOM_REFUSAL);
+        }
+        let state = Arc::clone(&harness.state);
+        let handle = harness.handle.clone();
+        let next_stop = if undo_first {
+            assert_eq!(discard(harness, first).await["undoAvailable"], true);
+            tokio::spawn(async move {
+                crate::dictation_discard::undo_discarded_dictation_for_sidecar(
+                    &state, &handle, first,
+                )
+                .await
+                .map(|value| value["text"].as_str().unwrap_or_default().to_string())
+            })
+        } else {
+            harness
+                .command(
+                    "force_stop_dictation",
+                    serde_json::json!({ "sessionId": first }),
+                )
+                .await
+                .expect("cancel");
+            let next = harness.begin_session().await;
+            tokio::spawn(async move {
+                stop_dictation_for_sidecar(&state, &handle, "manual", Some(next), None).await
+            })
+        };
+        harness.transcription_entered().await;
+        assert_eq!(
+            harness.checkpoint_files().len(),
+            1,
+            "the next session's audio is checkpointed"
+        );
+        // The first session was waiting longest, so it finishes first.
+        harness.release_one_transcription();
+        assert_eq!(first_stop.await.unwrap(), Ok(String::new()));
+        assert_eq!(
+            harness.checkpoint_files().len(),
+            1,
+            "the late stop left the next session's checkpoint alone"
+        );
+        next_stop
+    }
+
+    async fn late_first_stop_then_crash(undo_first: bool) {
+        let Some(harness) = Harness::start("brought back").await else {
+            return;
+        };
+        let _next_stop = late_first_stop(&harness, undo_first, false).await;
+        harness.ready();
+        loop {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    async fn late_first_stop_then_failure(undo_first: bool) {
+        let Some(harness) = Harness::start("brought back").await else {
+            return;
+        };
+        let next_stop = late_first_stop(&harness, undo_first, true).await;
+        harness.release_transcription();
+        let error = next_stop.await.unwrap().expect_err("the recognizer failed");
+        assert!(error.contains("kept for 24 hours"), "{error}");
+        let dir = harness
+            .data_dir()
+            .join(crate::dictation_checkpoint::CHECKPOINT_DIRECTORY);
+        assert!(
+            crate::dictation_checkpoint::pending_dictation_recovery(
+                &dir,
+                std::time::SystemTime::now()
+            )
+            .is_some(),
+            "the failed dictation can be retried now"
+        );
+        assert!(harness.inserted().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_late_discarded_stop_then_undo_crash() {
+        late_first_stop_then_crash(true).await;
+    }
+
+    #[test]
+    fn a_late_discarded_stop_keeps_the_undone_dictation_recoverable_after_a_crash() {
+        let root = kill_child_when_ready("child_late_discarded_stop_then_undo_crash", false);
+        assert!(next_launch_recovery(root.path()).is_some());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_late_discarded_stop_then_undo_failure() {
+        late_first_stop_then_failure(true).await;
+    }
+
+    #[test]
+    fn a_late_discarded_stop_lets_a_failed_undo_keep_its_audio_for_retry() {
+        let root = run_child("child_late_discarded_stop_then_undo_failure");
+        assert!(next_launch_recovery(root.path()).is_some());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_late_cancelled_stop_then_new_dictation_crash() {
+        late_first_stop_then_crash(false).await;
+    }
+
+    #[test]
+    fn a_late_cancelled_stop_keeps_the_next_dictation_recoverable_after_a_crash() {
+        let root =
+            kill_child_when_ready("child_late_cancelled_stop_then_new_dictation_crash", false);
+        assert!(next_launch_recovery(root.path()).is_some());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_late_cancelled_stop_then_new_dictation_failure() {
+        late_first_stop_then_failure(false).await;
+    }
+
+    #[test]
+    fn a_late_cancelled_stop_lets_a_failed_next_dictation_keep_its_audio_for_retry() {
+        let root = run_child("child_late_cancelled_stop_then_new_dictation_failure");
+        assert!(next_launch_recovery(root.path()).is_some());
+    }
+
+    // ── A discard never waits on the checkpoint write ───────────────────
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_discard_while_checkpoint_staging() {
+        let Some(harness) = Harness::start("staged words").await else {
+            return;
+        };
+        let session_id = harness.begin_session().await;
+        harness.hold_checkpoint_staging();
+        let state = Arc::clone(&harness.state);
+        let handle = harness.handle.clone();
+        let stop = tokio::spawn(async move {
+            stop_dictation_for_sidecar(&state, &handle, "manual", Some(session_id), None).await
+        });
+        harness.checkpoint_staging_entered().await;
+        let files = harness.checkpoint_files();
+        assert!(
+            files.len() == 1 && files[0].ends_with(".tmp"),
+            "only the temporary file exists: {files:?}"
+        );
+        let discarded =
+            tokio::time::timeout(Duration::from_secs(5), discard(&harness, session_id)).await;
+        harness.release_checkpoint_staging();
+        let discarded = discarded.expect("a discard does not wait on the checkpoint write");
+        assert_eq!(discarded["undoAvailable"], true);
+        assert_eq!(stop.await.unwrap(), Ok(String::new()));
+        assert_eq!(harness.transcriptions(), 0);
+        assert_nothing_left(&harness).await;
+
+        let restored = undo(&harness, session_id).await.expect("undo");
+        let text = restored["text"].as_str().expect("text").to_string();
+        assert_delivered_once(&harness, &text).await;
+    }
+
+    #[test]
+    fn a_discard_while_the_checkpoint_is_written_publishes_nothing_and_undo_still_works() {
+        let root = run_child("child_discard_while_checkpoint_staging");
+        assert!(next_launch_recovery(root.path()).is_none());
     }
 }
