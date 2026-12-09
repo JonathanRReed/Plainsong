@@ -2646,6 +2646,117 @@ describe("DictationPopup", () => {
       expect(screen.getByTestId("dictation-hud-status")).toBeInTheDocument();
     });
 
+    it("tells the user to press Command-V when the words were left on the clipboard", async () => {
+      asMinimalPill();
+      await act(async () => { render(<DictationPopup />); });
+      await finished({ outcome: "copied_instead", actions: [] });
+      const card = document.querySelector("[data-hud-card]") as HTMLElement;
+      expect(screen.getByTestId("dictation-hud-status")).toHaveTextContent("Copied");
+      expect(within(card).getByText("Press ⌘V to paste")).toBeInTheDocument();
+      expect(pillButtons()).toEqual(["Hide popup"]);
+    });
+
+    it("keeps Details on a clipboard result that carries a warning", async () => {
+      asMinimalPill();
+      await act(async () => { render(<DictationPopup />); });
+      await finished({ outcome: "copied_instead", actions: [], warnings: ["Recording hit the maximum length."] });
+      expect(pillButtons()).toContain("Details");
+    });
+
+    it("gives no paste hint after an unconfirmed paste, only Copy", async () => {
+      asMinimalPill();
+      popupMocks.getSettings.mockResolvedValueOnce({
+        transcription: {},
+        shortcuts: { repasteLastDictation: "Ctrl+Alt+V" },
+      } as never);
+      await act(async () => { render(<DictationPopup />); });
+      await finished({ outcome: "paste_dispatched", actions: ["copy"] });
+      expect(screen.getByTestId("dictation-hud-status")).toHaveTextContent("Check the app");
+      expect(screen.queryByText(/to paste/)).toBeNull();
+      expect(pillButtons()).toEqual(["Copy", "Hide popup"]);
+    });
+
+    it("drops the paste-later hint once Paste here has sent the words", async () => {
+      asMinimalPill((command) =>
+        command === "repaste_dictation_result" ? { pasted: true, confirmed: false } : undefined);
+      popupMocks.getSettings.mockResolvedValueOnce({
+        transcription: {},
+        shortcuts: { repasteLastDictation: "Ctrl+Alt+V" },
+      } as never);
+      await act(async () => { render(<DictationPopup />); });
+      await finished({ outcome: "error", actions: ["paste", "copy"] });
+      const card = document.querySelector("[data-hud-card]") as HTMLElement;
+      expect(await within(card).findByText(/to paste later/)).toBeInTheDocument();
+      await act(async () => {
+        fireEvent.click(within(card).getByRole("button", { name: "Paste here" }));
+      });
+      expect(screen.getByTestId("dictation-hud-status")).toHaveTextContent("Check the app");
+      expect(screen.queryByText(/to paste later/)).toBeNull();
+    });
+
+    describe.each(["compact", "full"])("on the %s card", (displayMode) => {
+      const asCard = (extra?: (command: string, args?: Record<string, unknown>) => unknown) => {
+        const originalInvoke = popupMocks.invoke.getMockImplementation()!;
+        popupMocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+          if (command === "__overlay_placement__") return { displayMode };
+          const handled = extra?.(command, args);
+          return handled === undefined ? originalInvoke(command, args) : handled;
+        });
+        onTestFinished(() => { popupMocks.invoke.mockImplementation(originalInvoke); });
+      };
+      const recoveryButtons = () =>
+        ["Undo", "Paste here", "Copy"].filter((name) => screen.queryByRole("button", { name }));
+
+      it.each([
+        ["error", ["paste", "copy"], ["Paste here", "Copy"]],
+        ["clipboard_kept", ["paste", "copy"], ["Paste here", "Copy"]],
+        ["paste_dispatched", ["copy"], ["Copy"]],
+        ["secure_field", ["paste", "copy"], ["Copy"]],
+        ["copied_instead", [], []],
+        ["pasted", [], []],
+        ["discarded", ["undo"], ["Undo"]],
+      ])("offers for %s exactly what the pill offers", async (outcome, actions, buttons) => {
+        asCard();
+        await act(async () => { render(<DictationPopup />); });
+        await finished({ outcome, actions });
+        await screen.findByRole("button", { name: "Hide" });
+        expect(recoveryButtons()).toEqual(buttons);
+        if (buttons.includes("Copy")) {
+          expect(screen.queryByRole("button", { name: "Copy result" })).toBeNull();
+        }
+      });
+
+      it("pastes and copies this session's exact words and says what happened", async () => {
+        const calls: Array<[string, Record<string, unknown> | undefined]> = [];
+        asCard((command, args) => {
+          if (command === "repaste_dictation_result" || command === "recopy_dictation_result") {
+            calls.push([command, args]);
+            return command === "repaste_dictation_result"
+              ? { pasted: true, confirmed: true }
+              : { copied: true };
+          }
+          return undefined;
+        });
+        await act(async () => { render(<DictationPopup />); });
+        await finished({ outcome: "error", actions: ["paste", "copy"] });
+        await act(async () => {
+          fireEvent.click(await screen.findByRole("button", { name: "Copy" }));
+        });
+        expect(screen.getByText("Copied", { selector: "p" })).toBeInTheDocument();
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: "Paste here" }));
+        });
+        expect(calls).toEqual([
+          ["recopy_dictation_result", { sessionId: 61, expectedText: "Ship the update tomorrow." }],
+          ["repaste_dictation_result", { sessionId: 61, expectedText: "Ship the update tomorrow." }],
+        ]);
+        expect(screen.getByText("Pasted", { selector: "p" })).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Paste here" })).toBeNull();
+        expect(popupMocks.copyOverlayText).not.toHaveBeenCalled();
+        expect(popupMocks.invoke.mock.calls.map(([command]) => command)).not.toContain("open_main_window");
+      });
+    });
+
     describe("discard with undo", () => {
       const discarded = async (sessionId = 81) => {
         await send({ phase: "preparing", sessionId });

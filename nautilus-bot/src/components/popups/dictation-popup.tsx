@@ -4,6 +4,7 @@ import {
   AppWindow,
   CheckCircle2,
   Clipboard,
+  ClipboardPaste,
   Clock3,
   History,
   Loader2,
@@ -1478,7 +1479,6 @@ export function DictationPopup() {
       (phase === "done" &&
         (outcome === "error" ||
           outcome === "paste_dispatched" ||
-          outcome === "copied_instead" ||
           Boolean(describeDictationDeliveryRefusal(outcome)) ||
           finalWarnings.length > 0)));
 
@@ -2056,8 +2056,12 @@ export function DictationPopup() {
       PILL_MIN_TEXT_PX,
       pillScale,
     );
+    const clipboardHint =
+      phase === "done" && outcome === "copied_instead" ? "Press ⌘V to paste" : null;
+    // Never after a paste that may have landed: a second one doubles the words.
     const pasteLaterHint =
-      pillShowsActions && !pillUndoAvailable && repasteShortcut
+      pillShowsActions && !pillUndoAvailable && !pillPasteUsed &&
+      outcome !== "paste_dispatched" && repasteShortcut
         ? `${formatShortcutForDisplay(repasteShortcut)} to paste later`
         : null;
     const listening = phase === "recording" && !meetingAside;
@@ -2075,7 +2079,7 @@ export function DictationPopup() {
       : listening && runtimeAppTarget
         ? `${pill.label} for ${runtimeAppTarget}`
         : null;
-    const secondLine = pasteLaterHint ?? listeningLine;
+    const secondLine = clipboardHint ?? pasteLaterHint ?? listeningLine;
     const trace = pill.showBar ? (
       <DictationFinishBar
         stage={finishStage}
@@ -2204,6 +2208,7 @@ export function DictationPopup() {
           <span aria-hidden="true" data-drag-region title="Drag to move" className={cn(pillNeume, "shrink-0")} />
           {vertical && detailsButton ? detailsButton : !detailsButton &&
             !pillShowsActions &&
+            !clipboardHint &&
             pill.tone !== "alert" &&
             (vertical ? (
               // The horizontal trace turned a quarter so it reads bottom to
@@ -2293,6 +2298,37 @@ export function DictationPopup() {
   }
 
   const compact = effectiveDisplayMode === "compact";
+  // The same recovery buttons the pill shows, for both cards.
+  const cardRecoveryActions = (
+    <>
+      {pillUndoAvailable && (
+        <PopupActionButton
+          icon={Undo2}
+          label="Undo"
+          detail="Bring the discarded dictation back and insert it."
+          onClick={() => void handlePillAction("undo")}
+          tone="primary"
+        />
+      )}
+      {pillPasteAvailable && (
+        <PopupActionButton
+          icon={ClipboardPaste}
+          label="Paste here"
+          detail="Insert these words into the app in front."
+          onClick={() => void handlePillAction("paste")}
+          tone="primary"
+        />
+      )}
+      {pillCopyAvailable && (
+        <PopupActionButton
+          icon={Clipboard}
+          label="Copy"
+          detail="Put these words on your clipboard."
+          onClick={() => void handlePillAction("copy")}
+        />
+      )}
+    </>
+  );
   // The header carries the phase; the body below never repeats it.
   const phaseLabel =
     phase === "preparing"
@@ -2658,19 +2694,17 @@ export function DictationPopup() {
                   </div>
                 </div>
               )}
+              {compact && pillShowsActions && (
+                <div className="mt-2 flex flex-wrap gap-1.5">{cardRecoveryActions}</div>
+              )}
+              {pillActionFeedback && (
+                <p role="status" className="mt-2 text-xs text-muted-foreground">{pillActionFeedback}</p>
+              )}
               {!compact && (
                 <div className="mt-3">
                   <div className="flex flex-wrap gap-1.5">
-                    {outcome === "discarded" && outcomeActions.includes("undo") && (
-                      <PopupActionButton
-                        icon={Undo2}
-                        label="Undo"
-                        detail="Bring the discarded dictation back and insert it."
-                        onClick={() => void handlePillUndo()}
-                        tone="primary"
-                      />
-                    )}
-                    {finalText?.trim() && (
+                    {cardRecoveryActions}
+                    {finalText?.trim() && !pillCopyAvailable && (
                       <PopupActionButton
                         icon={Clipboard}
                         label="Copy result"
