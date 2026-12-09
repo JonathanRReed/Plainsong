@@ -195,8 +195,9 @@ fn is_date_like(candidate: &str) -> bool {
     DATE_LIKE.is_match(candidate.trim().trim_start_matches(['(', '+']))
 }
 
-/// True for a hyphenated run of ascending years ("2024-2025"). Nothing else is
-/// exempt: a missed phone number cannot be taken back out of an export.
+/// True for a hyphenated run of ascending years ("2024-2025"). It is kept only
+/// when no phone cue precedes it: a missed phone number cannot be taken back
+/// out of an export.
 fn is_year_run(candidate: &str) -> bool {
     static YEARS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^(?:19|20)\d\d(?:\s*-\s*(?:19|20)\d\d)+$").expect("valid years regex")
@@ -207,6 +208,36 @@ fn is_year_run(candidate: &str) -> bool {
             .split(|c: char| !c.is_ascii_digit())
             .filter(|year| !year.is_empty())
             .is_sorted()
+}
+
+/// True when the words just before a number say it is a phone number.
+fn follows_phone_cue(before: &str) -> bool {
+    static CUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)(?:\b(?:call(?:s|ed|ing)?|phone|tel|telephone|mobile|cell|number|nr|dial|text|fax|whatsapp|ring|reach|contact|sms)\b|#)[^\d\n]{0,24}$",
+        )
+        .expect("valid phone cue regex")
+    });
+    CUE.is_match(before)
+}
+
+/// True for a thousands-grouped amount with its currency beside it
+/// ("2 500 000 euros", "$2 500 000").
+fn is_money_amount(candidate: &str, before: &str, after: &str) -> bool {
+    static GROUPED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\d{1,3}(?:[ \u{a0}]\d{3})+$").expect("valid grouped amount regex")
+    });
+    static CURRENCY_AFTER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^[ \u{a0}]?(?:(?:euros?|eur|dollars?|usd|pounds?|gbp|yen|jpy|francs?|chf|rupees?|inr|kr|sek|nok|dkk)\b|[€$£¥])",
+        )
+        .expect("valid currency regex")
+    });
+    GROUPED.is_match(candidate)
+        && (CURRENCY_AFTER.is_match(after)
+            || before
+                .trim_end_matches([' ', '\u{a0}'])
+                .ends_with(['€', '$', '£', '¥']))
 }
 
 fn redact_basic(content: &str) -> String {
@@ -222,7 +253,22 @@ fn redact_basic(content: &str) -> String {
     let without_email = EMAIL.replace_all(content, "[REDACTED_EMAIL]");
     PHONE
         .replace_all(&without_email, |caps: &regex::Captures<'_>| {
-            redact_phone_candidate(caps.get(0).expect("match 0 always present").as_str())
+            let matched = caps.get(0).expect("match 0 always present");
+            let before = &without_email[..matched.start()];
+            // A cue word can only vouch for the number right after it.
+            let mut from = before.len().saturating_sub(48);
+            while !before.is_char_boundary(from) {
+                from += 1;
+            }
+            let before = &before[from..];
+            let candidate = matched.as_str();
+            if !follows_phone_cue(before)
+                && (is_year_run(candidate)
+                    || is_money_amount(candidate, before, &without_email[matched.end()..]))
+            {
+                return candidate.to_string();
+            }
+            redact_phone_candidate(candidate)
         })
         .to_string()
 }
@@ -234,7 +280,7 @@ fn redact_basic(content: &str) -> String {
 /// run so dates survive while every phone-sized digit run is still redacted
 /// instead of the whole span leaking unredacted.
 fn redact_phone_candidate(matched: &str) -> String {
-    if is_date_like(matched) || is_year_run(matched) {
+    if is_date_like(matched) {
         return matched.to_string();
     }
     let digit_count = matched.chars().filter(char::is_ascii_digit).count();
@@ -370,6 +416,40 @@ mod tests {
     fn redact_basic_preserves_year_ranges() {
         for input in ["the 2024-2025 plan", "the 2024 - 2025 plan", "(2024-2025)"] {
             assert_eq!(apply_redaction(input, "basic"), input);
+        }
+    }
+
+    #[test]
+    fn redact_basic_masks_year_shaped_numbers_after_a_phone_cue() {
+        for (input, expected) in [
+            ("Call 2024-2025", "Call [REDACTED_PHONE]"),
+            ("my number is 2024-2025", "my number is [REDACTED_PHONE]"),
+            ("Tel: 2019-2024", "Tel: [REDACTED_PHONE]"),
+            ("phone 2 500 000 euros", "phone [REDACTED_PHONE] euros"),
+        ] {
+            assert_eq!(apply_redaction(input, "basic"), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn redact_basic_preserves_amounts_beside_their_currency() {
+        for input in [
+            "Budget 2 500 000 euros",
+            "a budget of $2 500 000 this year",
+            "we raised 12 000 000 USD",
+            "that costs 1 250 000 kr",
+        ] {
+            assert_eq!(apply_redaction(input, "basic"), input);
+        }
+        for (input, expected) in [
+            ("Budget 2 500 000", "Budget [REDACTED_PHONE]"),
+            ("2 500 000 people", "[REDACTED_PHONE] people"),
+            (
+                "reach me on 600 100 200 euros",
+                "reach me on [REDACTED_PHONE] euros",
+            ),
+        ] {
+            assert_eq!(apply_redaction(input, "basic"), expected, "{input}");
         }
     }
 

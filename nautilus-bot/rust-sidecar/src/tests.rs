@@ -10652,6 +10652,12 @@ fn unfinished_retranscription_keeps_the_earlier_transcript() {
     assert_eq!(text(&db), "The whole earlier meeting.");
     assert_eq!(
         save_meeting_transcription_run(&mut db, &rerun, &[], true, false).unwrap(),
+        Some("pending"),
+        "a run that lost chunks and recovered less is not progress either"
+    );
+    assert_eq!(text(&db), "The whole earlier meeting.");
+    assert_eq!(
+        save_meeting_transcription_run(&mut db, &rerun, &[], false, false).unwrap(),
         None
     );
     assert_eq!(text(&db), "Only half.");
@@ -10670,6 +10676,16 @@ fn unfinished_retranscription_keeps_the_earlier_transcript() {
         save_meeting_transcription_run(&mut db, &skipped, &[], true, true).unwrap(),
         Some("pending"),
         "a run that lost earlier words is not progress"
+    );
+    // An earlier line the new run never touched is lost words, however short.
+    let mut gap = further.clone();
+    for segment in &mut gap.segments {
+        segment.start_time += 300.0;
+    }
+    assert_eq!(
+        save_meeting_transcription_run(&mut db, &gap, &[], true, false).unwrap(),
+        Some("pending"),
+        "a run with no words over an earlier line is not progress"
     );
     assert_eq!(
         save_meeting_transcription_run(&mut db, &further, &[], false, true).unwrap(),

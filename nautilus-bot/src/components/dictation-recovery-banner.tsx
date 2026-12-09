@@ -97,7 +97,7 @@ export function DictationRecoveryBanner() {
     setBusy("discard");
     setError(null);
     try {
-      await invoke("discard_pending_dictation_recovery");
+      await invoke("discard_pending_dictation_recovery", { savedAtMs: (recovered ?? pending)?.savedAtMs });
       if (mountedRef.current) {
         await showNext();
       }
@@ -106,7 +106,7 @@ export function DictationRecoveryBanner() {
     } finally {
       if (mountedRef.current) setBusy(null);
     }
-  }, [showNext]);
+  }, [pending, recovered, showNext]);
 
   const copy = useCallback(async () => {
     if (!recovered) return;
@@ -115,7 +115,7 @@ export function DictationRecoveryBanner() {
     try {
       await navigator.clipboard.writeText(recovered.text);
       // Copied is the outcome: the kept audio is no longer needed.
-      await invoke("discard_pending_dictation_recovery").catch(() => undefined);
+      await invoke("discard_pending_dictation_recovery", { savedAtMs: recovered.savedAtMs }).catch(() => undefined);
       if (mountedRef.current) setCopied(true);
     } catch {
       if (mountedRef.current) setError("Couldn't copy the words. Select them and copy by hand.");

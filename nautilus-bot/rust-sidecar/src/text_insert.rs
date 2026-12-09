@@ -5675,12 +5675,15 @@ fn write_staged_dictation_item(item: &objc2_app_kit::NSPasteboardItem) -> (isize
 fn stage_macos_clipboard_text(
     snapshot: Option<&ClipboardSnapshot>,
     text: &str,
+    track_restore: bool,
+    writing: Option<std::sync::MutexGuard<'static, ()>>,
 ) -> Result<(isize, Option<Arc<AtomicBool>>), String> {
     let requested = main_run_loop_responds().then(|| Arc::new(AtomicBool::new(false)));
     let item = staged_dictation_item(text, requested.as_ref());
     // Held so a pending restore cannot write between this check, our write and
-    // our reading of the change count.
-    let writing = clipboard_write_lock();
+    // our reading of the change count. A paste takes it before its snapshot, so
+    // an earlier paste's restore cannot land between the two either.
+    let writing = writing.unwrap_or_else(clipboard_write_lock);
     if snapshot
         .is_some_and(|snapshot| macos_clipboard_change_count() != snapshot.source_change_count)
     {
@@ -5703,7 +5706,35 @@ fn stage_macos_clipboard_text(
             None => staging_error,
         });
     }
-    Ok((macos_clipboard_change_count(), requested))
+    let owned = macos_clipboard_change_count();
+    // Registered before the lock is released: a paste that starts while this
+    // one is still checking its result must preserve the user's clipboard, not
+    // this dictation.
+    if let (true, Some(snapshot)) = (track_restore, snapshot) {
+        *pending_clipboard_restore() = Some((snapshot.clone(), owned, false));
+    }
+    Ok((owned, requested))
+}
+
+/// Forgets a staged paste that ended without a scheduled restore, so a later
+/// paste does not put back a clipboard the user has since replaced on purpose.
+#[cfg(target_os = "macos")]
+struct UnscheduledClipboardRestore(std::cell::Cell<Option<isize>>);
+
+#[cfg(target_os = "macos")]
+impl Drop for UnscheduledClipboardRestore {
+    fn drop(&mut self) {
+        let Some(staged) = self.0.get() else {
+            return;
+        };
+        let mut pending = pending_clipboard_restore();
+        if pending
+            .as_ref()
+            .is_some_and(|(_, owned, scheduled)| *owned == staged && !*scheduled)
+        {
+            *pending = None;
+        }
+    }
 }
 
 /// Replaces an unrequested promise with the text itself, so a manual paste
@@ -5890,6 +5921,29 @@ mod pending_clipboard_restore_tests {
             .expect("snapshot");
         assert!(fresh == snapshot(6, "fresh"));
     }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_paste_that_ends_without_a_restore_forgets_what_it_staged() {
+        let held = |owned, scheduled| Some((snapshot(4, "user's clipboard"), owned, scheduled));
+        let is_held = || pending_clipboard_restore().is_some();
+
+        // Staged and still in flight: a paste starting now must find it.
+        *pending_clipboard_restore() = held(7, false);
+        let in_flight = UnscheduledClipboardRestore(std::cell::Cell::new(Some(7)));
+        assert!(is_held());
+        // It kept the words on the clipboard on purpose, so nothing is put back.
+        drop(in_flight);
+        assert!(!is_held());
+
+        // A scheduled restore, or a newer paste's entry, is not this one's to forget.
+        for (owned, scheduled) in [(7, true), (8, false)] {
+            *pending_clipboard_restore() = held(owned, scheduled);
+            drop(UnscheduledClipboardRestore(std::cell::Cell::new(Some(7))));
+            assert!(is_held(), "{owned} {scheduled}");
+        }
+        *pending_clipboard_restore() = None;
+    }
 }
 
 /// Where and when Plainsong last put a preserved clipboard back. A delivery
@@ -5934,15 +5988,17 @@ fn snapshot_preserving_pending_restore(
     }
 }
 
-/// The clipboard a scheduled restore will put back, and the change count of
-/// the dictation it is waiting to replace.
+/// The clipboard a restore will put back, the change count of the dictation it
+/// is waiting to replace, and whether that restore has been scheduled yet.
 #[cfg(target_os = "macos")]
-static PENDING_CLIPBOARD_RESTORE: std::sync::Mutex<Option<(ClipboardSnapshot, isize)>> =
+type PendingClipboardRestore = Option<(ClipboardSnapshot, isize, bool)>;
+
+#[cfg(target_os = "macos")]
+static PENDING_CLIPBOARD_RESTORE: std::sync::Mutex<PendingClipboardRestore> =
     std::sync::Mutex::new(None);
 
 #[cfg(target_os = "macos")]
-fn pending_clipboard_restore() -> std::sync::MutexGuard<'static, Option<(ClipboardSnapshot, isize)>>
-{
+fn pending_clipboard_restore() -> std::sync::MutexGuard<'static, PendingClipboardRestore> {
     PENDING_CLIPBOARD_RESTORE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -5950,7 +6006,9 @@ fn pending_clipboard_restore() -> std::sync::MutexGuard<'static, Option<(Clipboa
 
 #[cfg(target_os = "macos")]
 fn snapshot_macos_clipboard_for_paste() -> Result<ClipboardSnapshot, String> {
-    let pending = pending_clipboard_restore().clone();
+    let pending = pending_clipboard_restore()
+        .clone()
+        .map(|(snapshot, owned, _)| (snapshot, owned));
     snapshot_preserving_pending_restore(
         pending,
         macos_clipboard_change_count(),
@@ -5960,7 +6018,16 @@ fn snapshot_macos_clipboard_for_paste() -> Result<ClipboardSnapshot, String> {
 
 #[cfg(target_os = "macos")]
 fn schedule_macos_clipboard_restore(snapshot: ClipboardSnapshot, owned_change_count: isize) {
-    *pending_clipboard_restore() = Some((snapshot.clone(), owned_change_count));
+    {
+        let mut pending = pending_clipboard_restore();
+        // A newer paste that is still in flight keeps its own entry.
+        if !pending
+            .as_ref()
+            .is_some_and(|(_, owned, scheduled)| !*scheduled && *owned != owned_change_count)
+        {
+            *pending = Some((snapshot.clone(), owned_change_count, true));
+        }
+    }
     std::thread::spawn(move || {
         let _ = crate::qos::WorkClass::Interactive.apply_to_current_thread();
         std::thread::sleep(std::time::Duration::from_millis(
@@ -5972,7 +6039,7 @@ fn schedule_macos_clipboard_restore(snapshot: ClipboardSnapshot, owned_change_co
         let mut pending = pending_clipboard_restore();
         if pending
             .as_ref()
-            .is_some_and(|(_, owned)| *owned == owned_change_count)
+            .is_some_and(|(_, owned, _)| *owned == owned_change_count)
         {
             *pending = None;
         }
@@ -6383,6 +6450,8 @@ fn dispatch_paste_from_clipboard_owned(
         return Err(PasteDispatchFailure::SecureField(signal));
     }
     let paste_requested = std::cell::Cell::new(None);
+    let staged = UnscheduledClipboardRestore(std::cell::Cell::new(None));
+    let writing = std::cell::RefCell::new(None);
     match stage_and_dispatch_native_paste(
         text,
         || {
@@ -6399,9 +6468,14 @@ fn dispatch_paste_from_clipboard_owned(
                 probe_focused_secure_field,
             )
         },
-        snapshot_macos_clipboard_for_paste,
+        || {
+            *writing.borrow_mut() = Some(clipboard_write_lock());
+            snapshot_macos_clipboard_for_paste()
+        },
         |snapshot, text| {
-            let (owned, requested) = stage_macos_clipboard_text(snapshot, text)?;
+            let held = writing.borrow_mut().take();
+            let (owned, requested) = stage_macos_clipboard_text(snapshot, text, true, held)?;
+            staged.0.set(Some(owned));
             paste_requested.set(requested);
             Ok(owned)
         },
@@ -6514,7 +6588,8 @@ pub(crate) fn capture_selected_text_via_clipboard(
     capture_selection_preserving_clipboard(
         snapshot_macos_clipboard,
         |snapshot, sentinel| {
-            stage_macos_clipboard_text(Some(snapshot), sentinel).map(|(owned, _)| owned)
+            stage_macos_clipboard_text(Some(snapshot), sentinel, false, None)
+                .map(|(owned, _)| owned)
         },
         || send_native_copy_key(target_app, None),
         || {

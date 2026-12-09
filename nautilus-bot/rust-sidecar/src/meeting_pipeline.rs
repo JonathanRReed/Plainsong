@@ -70,6 +70,9 @@ fn spans(segments: &[models::TranscriptSegment], old: &models::TranscriptSegment
         .filter(|new| new.start_time < old.end_time && new.end_time > old.start_time)
         .map(|new| (new.start_time, new.end_time))
         .collect();
+    if overlaps.is_empty() {
+        return false;
+    }
     overlaps.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut reached = old.start_time;
     for (start, end) in overlaps {
@@ -107,8 +110,9 @@ pub(crate) fn save_meeting_transcription_run(
 ) -> Result<Option<&'static str>> {
     let recording_id = &transcript.recording_id;
     let partial = holds_deferred_partial(db, recording_id)?;
-    let further = memory_deferred && partial && reaches_further(db, transcript)?;
-    if !further && (memory_deferred || (asr_failed && !partial)) {
+    let incomplete = memory_deferred || asr_failed;
+    let further = incomplete && partial && reaches_further(db, transcript)?;
+    if incomplete && !further {
         if let Some(status) = keep_existing_meeting_transcript(db, recording_id)? {
             return Ok(Some(status));
         }

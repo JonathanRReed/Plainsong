@@ -684,22 +684,20 @@ fn format_around_literals(
             held.push((token, literal));
         }
     }
+    let closing = held
+        .iter()
+        .find(|(token, _)| masked.trim_end().ends_with(token.as_str()))
+        .map(|(token, _)| format!("{token}."));
     let mut formatted = format(&masked);
+    // A full stop added straight after closing literal text would change it.
+    if closing.is_some_and(|added| formatted.to_ascii_lowercase().ends_with(&added)) {
+        formatted.pop();
+    }
     for (token, literal) in &held {
         let Some(at) = formatted.to_ascii_lowercase().find(token.as_str()) else {
             return text.to_string();
         };
         formatted.replace_range(at..at + token.len(), literal);
-    }
-    // A full stop added straight after closing literal text would change it.
-    let spoken_end = text.trim_end();
-    if held
-        .iter()
-        .any(|(_, literal)| spoken_end.ends_with(literal))
-        && !spoken_end.ends_with('.')
-        && formatted.ends_with('.')
-    {
-        formatted.pop();
     }
     formatted
 }
@@ -1716,6 +1714,15 @@ mod tests {
         let snippets = [snippet("sign off", "Thanks,\nDone!")];
         let result = email_pipeline("sign off", &[], &snippets, None);
         assert_eq!(result.text, "Thanks,\nDone!");
+    }
+
+    #[test]
+    fn a_literal_snippet_ending_in_a_full_stop_gets_no_second_one() {
+        let snippets = [snippet("status line", "Done.  Please reply.")];
+        let result = email_pipeline("status line", &[], &snippets, None);
+        assert_eq!(result.text, "Done.  Please reply.");
+        let result = email_pipeline("ok status line", &[], &snippets, None);
+        assert_eq!(result.text, "Ok Done.  Please reply.");
     }
 
     #[test]

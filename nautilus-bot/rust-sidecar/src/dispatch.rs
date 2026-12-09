@@ -5200,7 +5200,8 @@ pub async fn dispatch_command(
         }
         "discard_pending_dictation_recovery" => {
             let dir = crate::dictation_checkpoint::dictation_checkpoint_directory()?;
-            crate::dictation_checkpoint::discard_dictation_recovery(&dir);
+            let saved_at_ms = params.get("savedAtMs").and_then(|value| value.as_i64());
+            crate::dictation_checkpoint::discard_dictation_recovery(&dir, saved_at_ms);
             Ok(serde_json::Value::Null)
         }
         // For the quit guard's "Copy text and quit": the words recognized so

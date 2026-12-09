@@ -549,10 +549,14 @@ pub(crate) fn discard_in_flight_checkpoint(dir: &Path) {
     }
 }
 
-/// Delete the dictation waiting for recovery (after Copy or Discard).
-pub(crate) fn discard_dictation_recovery(dir: &Path) {
+/// Delete the dictation waiting for recovery (after Copy or Discard). With
+/// `saved_at_ms`, only the dictation the user was shown is deleted: it may
+/// have expired since, leaving a different one at the head of the queue.
+pub(crate) fn discard_dictation_recovery(dir: &Path, saved_at_ms: Option<i64>) {
     if let Some(pending) = pending_dictation_recovery(dir, SystemTime::now()) {
-        remove_quietly(&pending.path);
+        if saved_at_ms.is_none_or(|shown| shown == pending.saved_at_ms) {
+            remove_quietly(&pending.path);
+        }
     }
 }
 
@@ -727,7 +731,7 @@ mod tests {
             assert_eq!(std::fs::read(&pending.path).unwrap(), AUDIO);
             #[cfg(unix)]
             assert_eq!(mode(&pending.path), 0o600);
-            discard_dictation_recovery(&dir);
+            discard_dictation_recovery(&dir, None);
         }
         DictationCheckpoint::write(&dir, AUDIO)
             .unwrap()
@@ -750,7 +754,7 @@ mod tests {
         // A subsequent dictation must not remove the failed one's audio.
         drop(DictationCheckpoint::write(&dir, b"next dictation").unwrap());
         assert!(pending_dictation_recovery(&dir, SystemTime::now()).is_some());
-        discard_dictation_recovery(&dir);
+        discard_dictation_recovery(&dir, None);
         assert!(pending_dictation_recovery(&dir, SystemTime::now()).is_none());
     }
 
@@ -771,12 +775,40 @@ mod tests {
         let mut recovered = Vec::new();
         while let Some(pending) = pending_dictation_recovery(&dir, SystemTime::now()) {
             recovered.push(std::fs::read(pending.path).unwrap());
-            discard_dictation_recovery(&dir);
+            discard_dictation_recovery(&dir, None);
         }
         assert_eq!(recovered.len(), 3);
         assert!(recovered.contains(&AUDIO.to_vec()));
         assert!(recovered.contains(&b"second failed dictation".to_vec()));
         assert!(recovered.contains(&b"crashed dictation".to_vec()));
+    }
+
+    #[test]
+    fn discarding_the_dictation_shown_never_deletes_the_one_behind_it() {
+        let root = TempDir::new("checkpoint-discard-shown");
+        let dir = root.path().join(CHECKPOINT_DIRECTORY);
+        DictationCheckpoint::write(&dir, AUDIO)
+            .unwrap()
+            .keep_for_retry()
+            .unwrap();
+        let shown = pending_dictation_recovery(&dir, SystemTime::now()).unwrap();
+        // The one on screen expires, and another now heads the queue.
+        std::fs::remove_file(&shown.path).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        DictationCheckpoint::write(&dir, b"second failed dictation")
+            .unwrap()
+            .keep_for_retry()
+            .unwrap();
+        let behind = pending_dictation_recovery(&dir, SystemTime::now()).unwrap();
+        assert_ne!(behind.saved_at_ms, shown.saved_at_ms);
+
+        discard_dictation_recovery(&dir, Some(shown.saved_at_ms));
+        assert_eq!(
+            pending_dictation_recovery(&dir, SystemTime::now()).map(|value| value.path),
+            Some(behind.path.clone())
+        );
+        discard_dictation_recovery(&dir, Some(behind.saved_at_ms));
+        assert!(pending_dictation_recovery(&dir, SystemTime::now()).is_none());
     }
 
     #[test]
@@ -803,7 +835,7 @@ mod tests {
         drop(live);
         assert!(pending_dictation_recovery(&dir, now).is_some());
 
-        discard_dictation_recovery(&dir);
+        discard_dictation_recovery(&dir, None);
         assert!(pending_dictation_recovery(&dir, now).is_none());
         assert!(only_file(&dir).is_empty());
     }
