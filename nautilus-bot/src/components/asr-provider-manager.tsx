@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { describeModelDownloadError } from "@/lib/model-download-error";
 import { normalizeDownloadStatus } from "@/lib/download-status";
 import {
+  apiKeyInstruction,
   formatModelSize,
   getAsrModelCapabilityFor,
   isCloudProvider,
@@ -787,22 +788,11 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
         return "Use the Download button to fetch Cohere Transcribe 03-2026 (about 2.1 GB, 8 files). Experimental and slower than Parakeet: it can't detect a language, so you pick one of its 14, and its timings are estimated rather than measured.";
       case "windows_sdk_dictation":
         return "Use a Windows x86_64 build with Windows speech recognition components available, or pick another speech model";
-      case "elevenlabs_scribe":
-        return "Add an ElevenLabs API key in Settings > Search & AI > API keys";
-      case "openai_cloud":
-        return "Add an OpenAI API key in Settings > Search & AI > API keys";
-      case "cohere_transcribe":
-        return "Add a Cohere API key in Settings > Search & AI > API keys";
-      case "deepgram":
-        return "Add a Deepgram API key in Settings > Search & AI > API keys";
-      case "gemini_transcribe":
-        return "Add a Google Gemini API key in Settings > Search & AI > API keys";
-      case "mistral_voxtral":
-        return "Add a Mistral API key in Settings > Search & AI > API keys";
-      case "xai_stt":
-        return "Add an xAI API key in Settings > Search & AI > API keys";
       default:
-        return "Use the Download button to fetch the model (no Python needed)";
+        return (
+          apiKeyInstruction(providerType) ??
+          "Use the Download button to fetch the model (no Python needed)"
+        );
     }
   };
 
@@ -1718,7 +1708,8 @@ export function AsrProviderManager({ className }: AsrProviderManagerProps) {
               <p>{providerError ?? runtimeIssue}</p>
               {selection.reason === "runtime_unavailable" && (
                 <>
-                  {provider.runtimeDetails?.missingFiles?.length ? (
+                  {provider.runtimeDetails?.missingFiles?.length &&
+                  !isCloudProvider(provider.providerType) ? (
                     <p className="text-rust">
                       Missing:{" "}
                       <span className="font-mono">

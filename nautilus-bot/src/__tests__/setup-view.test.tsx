@@ -247,7 +247,9 @@ describe("SetupView", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setupStatusMock.providers = setupStatusMock.providers.filter(
-      (provider) => provider.providerType !== "macos_apple_speech",
+      (provider) =>
+        provider.providerType !== "macos_apple_speech" &&
+        provider.providerType !== "cohere_transcribe",
     );
     setupStatusMock.loading = false;
     setupStatusMock.error = null;
@@ -771,5 +773,31 @@ describe("SetupView", () => {
 
     expect(screen.getByText("Apple Speech permission")).toBeInTheDocument();
     expect(screen.getAllByText("Checking").length).toBeGreaterThan(0);
+  });
+
+  it("asks for a missing API key in plain words, not as a missing model", async () => {
+    setupStatusMock.providers = [
+      ...setupStatusMock.providers,
+      {
+        ...setupStatusMock.providers[0],
+        providerType: "cohere_transcribe",
+        name: "Cohere Transcribe",
+        runtimeStatus: "missing_model",
+        runtimeMessage: "Set CO_API_KEY to enable Cohere Transcribe cloud.",
+        runtimeDetails: {
+          missingFiles: ["CO_API_KEY"],
+          setupAction: "Get API key from https://dashboard.cohere.com/api-keys and set in Settings > Search & AI > API keys.",
+        },
+      },
+    ];
+
+    render(<SetupView />);
+
+    expect(
+      await screen.findByText("Add a Cohere API key in Settings > Search & AI > API keys."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Needs API key")).toBeInTheDocument();
+    expect(screen.getByText(/dashboard\.cohere\.com/)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("CO_API_KEY");
   });
 });

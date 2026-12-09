@@ -160,6 +160,23 @@ const CLOUD_PROVIDER_SET = new Set<AsrProviderType>([
   "xai_stt",
 ]);
 
+const API_KEY_NAMES: Partial<Record<AsrProviderType, string>> = {
+  groq: "a Groq",
+  openai_cloud: "an OpenAI",
+  elevenlabs_scribe: "an ElevenLabs",
+  cohere_transcribe: "a Cohere",
+  deepgram: "a Deepgram",
+  gemini_transcribe: "a Google Gemini",
+  mistral_voxtral: "a Mistral",
+  xai_stt: "an xAI",
+};
+
+/** What to do when a cloud service has no key, or `null` for a local route. */
+export function apiKeyInstruction(providerType: AsrProviderType): string | null {
+  const name = API_KEY_NAMES[providerType];
+  return name ? `Add ${name} API key in Settings > Search & AI > API keys` : null;
+}
+
 export function isDownloadableProvider(providerType: AsrProviderType) {
   return DOWNLOADABLE_PROVIDER_SET.has(providerType);
 }

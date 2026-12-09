@@ -33,6 +33,7 @@ import {
   MEETING_AUDIO_EXPLAINER,
 } from "@/lib/meeting-audio-status";
 import {
+  apiKeyInstruction,
   isCloudProvider,
   isDownloadableProvider,
   isMeetingGradeProvider,
@@ -128,7 +129,7 @@ function providerBadge(provider: AsrProviderInfo) {
         variant="outline"
         className="border-rust/30 text-rust"
       >
-        Missing model
+        {isCloudProvider(provider.providerType) ? "Needs API key" : "Missing model"}
       </Badge>
     );
   }
@@ -704,6 +705,9 @@ export function SetupView() {
                   // is Plainsong's business. A cloud service is named too,
                   // because that is where the audio goes.
                   const cloud = isCloudProvider(provider.providerType);
+                  // For a cloud service "missing model" means there is no key.
+                  const needsApiKey = cloud && provider.runtimeStatus === "missing_model";
+                  const setupAction = provider.runtimeDetails.setupAction;
 
                   return (
                     <div
@@ -829,9 +833,11 @@ export function SetupView() {
                           </p>
                         ) : null}
                         <p className="text-muted-foreground">
-                          {provider.platformReadiness?.message ??
-                            provider.runtimeMessage ??
-                            `${cloud ? provider.name : modelLabel} is not ready yet.`}
+                          {needsApiKey
+                            ? `${apiKeyInstruction(provider.providerType)}.`
+                            : (provider.platformReadiness?.message ??
+                              provider.runtimeMessage ??
+                              `${cloud ? provider.name : modelLabel} is not ready yet.`)}
                         </p>
                         {provider.providerType === "macos_apple_speech" ? (
                           <p className="text-sm text-muted-foreground">
@@ -843,12 +849,12 @@ export function SetupView() {
                             {describeDictationVocabularyNote(provider.providerType)}
                           </p>
                         ) : null}
-                        {isCloudProvider(provider.providerType) && provider.runtimeStatus !== "ready" ? (
+                        {cloud && !needsApiKey && provider.runtimeStatus !== "ready" ? (
                           <p className="text-sm text-muted-foreground">
                             Cloud services usually need an API key added in Settings before they work.
                           </p>
                         ) : null}
-                        {provider.runtimeDetails.missingFiles?.length ? (
+                        {!needsApiKey && provider.runtimeDetails.missingFiles?.length ? (
                           <p className="text-sm text-rust">
                             Missing:{" "}
                             <span className="font-mono">
@@ -856,9 +862,9 @@ export function SetupView() {
                             </span>
                           </p>
                         ) : null}
-                        {provider.runtimeDetails.setupAction ? (
+                        {setupAction && !(needsApiKey && setupAction.includes("_API_KEY")) ? (
                           <p className="text-sm text-muted-foreground">
-                            Fix: {provider.runtimeDetails.setupAction}
+                            Fix: {setupAction}
                           </p>
                         ) : null}
                       </div>

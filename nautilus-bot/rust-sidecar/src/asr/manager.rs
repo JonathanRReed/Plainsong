@@ -2418,7 +2418,7 @@ fn runtime_diagnostics_for_provider(
                 runtime_message: Some(if has_key {
                     "ElevenLabs Scribe cloud API ready.".to_string()
                 } else {
-                    "Set ELEVENLABS_API_KEY to enable ElevenLabs Scribe.".to_string()
+                    "Add an ElevenLabs API key in Settings > Search & AI > API keys.".to_string()
                 }),
                 runtime_details: RuntimeDetails {
                     model_path: None,
@@ -2432,7 +2432,7 @@ fn runtime_diagnostics_for_provider(
                         None
                     } else {
                         Some(
-                            "Set ELEVENLABS_API_KEY in Settings > Search & AI > API keys."
+                            "Create a key in your ElevenLabs account and add it in Settings > Search & AI > API keys."
                                 .to_string(),
                         )
                     },
@@ -2450,7 +2450,7 @@ fn runtime_diagnostics_for_provider(
                 runtime_message: Some(if has_key {
                     "OpenAI Whisper cloud API ready.".to_string()
                 } else {
-                    "Set OPENAI_API_KEY to enable OpenAI Whisper cloud.".to_string()
+                    "Add an OpenAI API key in Settings > Search & AI > API keys.".to_string()
                 }),
                 runtime_details: RuntimeDetails {
                     model_path: None,
@@ -2463,7 +2463,7 @@ fn runtime_diagnostics_for_provider(
                     setup_action: if has_key {
                         None
                     } else {
-                        Some("Set OPENAI_API_KEY in Settings > Search & AI > API keys.".to_string())
+                        Some("Create a key in your OpenAI account and add it in Settings > Search & AI > API keys.".to_string())
                     },
                 },
             }
@@ -2480,7 +2480,7 @@ fn runtime_diagnostics_for_provider(
                     "Groq Whisper cloud API ready. Ultra-fast transcription at 164x real-time."
                         .to_string()
                 } else {
-                    "Set GROQ_API_KEY to enable Groq Whisper cloud (ultra-fast).".to_string()
+                    "Add a Groq API key in Settings > Search & AI > API keys.".to_string()
                 }),
                 runtime_details: RuntimeDetails {
                     model_path: None,
@@ -2510,7 +2510,7 @@ fn runtime_diagnostics_for_provider(
                     "Cohere Transcribe cloud API ready. Low WER, 14 languages supported."
                         .to_string()
                 } else {
-                    "Set CO_API_KEY to enable Cohere Transcribe cloud.".to_string()
+                    "Add a Cohere API key in Settings > Search & AI > API keys.".to_string()
                 }),
                 runtime_details: RuntimeDetails {
                     model_path: None,
@@ -2542,7 +2542,7 @@ fn runtime_diagnostics_for_provider(
                      cannot also carry a language, so meetings auto-detect it."
                         .to_string()
                 } else {
-                    "Set MISTRAL_API_KEY to enable Mistral Voxtral cloud.".to_string()
+                    "Add a Mistral API key in Settings > Search & AI > API keys.".to_string()
                 }),
                 runtime_details: RuntimeDetails {
                     model_path: None,
@@ -2576,7 +2576,7 @@ fn runtime_diagnostics_for_provider(
                      terms are sent as key terms; meetings use another route."
                         .to_string()
                 } else {
-                    "Set XAI_API_KEY to enable xAI Grok speech-to-text.".to_string()
+                    "Add an xAI API key in Settings > Search & AI > API keys.".to_string()
                 }),
                 runtime_details: RuntimeDetails {
                     model_path: None,
@@ -2610,7 +2610,7 @@ fn runtime_diagnostics_for_provider(
                      every request opts out of Deepgram's model improvement programme."
                         .to_string()
                 } else {
-                    "Set DEEPGRAM_API_KEY to enable Deepgram Nova cloud.".to_string()
+                    "Add a Deepgram API key in Settings > Search & AI > API keys.".to_string()
                 }),
                 runtime_details: RuntimeDetails {
                     model_path: None,
@@ -2644,7 +2644,7 @@ fn runtime_diagnostics_for_provider(
                      your prompts; the free tier does."
                         .to_string()
                 } else {
-                    "Set GEMINI_API_KEY to enable Gemini 3.5 Transcribe cloud.".to_string()
+                    "Add a Google Gemini API key in Settings > Search & AI > API keys.".to_string()
                 }),
                 runtime_details: RuntimeDetails {
                     model_path: None,
