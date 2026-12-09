@@ -6036,15 +6036,9 @@ pub async fn dispatch_command(
             let snapshot = snapshot_live_database(state.as_ref()).await?;
             let backup_result = {
                 let bm = state.backup_manager.lock().await;
-                bm.create_backup(&data_dir, Some(&snapshot)).await
+                bm.create_backup(&data_dir, Some(snapshot.path())).await
             };
-            if let Err(error) = std::fs::remove_file(&snapshot) {
-                tracing::warn!(
-                    "Failed to remove temporary database snapshot {}: {}",
-                    snapshot.display(),
-                    error
-                );
-            }
+            drop(snapshot);
             let info = backup_result.map_err(|e| e.to_string())?;
             serde_json::to_value(info).map_err(|e| e.to_string())
         }

@@ -757,6 +757,94 @@ fn database_snapshot_failure_is_propagated_and_partial_file_is_removed() {
 }
 
 #[test]
+fn an_abandoned_backup_still_removes_its_database_snapshot() {
+    let dir = crate::test_fs::TempDir::new("snapshot-guard");
+    let path = dir.path().join(format!(
+        "{DATABASE_SNAPSHOT_PREFIX}{}.db",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::write(&path, b"snapshot").unwrap();
+    let snapshot = TemporaryDatabaseSnapshot(path.clone());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let (holding_tx, holding_rx) = tokio::sync::oneshot::channel();
+        let backup = tokio::spawn(async move {
+            let _snapshot = snapshot;
+            let _ = holding_tx.send(());
+            std::future::pending::<()>().await;
+        });
+        holding_rx.await.unwrap();
+        assert!(path.is_file());
+        backup.abort();
+        assert!(backup.await.unwrap_err().is_cancelled());
+    });
+    assert!(!path.exists());
+}
+
+#[test]
+fn stale_snapshot_sweep_removes_only_old_snapshots_it_named() {
+    let dir = crate::test_fs::TempDir::new("snapshot-sweep");
+    let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60);
+    let write_old = |name: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, b"bytes").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(two_hours_ago)
+            .unwrap();
+        path
+    };
+    let id = uuid::Uuid::new_v4();
+    let stale = write_old(&format!("{DATABASE_SNAPSHOT_PREFIX}{id}.db"));
+    let fresh = dir.path().join(format!(
+        "{DATABASE_SNAPSHOT_PREFIX}{}.db",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::write(&fresh, b"in use").unwrap();
+    let kept: Vec<_> = [
+        format!("{DATABASE_SNAPSHOT_PREFIX}{id}.db-wal"),
+        format!("{DATABASE_SNAPSHOT_PREFIX}not-a-uuid.db"),
+        format!("{DATABASE_SNAPSHOT_PREFIX}{}.db", id.simple()),
+        "plainsong.db".to_string(),
+    ]
+    .iter()
+    .map(|name| write_old(name))
+    .collect();
+    let outside = dir.path().join("outside.db");
+    std::fs::write(&outside, b"not ours").unwrap();
+    let link = dir.path().join(format!(
+        "{DATABASE_SNAPSHOT_PREFIX}{}.db",
+        uuid::Uuid::new_v4()
+    ));
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    let folder = dir.path().join(format!(
+        "{DATABASE_SNAPSHOT_PREFIX}{}.db",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir(&folder).unwrap();
+
+    assert!(!is_database_snapshot_name(&format!(
+        "{DATABASE_SNAPSHOT_PREFIX}{}.db",
+        id.hyphenated().to_string().to_uppercase()
+    )));
+    sweep_stale_database_snapshots(dir.path(), STALE_DATABASE_SNAPSHOT_AGE);
+
+    assert!(!stale.exists());
+    assert!(fresh.is_file());
+    for path in kept {
+        assert!(path.is_file(), "{}", path.display());
+    }
+    assert!(std::fs::symlink_metadata(&link)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_eq!(std::fs::read(&outside).unwrap(), b"not ours");
+    assert!(folder.is_dir());
+}
+
+#[test]
 fn restored_transcription_settings_are_applied_to_runtime_providers() {
     let runtime = tokio::runtime::Runtime::new().expect("create tokio runtime");
     runtime.block_on(async {

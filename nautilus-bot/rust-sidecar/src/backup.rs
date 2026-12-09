@@ -540,6 +540,7 @@ impl BackupManager {
         let backup_dir = self.resolved_backup_dir()?;
         crate::safe_fs::ensure_directory_without_links(&backup_dir)
             .context("Backup destination contains a linked or invalid directory component")?;
+        sweep_abandoned_partial_generations(&backup_dir).await;
 
         let database_source = if matches!(backup_type, BackupType::Full | BackupType::Incremental) {
             validated_database_snapshot(data_dir, db_snapshot).await?
@@ -568,6 +569,7 @@ impl BackupManager {
                 partial_path.display()
             )
         })?;
+        let mut partial_guard = PartialGeneration::claim(partial_path.clone());
 
         let build_result = async {
             let mut components = Vec::new();
@@ -683,7 +685,10 @@ impl BackupManager {
         .await;
 
         let (size_bytes, items_count) = match build_result {
-            Ok(result) => result,
+            Ok(result) => {
+                partial_guard.published();
+                result
+            }
             Err(error) => {
                 if let Err(cleanup_error) = remove_path_if_exists(&partial_path).await {
                     tracing::warn!(
@@ -1449,6 +1454,154 @@ impl Drop for PendingBackupRestore {
                 );
             }
         }
+    }
+}
+
+/// A hidden partial generation this process is building. It holds an
+/// advisory lock on the folder so a sweep never removes a generation that is
+/// still being written, and removes the folder if the backup is dropped
+/// before publication (a quit or a cancelled request).
+struct PartialGeneration {
+    path: Option<PathBuf>,
+    _lock: Option<std::fs::File>,
+}
+
+impl PartialGeneration {
+    fn claim(path: PathBuf) -> Self {
+        let lock = match lock_partial_generation(&path) {
+            Ok(lock) => lock,
+            Err(error) => {
+                tracing::warn!(
+                    "Could not lock partial backup generation {}: {}",
+                    path.display(),
+                    error
+                );
+                None
+            }
+        };
+        Self {
+            path: Some(path),
+            _lock: lock,
+        }
+    }
+
+    fn published(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for PartialGeneration {
+    fn drop(&mut self) {
+        let Some(path) = self.path.take() else {
+            return;
+        };
+        match std::fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.file_type().is_dir() => {
+                if let Err(error) = std::fs::remove_dir_all(&path) {
+                    tracing::warn!(
+                        "Failed to remove partial backup generation {}: {}",
+                        path.display(),
+                        error
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// True only for the hidden names `create_backup_with_sources` gives a
+/// generation it is building: `.<type>_<YYYYMMDD>_<HHMMSS>_<8 hex>.partial-<8 hex>`.
+fn is_partial_generation_name(name: &str) -> bool {
+    fn digits(value: &str, len: usize) -> bool {
+        value.len() == len && value.bytes().all(|byte| byte.is_ascii_digit())
+    }
+    fn hex(value: &str) -> bool {
+        value.len() == 8
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    }
+    let Some(rest) = name.strip_prefix('.') else {
+        return false;
+    };
+    let Some((backup_id, suffix)) = rest.split_once(".partial-") else {
+        return false;
+    };
+    let parts: Vec<&str> = backup_id.split('_').collect();
+    hex(suffix)
+        && parts.len() == 4
+        && matches!(parts[0], "backup" | "incremental" | "settings")
+        && digits(parts[1], 8)
+        && digits(parts[2], 6)
+        && hex(parts[3])
+}
+
+/// Opens a partial generation folder without following links and takes an
+/// exclusive advisory lock. `Ok(None)` means another backup holds it.
+fn lock_partial_generation(path: &Path) -> Result<Option<std::fs::File>> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC);
+    }
+    let folder = options
+        .open(path)
+        .with_context(|| format!("Failed to open partial generation {}", path.display()))?;
+    match folder.try_lock() {
+        Ok(()) => Ok(Some(folder)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+/// Removes hidden partial generations an earlier run left behind when it
+/// crashed or quit mid-backup. Only direct children of the backup folder that
+/// carry this code's partial naming, are real folders (not links), and are
+/// not locked by a backup still in progress are removed. Finished backups and
+/// anything else in the folder are left alone.
+async fn sweep_abandoned_partial_generations(backup_dir: &Path) {
+    let backup_dir = backup_dir.to_path_buf();
+    let result = tokio::task::spawn_blocking(move || -> Result<()> {
+        for entry in std::fs::read_dir(&backup_dir)? {
+            let entry = entry?;
+            let file_name = entry.file_name();
+            if !file_name.to_str().is_some_and(is_partial_generation_name) {
+                continue;
+            }
+            let path = entry.path();
+            let is_folder = std::fs::symlink_metadata(&path)
+                .is_ok_and(|metadata| metadata.file_type().is_dir());
+            if !is_folder {
+                continue;
+            }
+            match lock_partial_generation(&path) {
+                Ok(Some(_lock)) => {
+                    if let Err(error) = std::fs::remove_dir_all(&path) {
+                        tracing::warn!(
+                            "Failed to remove abandoned partial backup {}: {}",
+                            path.display(),
+                            error
+                        );
+                    } else {
+                        tracing::info!("Removed abandoned partial backup {}", path.display());
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!("Left partial backup {} in place: {}", path.display(), error)
+                }
+            }
+        }
+        Ok(())
+    })
+    .await;
+    match result {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!("Partial backup sweep stopped: {error}"),
+        Err(error) => tracing::warn!("Partial backup sweep did not run: {error}"),
     }
 }
 
@@ -4891,6 +5044,157 @@ mod tests {
             let control = RestoreControl::default();
             let result = run_restore_detached(control.clone(), async { Ok::<_, String>(7) }).await;
             assert_eq!(result, Ok(7));
+        });
+    }
+
+    #[test]
+    fn partial_generation_names_match_only_what_backup_creation_writes() {
+        for name in [
+            ".backup_20261208_101500_0a1b2c3d.partial-89904435",
+            ".incremental_20261208_101500_0a1b2c3d.partial-89904435",
+            ".settings_20261208_101500_0a1b2c3d.partial-89904435",
+        ] {
+            assert!(is_partial_generation_name(name), "{name}");
+        }
+        for name in [
+            "backup_20261208_101500_0a1b2c3d",
+            ".backup_20261208_101500_0a1b2c3d",
+            "backup_20261208_101500_0a1b2c3d.partial-89904435",
+            ".backup_20261208_101500_0a1b2c3d.partial-8990443",
+            ".backup_20261208_101500_0A1B2C3D.partial-89904435",
+            ".photos_20261208_101500_0a1b2c3d.partial-89904435",
+            ".backup_2026128_101500_0a1b2c3d.partial-89904435",
+            ".backup_20261208_101500_0a1b2c3d_x.partial-89904435",
+            ".backup_20261208_101500_0a1b2c3d.partial-89904435/..",
+            ".backup_x.partial-zz",
+        ] {
+            assert!(!is_partial_generation_name(name), "{name}");
+        }
+    }
+
+    fn partial_generations(backup_dir: &Path) -> Vec<String> {
+        directory_entry_names(backup_dir)
+            .into_iter()
+            .filter(|name| name.contains(".partial-"))
+            .collect()
+    }
+
+    #[test]
+    fn dropping_a_backup_mid_copy_leaves_no_partial_generation() {
+        Runtime::new().unwrap().block_on(async {
+            let root = unique_test_dir("backup-dropped-mid-copy");
+            let data = root.join("data");
+            let settings = root.join("config/settings.json");
+            let snapshot = root.join("snapshot.db");
+            let backup_dir = root.join("backups");
+            fs::create_dir_all(data.join("recordings")).unwrap();
+            for index in 0..FIXTURE_RECORDINGS {
+                fs::write(
+                    data.join(format!("recordings/meeting-{index}.wav")),
+                    vec![index as u8; 64 * 1024],
+                )
+                .unwrap();
+            }
+            write_settings(&settings, "dark");
+            drop(crate::db::Database::open_at_path(&snapshot, None).unwrap());
+            let manager = manager_for(backup_dir.clone(), 7);
+            {
+                let backup = manager.create_backup_with_sources(
+                    &data,
+                    &settings,
+                    BackupType::Full,
+                    Some(&snapshot),
+                );
+                tokio::pin!(backup);
+                loop {
+                    assert!(
+                        futures_util::poll!(&mut backup).is_pending(),
+                        "backup finished before it could be interrupted"
+                    );
+                    let copying = partial_generations(&backup_dir)
+                        .iter()
+                        .any(|name| backup_dir.join(name).join("recordings").is_dir());
+                    if copying {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+            assert_eq!(partial_generations(&backup_dir), Vec::<String>::new());
+            assert!(manager.list_backups().await.unwrap().is_empty());
+            assert!(
+                snapshot.is_file(),
+                "the caller's snapshot is the caller's to remove"
+            );
+            let _ = fs::remove_dir_all(&root);
+        });
+    }
+
+    #[test]
+    fn next_backup_sweeps_only_abandoned_partials_it_created() {
+        Runtime::new().unwrap().block_on(async {
+            let root = unique_test_dir("backup-partial-sweep");
+            let data = root.join("data");
+            let settings = root.join("config/settings.json");
+            let backup_dir = root.join("backups");
+            let outside = root.join("outside");
+            fs::create_dir_all(&data).unwrap();
+            fs::create_dir_all(&outside).unwrap();
+            fs::write(outside.join("keep.txt"), "not ours").unwrap();
+            write_settings(&settings, "dark");
+            let manager = manager_for(backup_dir.clone(), 7);
+            let finished = manager
+                .create_backup_with_sources(&data, &settings, BackupType::Settings, None)
+                .await
+                .unwrap();
+
+            let abandoned = backup_dir.join(".backup_20260101_000000_deadbeef.partial-0badf00d");
+            fs::create_dir_all(abandoned.join("recordings")).unwrap();
+            fs::write(abandoned.join("recordings/a.wav"), "partial audio").unwrap();
+            let in_use = backup_dir.join(".settings_20260101_000001_deadbeef.partial-11111111");
+            fs::create_dir_all(&in_use).unwrap();
+            let in_use_lock = fs::File::open(&in_use).unwrap();
+            in_use_lock.try_lock().unwrap();
+            let lookalike = backup_dir.join(".backup_x.partial-zz");
+            fs::create_dir_all(&lookalike).unwrap();
+            let linked = backup_dir.join(".backup_20260101_000002_deadbeef.partial-22222222");
+            std::os::unix::fs::symlink(&outside, &linked).unwrap();
+            let plain_file = backup_dir.join(".backup_20260101_000003_deadbeef.partial-33333333");
+            fs::write(&plain_file, "a file, not a generation").unwrap();
+            let user_folder = backup_dir.join("my notes");
+            fs::create_dir_all(&user_folder).unwrap();
+
+            manager
+                .create_backup_with_sources(&data, &settings, BackupType::Settings, None)
+                .await
+                .unwrap();
+
+            assert!(!abandoned.exists(), "abandoned partial was not swept");
+            assert!(
+                in_use.is_dir(),
+                "a partial another backup holds was removed"
+            );
+            assert!(lookalike.is_dir());
+            assert!(fs::symlink_metadata(&linked)
+                .unwrap()
+                .file_type()
+                .is_symlink());
+            assert_eq!(
+                fs::read_to_string(outside.join("keep.txt")).unwrap(),
+                "not ours"
+            );
+            assert!(plain_file.is_file());
+            assert!(user_folder.is_dir());
+            assert!(manager
+                .list_backups()
+                .await
+                .unwrap()
+                .iter()
+                .any(|backup| backup.id == finished.id));
+            drop(in_use_lock);
+            let _ = fs::remove_dir_all(&root);
         });
     }
 }

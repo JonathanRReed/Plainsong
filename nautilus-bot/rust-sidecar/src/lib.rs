@@ -3361,14 +3361,100 @@ where
     Ok(snapshot_path)
 }
 
+const DATABASE_SNAPSHOT_PREFIX: &str = "nautilus-db-snapshot-";
+
+/// A backup copies its snapshot in its first moments and never reads it
+/// again, so a snapshot this old cannot belong to a backup still running.
+const STALE_DATABASE_SNAPSHOT_AGE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
+/// The temporary database copy behind one full backup. It is removed when the
+/// backup attempt ends, however it ends, including a request abandoned
+/// mid-copy.
+struct TemporaryDatabaseSnapshot(std::path::PathBuf);
+
+impl TemporaryDatabaseSnapshot {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TemporaryDatabaseSnapshot {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_file(&self.0) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(
+                    "Failed to remove temporary database snapshot {}: {}",
+                    self.0.display(),
+                    error
+                );
+            }
+        }
+    }
+}
+
+/// True only for the names `snapshot_live_database` writes.
+fn is_database_snapshot_name(name: &str) -> bool {
+    name.strip_prefix(DATABASE_SNAPSHOT_PREFIX)
+        .and_then(|rest| rest.strip_suffix(".db"))
+        .is_some_and(|id| {
+            uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.hyphenated().to_string() == id)
+        })
+}
+
+/// Removes database snapshots an earlier run left in `dir` when it crashed or
+/// quit mid-backup: regular files (not links) named exactly as
+/// `snapshot_live_database` names them and last written longer ago than
+/// `older_than`. Nothing else in `dir` is touched.
+fn sweep_stale_database_snapshots(dir: &std::path::Path, older_than: std::time::Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry
+            .file_name()
+            .to_str()
+            .is_some_and(is_database_snapshot_name)
+        {
+            continue;
+        }
+        let path = entry.path();
+        let stale = std::fs::symlink_metadata(&path).is_ok_and(|metadata| {
+            metadata.file_type().is_file()
+                && metadata
+                    .modified()
+                    .ok()
+                    .and_then(|modified| modified.elapsed().ok())
+                    .is_some_and(|age| age >= older_than)
+        });
+        if stale {
+            match std::fs::remove_file(&path) {
+                Ok(()) => tracing::info!("Removed stale database snapshot {}", path.display()),
+                Err(error) => tracing::warn!(
+                    "Failed to remove stale database snapshot {}: {}",
+                    path.display(),
+                    error
+                ),
+            }
+        }
+    }
+}
+
 /// Write a transactionally-consistent snapshot of the live database to a temp
-/// file for inclusion in a full backup. The caller must delete the returned
-/// path after the backup attempt, whether publication succeeds or fails.
-async fn snapshot_live_database(state: &AppState) -> Result<std::path::PathBuf, String> {
-    let snapshot_path =
-        std::env::temp_dir().join(format!("nautilus-db-snapshot-{}.db", uuid::Uuid::new_v4()));
+/// file for inclusion in a full backup. Dropping the result deletes the file.
+async fn snapshot_live_database(state: &AppState) -> Result<TemporaryDatabaseSnapshot, String> {
+    let temp_dir = std::env::temp_dir();
+    let sweep_dir = temp_dir.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        sweep_stale_database_snapshots(&sweep_dir, STALE_DATABASE_SNAPSHOT_AGE)
+    })
+    .await;
+    let snapshot_path = temp_dir.join(format!(
+        "{DATABASE_SNAPSHOT_PREFIX}{}.db",
+        uuid::Uuid::new_v4()
+    ));
     let db = state.db.lock().await;
     create_database_snapshot_at(snapshot_path, |path| db.backup_to(path))
+        .map(TemporaryDatabaseSnapshot)
 }
 
 /// Reload a restored settings file through the normal SettingsManager loading
