@@ -7438,7 +7438,7 @@ describe("RecordingsView", () => {
       expect(startMeeting).toHaveBeenCalledWith(
         expect.objectContaining({
           systemAudio: true,
-          projectId: "default",
+          projectId: "inbox",
         }),
       );
     });

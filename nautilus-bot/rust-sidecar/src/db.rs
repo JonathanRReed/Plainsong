@@ -2883,14 +2883,18 @@ impl Database {
 
         self.conn.execute(
             "INSERT OR IGNORE INTO projects (id, name, description, created_at, updated_at)
-             VALUES ('default', 'Inbox', 'Default inbox for new recordings', ?1, ?1)",
-            [Utc::now().to_rfc3339()],
-        )?;
-        self.conn.execute(
-            "INSERT OR IGNORE INTO projects (id, name, description, created_at, updated_at) 
              VALUES ('inbox', 'Inbox', 'Default inbox for new recordings', ?1, ?1)",
             [Utc::now().to_rfc3339()],
         )?;
+        // Earlier builds seeded a second project, `default`, also named Inbox,
+        // and captured meetings into it. Fold it into the one Inbox. Only the
+        // grouping changes, so `updated_at` is left alone.
+        self.conn.execute(
+            "UPDATE recordings SET project_id = 'inbox' WHERE project_id = 'default'",
+            [],
+        )?;
+        self.conn
+            .execute("DELETE FROM projects WHERE id = 'default'", [])?;
 
         self.ensure_table_column("recordings", "summary", "TEXT")?;
         self.ensure_table_column("recordings", "dictation_corrected_text", "TEXT")?;
@@ -10611,11 +10615,6 @@ impl Database {
 
         tx.execute(
             "INSERT INTO projects (id, name, description, created_at, updated_at)
-             VALUES ('default', 'Inbox', 'Default inbox for new recordings', ?1, ?1)",
-            params![&now],
-        )?;
-        tx.execute(
-            "INSERT INTO projects (id, name, description, created_at, updated_at)
              VALUES ('inbox', 'Inbox', 'Default inbox for new recordings', ?1, ?1)",
             params![&now],
         )?;
@@ -11982,6 +11981,55 @@ mod tests {
         assert!(error.to_string().contains("Could not read the database"));
         // A wrong key falls back to the plaintext attempt, which also fails.
         assert!(Database::open_read_only_probing(&path, Some("nope")).is_err());
+    }
+
+    #[test]
+    fn duplicate_inbox_projects_are_merged_without_losing_recordings() {
+        let path = std::env::temp_dir().join(format!(
+            "plainsong-duplicate-inbox-{}.db",
+            uuid::Uuid::new_v4()
+        ));
+        let before = {
+            let mut db = Database::open_at_path(&path, None).unwrap();
+            assert_eq!(project_ids(&db), ["inbox"], "a fresh install has one Inbox");
+            // What an earlier build left behind: a second Inbox that meetings
+            // were captured into.
+            db.conn
+                .execute(
+                    "INSERT OR IGNORE INTO projects (id, name, created_at, updated_at)
+                     VALUES ('default', 'Inbox', '2026-01-01', '2026-01-01')",
+                    [],
+                )
+                .unwrap();
+            db.create_recording(&sample_recording("in-default", "default"))
+                .unwrap();
+            db.create_recording(&sample_recording("in-inbox", "inbox"))
+                .unwrap();
+            db.get_recordings(None).unwrap()
+        };
+
+        let db = Database::open_at_path(&path, None).unwrap();
+        assert_eq!(project_ids(&db), ["inbox"]);
+        let after = db.get_recordings(Some("inbox")).unwrap();
+        assert_eq!(after.len(), 2);
+        for recording in &before {
+            let merged = after.iter().find(|r| r.id == recording.id).unwrap();
+            assert_eq!(merged.title, recording.title);
+            assert_eq!(merged.updated_at, recording.updated_at);
+        }
+        drop(db);
+        let _ = std::fs::remove_file(path);
+    }
+
+    fn project_ids(db: &Database) -> Vec<String> {
+        let mut ids: Vec<String> = db
+            .get_projects()
+            .unwrap()
+            .into_iter()
+            .map(|project| project.id)
+            .collect();
+        ids.sort();
+        ids
     }
 
     #[test]
@@ -15497,7 +15545,7 @@ mod tests {
     }
 
     #[test]
-    fn purge_user_content_clears_every_reset_scoped_table_and_recreates_inboxes() {
+    fn purge_user_content_clears_every_reset_scoped_table_and_recreates_the_inbox() {
         let mut db = in_memory_db();
         db.conn
             .execute_batch(
@@ -15620,25 +15668,14 @@ mod tests {
                     row.get(0)
                 })
                 .unwrap();
-            let expected = if table_name == "projects" { 2 } else { 0 };
+            let expected = if table_name == "projects" { 1 } else { 0 };
             assert_eq!(
                 row_count, expected,
                 "unexpected row count after reset for {table_name}"
             );
         }
 
-        let project_ids = db
-            .conn
-            .prepare("SELECT id FROM projects ORDER BY id")
-            .unwrap()
-            .query_map([], |row| row.get::<_, String>(0))
-            .unwrap()
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .unwrap();
-        assert_eq!(
-            project_ids,
-            vec!["default".to_string(), "inbox".to_string()]
-        );
+        assert_eq!(project_ids(&db), ["inbox"]);
 
         verify_audit_log_append_only_triggers(&db.conn).unwrap();
         db.log_audit_event("after_reset", None, "info").unwrap();

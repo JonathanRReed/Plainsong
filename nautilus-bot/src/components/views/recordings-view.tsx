@@ -3626,7 +3626,7 @@ export function RecordingsView() {
     try {
       const startedId = await startMeeting({
         ...requestedOptions,
-        projectId: "default",
+        projectId: "inbox",
         meetingNotes: seededNotes.trim() || undefined,
         detectedCallId: prefill?.detectedCallId ?? undefined,
         videoService: prefill?.videoService ?? undefined,
@@ -9359,7 +9359,7 @@ export function RecordingsView() {
                           activeMeeting ?? {
                             id: recordingId,
                             title: "Live meeting",
-                            projectId: "default",
+                            projectId: "inbox",
                             duration: 0,
                             createdAt: fallbackCreatedAt,
                             updatedAt: fallbackCreatedAt,
