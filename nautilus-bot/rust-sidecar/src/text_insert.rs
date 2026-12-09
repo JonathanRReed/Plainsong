@@ -2433,6 +2433,10 @@ impl From<String> for AccessibilityInsertFailure {
 /// and never refuse.
 pub(crate) fn probe_clipboard_delivery_secure_field(
 ) -> Option<dictation_secure_field::SecureFieldSignal> {
+    #[cfg(test)]
+    if crate::dictation_stop_harness::installed() {
+        return None;
+    }
     #[cfg(target_os = "macos")]
     {
         probe_focused_secure_field()
@@ -2919,6 +2923,10 @@ pub(crate) fn read_cursor_neighbors(
     target_app: Option<&str>,
     target_app_bundle_id: Option<&str>,
 ) -> Option<(String, String, Vec<String>)> {
+    #[cfg(test)]
+    if crate::dictation_stop_harness::installed() {
+        return None;
+    }
     let focused_element = copy_focused_accessibility_element(
         target_app,
         target_app_bundle_id,
@@ -4129,6 +4137,10 @@ fn current_delivery_field_fingerprint(
     target_app: Option<&str>,
     target_app_bundle_id: Option<&str>,
 ) -> Option<DeliveryFieldFingerprint> {
+    #[cfg(test)]
+    if let Some(field) = crate::dictation_stop_harness::fake_focused_field() {
+        return field;
+    }
     let element = copy_frontmost_focused_accessibility_element(target_app, target_app_bundle_id)
         .ok()
         .flatten()?;
@@ -4602,6 +4614,10 @@ pub(crate) fn restore_target_after_self_focus(
     target_app: Option<&str>,
     target_app_bundle_id: Option<&str>,
 ) {
+    #[cfg(test)]
+    if crate::dictation_stop_harness::installed() {
+        return;
+    }
     let Some(frontmost) = frontmost_application_identity() else {
         return;
     };
@@ -4632,6 +4648,10 @@ pub(crate) fn restore_target_after_self_focus(
 /// stop path tell "delivery never touched the clipboard" from "delivery staged
 /// and restored it" or "the user copied something meanwhile".
 pub(crate) fn clipboard_change_count() -> Option<isize> {
+    #[cfg(test)]
+    if let Some(count) = crate::dictation_stop_harness::fake_clipboard_change_count() {
+        return Some(count);
+    }
     #[cfg(target_os = "macos")]
     {
         Some(macos_clipboard_change_count())
@@ -4948,6 +4968,10 @@ pub(crate) fn build_windows_set_clipboard_script(payload_path: &Path) -> String 
 }
 
 pub(crate) fn copy_to_clipboard(text: &str) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(result) = crate::dictation_stop_harness::fake_copy_to_clipboard(text) {
+        return result;
+    }
     tracing::info!("Copying {} chars to clipboard", text.len());
 
     #[cfg(target_os = "macos")]
@@ -7202,6 +7226,13 @@ pub(crate) fn paste_original_dictation(
     target: OriginalAutoDelivery,
     #[cfg(target_os = "macos")] selection: Option<Arc<PreparedDictationSelectedContext>>,
 ) -> OriginalDictationDelivery {
+    #[cfg(test)]
+    if let Some(outcome) = crate::dictation_stop_harness::fake_paste(text) {
+        return OriginalDictationDelivery {
+            outcome,
+            undo: None,
+        };
+    }
     #[cfg(target_os = "macos")]
     {
         let trust = Arc::clone(trust);

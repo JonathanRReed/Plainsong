@@ -601,7 +601,7 @@ pub(crate) type PartialTaskHandles = (
     u32,
 );
 
-async fn claim_dictation_start_session(
+pub(crate) async fn claim_dictation_start_session(
     runtime_state: &Mutex<DictationSessionState>,
     session_tracker: &Mutex<DictationSessionTracker>,
     start_options: &Mutex<models::DictationStartOptions>,

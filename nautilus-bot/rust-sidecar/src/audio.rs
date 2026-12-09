@@ -2862,6 +2862,24 @@ impl AudioCapture {
         Ok(wav_data)
     }
 
+    /// A live capture for `session_id` holding `samples`, without a device.
+    #[cfg(test)]
+    pub(crate) fn begin_test_dictation_capture(
+        &mut self,
+        session_id: u64,
+        samples: &[f32],
+        rate: u32,
+    ) {
+        self.dictation_capture_session_id = Some(session_id);
+        self.dictation_sample_rate = rate;
+        self.dictation_channels = 1;
+        for sample in samples {
+            self.dictation_buffer.push(*sample);
+        }
+        self.dictation_callback_count.store(1, Ordering::SeqCst);
+        self.is_dictating.store(true, Ordering::SeqCst);
+    }
+
     pub fn stop_dictation_for_session(&mut self, expected_session_id: u64) -> Result<Vec<u8>> {
         if self.dictation_capture_session_id != Some(expected_session_id) {
             return Err(anyhow::anyhow!(

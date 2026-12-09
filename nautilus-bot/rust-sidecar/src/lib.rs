@@ -86,6 +86,8 @@ pub mod dictation_secure_field;
 mod dictation_session;
 mod dictation_sounds_like;
 mod dictation_stage_ownership;
+#[cfg(test)]
+mod dictation_stop_harness;
 mod dictation_submit;
 mod dictation_text;
 pub mod dictation_timing;

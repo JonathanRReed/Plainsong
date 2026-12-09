@@ -1420,6 +1420,10 @@ impl AsrManager {
         Fut: std::future::Future<Output = Option<T>> + Send,
         T: Send,
     {
+        #[cfg(test)]
+        if let Some(result) = crate::dictation_stop_harness::fake_transcription().await {
+            return result;
+        }
         if provider_type.is_remote() {
             return self
                 .transcribe_bytes_for_dictation_with_options(
