@@ -9,6 +9,7 @@ import { useSavedPromptChat } from "@/components/prompts/use-saved-prompt-chat";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { RefreshNotice } from "@/components/ui/refresh-notice";
 import { Separator } from "@/components/ui/separator";
 import { useProjects } from "@/hooks/use-projects";
 import { useRecordings } from "@/hooks/use-recordings";
@@ -98,6 +99,7 @@ export function DashboardView() {
     projects,
     hasLoaded: projectsHasLoaded,
     error: projectsError,
+    refreshFailed: projectsRefreshFailed,
     refetch: refetchProjects,
   } = useProjects();
   const {
@@ -105,11 +107,14 @@ export function DashboardView() {
     isLoading: recordingsLoading,
     hasLoaded: recordingsHasLoaded,
     error: recordingsError,
+    refreshFailed: recordingsRefreshFailed,
     refetch: refetchRecordings,
   } = useRecordings();
   // A refresh keeps what is on screen; only the first load has placeholders.
   const recordingsPending = recordingsLoading && !recordingsHasLoaded;
   const recordingsFailed = Boolean(recordingsError) && !recordingsHasLoaded;
+  // An empty project list already has its own Retry.
+  const projectsStale = projectsRefreshFailed && projects.length > 0;
   const [globalQuery, setGlobalQuery] = useState("");
   const [searchResults, setSearchResults] = useState<Array<{
     recordingId: string;
@@ -598,10 +603,20 @@ export function DashboardView() {
           ) : null}
 
           <Tabs defaultValue="recent" className="space-y-4">
-            <TabsList>
-              <TabsTrigger value="recent">Recent</TabsTrigger>
-              <TabsTrigger value="projects">Projects</TabsTrigger>
-            </TabsList>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <TabsList>
+                <TabsTrigger value="recent">Recent</TabsTrigger>
+                <TabsTrigger value="projects">Projects</TabsTrigger>
+              </TabsList>
+              {recordingsRefreshFailed || projectsStale ? (
+                <RefreshNotice
+                  onRetry={() => {
+                    if (recordingsRefreshFailed) void refetchRecordings();
+                    if (projectsStale) void refetchProjects();
+                  }}
+                />
+              ) : null}
+            </div>
 
             <TabsContent value="recent" className="space-y-4">
               {recordingsFailed ? null : recentGroups.length === 0 ? (

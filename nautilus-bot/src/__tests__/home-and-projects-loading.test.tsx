@@ -154,6 +154,84 @@ describe("Refreshing keeps what is already on screen", () => {
   });
 });
 
+describe("A failed refresh after a successful load", () => {
+  const lock = () => Promise.reject(new Error("database is locked"));
+
+  it("keeps Home's counts and rows, and says so until a refresh succeeds", async () => {
+    renderCached(<DashboardView />);
+    expect(await screen.findByText("30 min")).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't refresh")).not.toBeInTheDocument();
+
+    mocks.getRecordings.mockImplementation(lock);
+    await refresh();
+
+    expect(await screen.findByText("Couldn't refresh")).toBeInTheDocument();
+    expect(screen.getByText("30 min")).toBeInTheDocument();
+    expect(screen.getByText("Pricing review")).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load recordings")).not.toBeInTheDocument();
+
+    let finish!: (value: unknown) => void;
+    mocks.getRecordings.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByText("Couldn't refresh")).toBeInTheDocument();
+
+    await act(async () => finish([meeting]));
+    expect(screen.queryByText("Couldn't refresh")).not.toBeInTheDocument();
+    expect(screen.getByText("Pricing review")).toBeInTheDocument();
+  });
+
+  async function failProjectsRefreshOnReturn(view: ReactNode) {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const rendered = renderCached(view);
+    await waitFor(() => expect(mocks.getProjects).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    rendered.rerender(<DataCacheProvider>{null}</DataCacheProvider>);
+    now.mockReturnValue(120_000);
+    mocks.getProjects.mockImplementation(lock);
+    rendered.rerender(<DataCacheProvider>{view}</DataCacheProvider>);
+    await waitFor(() => expect(mocks.getProjects).toHaveBeenCalledTimes(2));
+  }
+
+  async function retryClearsNotice() {
+    mocks.getProjects.mockResolvedValue([project]);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText("Couldn't refresh")).not.toBeInTheDocument());
+    expect(screen.getByText("Client calls")).toBeInTheDocument();
+  }
+
+  it("keeps Home's project cards and offers a Retry", async () => {
+    await failProjectsRefreshOnReturn(<DashboardView />);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Projects" }), { button: 0 });
+
+    expect(await screen.findByText("Couldn't refresh")).toBeInTheDocument();
+    expect(screen.getByText("Client calls")).toBeInTheDocument();
+    await retryClearsNotice();
+  });
+
+  it("keeps the Projects grid and offers a Retry", async () => {
+    await failProjectsRefreshOnReturn(<ProjectsView />);
+
+    expect(await screen.findByText("Couldn't refresh")).toBeInTheDocument();
+    expect(screen.getByText("Client calls")).toBeInTheDocument();
+    expect(screen.queryByText("Projects could not be loaded.")).not.toBeInTheDocument();
+    await retryClearsNotice();
+  });
+
+  it("says the Projects counts could not be refreshed", async () => {
+    renderCached(<ProjectsView />);
+    expect(await screen.findByText("1 recordings")).toBeInTheDocument();
+
+    mocks.getRecordings.mockImplementation(lock);
+    await refresh();
+
+    expect(await screen.findByText("Couldn't refresh")).toBeInTheDocument();
+    expect(screen.getByText("1 recordings")).toBeInTheDocument();
+    mocks.getRecordings.mockResolvedValue([meeting]);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText("Couldn't refresh")).not.toBeInTheDocument());
+  });
+});
+
 describe("Projects before the first load finishes", () => {
   it("does not claim a project has no recordings", async () => {
     mocks.getRecordings.mockImplementation(never);
