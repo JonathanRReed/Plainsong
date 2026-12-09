@@ -11232,4 +11232,99 @@ describe("RecordingsView audio import", () => {
     ));
     expect(toast).not.toHaveBeenCalledWith(expect.stringContaining("SIDECAR_DUPLICATE"), expect.anything());
   });
+
+  const duplicate = (command: string) => new Error(
+    `Error invoking remote method 'nautilus:invoke': Error: SIDECAR_DUPLICATE: ${command} is already running for this target.`,
+  );
+  const openThenLeaveAndReopen = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "All meetings" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "All meetings" })).not.toBeInTheDocument());
+    fireEvent.click(screen.getByText("Weekly sync"));
+    await screen.findByLabelText("Summary");
+  };
+  const openWeeklySync = async () => {
+    backend.getRecording.mockResolvedValue({ ...recordings[0], summary: "", actionItems: [] });
+    render(<RecordingsView />);
+    fireEvent.click(screen.getByText("Weekly sync"));
+    await screen.findByLabelText("Summary");
+  };
+  const pulledItems = { items: [{ task: "Pulled while away", citations: [] }], grounded: true };
+
+  it("keeps the action items button busy after the meeting is reopened and shows the result", async () => {
+    const extraction = deferred<unknown>();
+    backend.extractActionItemsGrounded.mockReturnValueOnce(extraction.promise);
+    await openWeeklySync();
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate action items" }));
+    await waitFor(() => expect(backend.extractActionItemsGrounded).toHaveBeenCalledTimes(1));
+    await openThenLeaveAndReopen();
+
+    const button = screen.getByRole("button", { name: "Regenerate action items" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveTextContent("Picking lines");
+
+    await act(async () => extraction.resolve(pulledItems));
+    expect((await screen.findAllByText("Pulled while away")).length).toBeGreaterThan(0);
+    expect(button).toBeEnabled();
+    expect(backend.extractActionItemsGrounded).toHaveBeenCalledTimes(1);
+  });
+
+  it("says action items are still being pulled instead of showing the internal duplicate error", async () => {
+    backend.extractActionItemsGrounded.mockRejectedValueOnce(duplicate("extract_action_items_grounded"));
+    await openWeeklySync();
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate action items" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(
+      "Still working on these action items. Open the meeting again in a moment to see them.",
+      "info",
+    ));
+    expect(toast).not.toHaveBeenCalledWith(expect.stringContaining("SIDECAR_DUPLICATE"), expect.anything());
+  });
+
+  it("keeps the draft button busy after the meeting is reopened and shows the draft", async () => {
+    const summary = deferred<unknown>();
+    backend.summarizeRecordingGrounded.mockReturnValueOnce(summary.promise);
+    backend.extractActionItemsGrounded.mockResolvedValueOnce(pulledItems);
+    await openWeeklySync();
+    fireEvent.click(screen.getByRole("button", { name: "Build a draft" }));
+    await waitFor(() => expect(backend.summarizeRecordingGrounded).toHaveBeenCalledTimes(1));
+    await openThenLeaveAndReopen();
+
+    expect(screen.getByRole("button", { name: /Writing/ })).toBeDisabled();
+
+    await act(async () => summary.resolve({ summary: "Drafted while away", citations: [], grounded: true }));
+    const draft = await screen.findByRole("region", { name: "Enhanced meeting notes draft" });
+    expect(draft).toHaveTextContent("Drafted while away");
+    expect(draft).toHaveTextContent("Pulled while away");
+    expect(screen.getByRole("button", { name: "Build it again" })).toBeEnabled();
+    expect(backend.summarizeRecordingGrounded).toHaveBeenCalledTimes(1);
+    expect(backend.extractActionItemsGrounded).toHaveBeenCalledTimes(1);
+  });
+
+  it("says a draft is still being worked on instead of showing the internal duplicate errors", async () => {
+    backend.summarizeRecordingGrounded.mockRejectedValueOnce(duplicate("summarize_recording_grounded"));
+    backend.extractActionItemsGrounded.mockRejectedValueOnce(duplicate("extract_action_items_grounded"));
+    await openWeeklySync();
+    fireEvent.click(screen.getByRole("button", { name: "Build a draft" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(
+      "Still working on this meeting. Build the draft again in a moment.",
+      "info",
+    ));
+    expect(toast).not.toHaveBeenCalledWith(expect.stringContaining("SIDECAR_DUPLICATE"), expect.anything());
+  });
+
+  it("blames a running draft when a regeneration collides with it", async () => {
+    const summary = deferred<unknown>();
+    backend.summarizeRecordingGrounded.mockReturnValueOnce(summary.promise);
+    backend.extractActionItemsGrounded
+      .mockResolvedValueOnce(pulledItems)
+      .mockRejectedValueOnce(duplicate("extract_action_items_grounded"));
+    await openWeeklySync();
+    fireEvent.click(screen.getByRole("button", { name: "Build a draft" }));
+    await waitFor(() => expect(backend.extractActionItemsGrounded).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate action items" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith(
+      "Still working on this meeting's draft. Try again when it finishes.",
+      "info",
+    ));
+    await act(async () => summary.resolve({ summary: "Drafted", citations: [], grounded: true }));
+  });
 });
