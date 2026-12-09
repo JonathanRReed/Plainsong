@@ -84,6 +84,7 @@ export function useDictationRetentionConfirm() {
   };
 
   const close = () => {
+    requestRef.current += 1;
     askingRef.current = false;
     setPending(null);
   };
