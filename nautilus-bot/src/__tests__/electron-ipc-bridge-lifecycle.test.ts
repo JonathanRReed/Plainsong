@@ -429,6 +429,59 @@ describe("IpcBridge shutdown lifecycle", () => {
     await expect(first).resolves.toBeNull();
     bridge.shutdown();
   });
+
+  it("keeps a restore that reports progress alive and cancels one that goes quiet", async () => {
+    const child = fakeChildProcess();
+    const { IpcBridge } = await import("../../electron/ipc-bridge");
+    const spawnProcess = vi.fn(
+      () => child,
+    ) as unknown as typeof import("node:child_process").spawn;
+    const cancelled: unknown[] = [];
+    replyToSidecarRequests(child, (request) => {
+      if (request.method === "$/cancelRequest") {
+        cancelled.push((request as unknown as { params: { id: string } }).params.id);
+      }
+      return null;
+    });
+    const bridge = new IpcBridge("/tmp/plainsong-sidecar", spawnProcess);
+    bridge.start();
+    let settled: "pending" | "resolved" | Error = "pending";
+    const restore = bridge
+      .invokeSidecar("restore_backup_default", { backupId: "backup_x" })
+      .then(
+        () => {
+          settled = "resolved";
+        },
+        (error: Error) => {
+          settled = error;
+        },
+      );
+    const progress = () =>
+      child.stdout.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          method: "event",
+          params: { event: "backup-restore-progress", payload: { bytes: 1 } },
+        })}\n`,
+      );
+
+    // Forty minutes of steady copying, well past the old fixed deadline.
+    for (let minute = 0; minute < 40; minute += 10) {
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(settled).toBe("pending");
+      progress();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(cancelled).toEqual([]);
+
+    // Then the copy stalls: no progress for the whole idle budget.
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    await restore;
+    expect(settled).toBeInstanceOf(Error);
+    expect((settled as unknown as Error).message).toContain("timed out");
+    expect(cancelled).toHaveLength(1);
+    bridge.shutdown();
+  });
 });
 
 describe("IpcBridge crash-loop containment", () => {

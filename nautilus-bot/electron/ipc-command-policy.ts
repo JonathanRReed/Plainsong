@@ -201,6 +201,18 @@ export function getCommandTimeoutMs(command: string): number {
   return DEFAULT_COMMAND_TIMEOUT_MS;
 }
 
+// Commands whose deadline counts from the last progress event the sidecar
+// sent for them instead of from the start. A restore from a slow drive can
+// copy for longer than any fixed budget, and killing it mid-copy only throws
+// the work away; a restore that stops making progress still times out.
+const PROGRESS_EVENT_BY_COMMAND = new Map<string, string>([
+  ["restore_backup_default", "backup-restore-progress"],
+]);
+
+export function getCommandProgressEvent(command: string): string | null {
+  return PROGRESS_EVENT_BY_COMMAND.get(command) ?? null;
+}
+
 function stringArgument(args: unknown, names: string[]): string | null {
   if (!args || typeof args !== "object" || Array.isArray(args)) return null;
   const record = args as Record<string, unknown>;

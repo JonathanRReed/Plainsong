@@ -2,7 +2,11 @@ import { ipcMain, type IpcMainInvokeEvent } from "electron/main";
 import { spawn, ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
-import { getCommandTimeoutMs, getCommandWorkKey } from "./ipc-command-policy";
+import {
+  getCommandProgressEvent,
+  getCommandTimeoutMs,
+  getCommandWorkKey,
+} from "./ipc-command-policy";
 import { diagnosticLogBuffer } from "./diagnostic-log-buffer";
 import { buildSidecarEnv } from "./sidecar-env";
 import { trustedSenderFrameUrl } from "./trusted-sender";
@@ -54,6 +58,7 @@ type PendingRequest = {
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
   timeout: ReturnType<typeof setTimeout>;
+  onTimeout: () => void;
 };
 
 type EventCallback = (eventName: string, payload: unknown) => void;
@@ -785,6 +790,7 @@ export class IpcBridge {
 
     if (msg.method === "event" && msg.params) {
       const { event, payload } = msg.params;
+      this.extendDeadlinesOnProgress(event);
       if (event.startsWith("window:")) {
         this.windowCommandCallback?.(event.replace("window:", ""), payload);
       } else {
@@ -814,6 +820,41 @@ export class IpcBridge {
     this.process.stdin.write(JSON.stringify(request) + "\n");
   }
 
+  private armCommandTimeout(
+    id: string,
+    command: string,
+    reject: (reason: unknown) => void,
+    onTimeout: () => void,
+  ): ReturnType<typeof setTimeout> {
+    return setTimeout(() => {
+      const pending = this.pending.get(id);
+      if (pending) {
+        this.pending.delete(id);
+        try {
+          this.sendToSidecar({
+            jsonrpc: "2.0",
+            id: randomUUID(),
+            method: "$/cancelRequest",
+            params: { id },
+          });
+        } catch {
+          // The timeout still rejects even if the sidecar has already exited.
+        }
+        reject(new Error(`Command timed out after ${getCommandTimeoutMs(command)}ms: ${command}`));
+        onTimeout();
+      }
+    }, getCommandTimeoutMs(command));
+  }
+
+  private extendDeadlinesOnProgress(event: string): void {
+    for (const [id, pending] of this.pending) {
+      if (getCommandProgressEvent(pending.command) === event) {
+        clearTimeout(pending.timeout);
+        pending.timeout = this.armCommandTimeout(id, pending.command, pending.reject, pending.onTimeout);
+      }
+    }
+  }
+
   invokeSidecar(command: string, args?: unknown): Promise<unknown> {
     if (
       this.shuttingDown ||
@@ -832,25 +873,8 @@ export class IpcBridge {
   private requestSidecar(command: string, args: unknown, onTimeout: () => void): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const id = randomUUID();
-      const timeout = setTimeout(() => {
-        const pending = this.pending.get(id);
-        if (pending) {
-          this.pending.delete(id);
-          try {
-            this.sendToSidecar({
-              jsonrpc: "2.0",
-              id: randomUUID(),
-              method: "$/cancelRequest",
-              params: { id },
-            });
-          } catch {
-            // The timeout still rejects even if the sidecar has already exited.
-          }
-          reject(new Error(`Command timed out after ${getCommandTimeoutMs(command)}ms: ${command}`));
-          onTimeout();
-        }
-      }, getCommandTimeoutMs(command));
-      this.pending.set(id, { command, args, resolve, reject, timeout });
+      const timeout = this.armCommandTimeout(id, command, reject, onTimeout);
+      this.pending.set(id, { command, args, resolve, reject, timeout, onTimeout });
       try {
         this.sendToSidecar({ jsonrpc: "2.0", id, method: command, params: args ?? {} });
       } catch (e) {

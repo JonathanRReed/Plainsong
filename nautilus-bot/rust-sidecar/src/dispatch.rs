@@ -291,6 +291,200 @@ async fn publish_dictation_start_error_if_idle<E: crate::sidecar_handle::AppEmit
     }
 }
 
+/// Tells Electron a restore is still moving bytes, so its deadline counts
+/// from the last progress instead of from the start.
+async fn report_restore_progress(
+    handle: &crate::sidecar_handle::SidecarHandle,
+    control: &backup::RestoreControl,
+) -> std::convert::Infallible {
+    let mut reported = 0;
+    let mut ticks = tokio::time::interval(std::time::Duration::from_secs(10));
+    loop {
+        ticks.tick().await;
+        let copied = control.copied_bytes();
+        if copied != reported {
+            reported = copied;
+            handle.emit_event(
+                "backup-restore-progress",
+                serde_json::json!({ "copiedBytes": copied }),
+            );
+        }
+    }
+}
+
+async fn restore_backup_default(
+    state: &Arc<AppState>,
+    handle: &crate::sidecar_handle::SidecarHandle,
+    params: serde_json::Value,
+    control: &backup::RestoreControl,
+) -> Result<serde_json::Value, String> {
+    let operation_lease = state
+        .operation_coordinator
+        .acquire_library_replacement(operation_coordinator::OperationKind::Restore)
+        .await?;
+    let _storage_guard = state.audio_storage_gate.try_lock().map_err(|_| {
+        "Cannot restore while recording encryption or storage cleanup is active.".to_string()
+    })?;
+    if state.audio_capture.lock().await.is_recording() {
+        return Err("Stop the active meeting before restoring a backup.".to_string());
+    }
+    if active_dictation_session_id(state.as_ref()).await.is_some() {
+        return Err("Finish the active dictation before restoring a backup.".to_string());
+    }
+    if state
+        .db
+        .lock()
+        .await
+        .has_open_recording_audio_operations()
+        .map_err(|error| error.to_string())?
+    {
+        return Err(
+            "Finish or retry recording audio encryption before restoring a backup.".to_string(),
+        );
+    }
+    let backup_id: String =
+        serde_json::from_value(params["backupId"].clone()).map_err(|e| e.to_string())?;
+    let data_dir = crate::paths::data_dir()
+        .ok_or("Could not find data directory")?
+        .join("Plainsong");
+    let previous_settings = state.settings_manager.lock().await.settings().clone();
+    let mut database = state.db.lock().await;
+    let previous_publish_config = database.publish_config().map_err(|e| e.to_string())?;
+    let mut restore_attempt = operation_lease.into_restore_attempt()?;
+    let pending = {
+        let bm = state.backup_manager.lock().await;
+        match bm
+            .restore_backup(&backup_id, &data_dir, &mut database, control)
+            .await
+        {
+            Ok(pending) => pending,
+            Err(error) => {
+                if backup::restore_error_requires_recovery(&error) {
+                    state
+                        .operation_coordinator
+                        .quarantine_after_restore_failure(error.to_string());
+                }
+                if backup::restore_error_rolled_back(&error) {
+                    match db::Database::open_at_path(&data_dir.join("plainsong.db"), None) {
+                        Ok(reopened) => {
+                            *database = reopened;
+                        }
+                        Err(reopen_error) => {
+                            state.operation_coordinator.quarantine_after_restore_failure(
+                                format!("Original database could not reopen after restore failure: {reopen_error}"),
+                            );
+                        }
+                    }
+                }
+                restore_attempt.resolve();
+                return Err(error.to_string());
+            }
+        }
+    };
+    let outcome = pending.outcome();
+    let adoption = if outcome.restored_database {
+        match db::Database::open_at_path(&data_dir.join("plainsong.db"), None) {
+            Ok(mut reopened) => {
+                // A backup cannot re-enable publishing or replace the
+                // folder the user most recently approved.
+                let saved = reopened
+                    .save_publish_config(&previous_publish_config)
+                    .map_err(|error| {
+                        format!("Failed to preserve folder publishing settings: {error}")
+                    });
+                *database = reopened;
+                saved
+            }
+            Err(error) => Err(format!("Failed to reopen restored database: {error}")),
+        }
+    } else {
+        Ok(())
+    };
+    drop(database);
+    let acceptance = match adoption {
+        Ok(()) if outcome.restored_settings => {
+            reload_settings_after_restore(state.as_ref(), handle).await
+        }
+        result => result,
+    };
+    // The request was abandoned (deadline or cancel) while the restore was
+    // committing. The caller has already been told it failed, so put the
+    // previous library back instead of leaving a restore nobody accepted.
+    let acceptance = match acceptance {
+        Ok(()) if control.is_cancelled() => Err("Restore cancelled".to_string()),
+        result => result,
+    };
+    if let Err(error) = acceptance {
+        let mut failures = vec![error];
+        let mut recovery_failed = false;
+        let mut database = state.db.lock().await;
+        if outcome.restored_database {
+            if let Err(close_error) = database.close_for_restore() {
+                let message = format!("Cannot close restored database for recovery: {close_error}");
+                state
+                    .operation_coordinator
+                    .quarantine_after_restore_failure(message.clone());
+                restore_attempt.resolve();
+                return Err(message);
+            }
+        }
+        if let Err(recovery_error) = pending.rollback().await {
+            recovery_failed = true;
+            failures.push(format!("File recovery incomplete: {recovery_error}"));
+        }
+        if outcome.restored_database && !recovery_failed {
+            match db::Database::open_at_path(&data_dir.join("plainsong.db"), None) {
+                Ok(reopened) => {
+                    *database = reopened;
+                }
+                Err(recovery_error) => {
+                    recovery_failed = true;
+                    failures.push(format!(
+                        "Original database could not reopen after rollback: {recovery_error}"
+                    ));
+                }
+            }
+        }
+        drop(database);
+        if outcome.restored_settings {
+            *state.settings_manager.lock().await.settings_mut() = previous_settings.clone();
+            if let Err(recovery_error) = apply_restored_settings_to_runtime(
+                state.as_ref(),
+                handle,
+                previous_settings
+                    .transcription
+                    .meeting_custom_prompt
+                    .clone(),
+                previous_settings,
+            )
+            .await
+            {
+                recovery_failed = true;
+                failures.push(format!(
+                    "Runtime settings recovery incomplete: {recovery_error}"
+                ));
+            }
+        }
+        let message = failures.join("; ");
+        if recovery_failed {
+            state
+                .operation_coordinator
+                .quarantine_after_restore_failure(message.clone());
+        }
+        restore_attempt.resolve();
+        return Err(message);
+    }
+    if let Err(error) = pending.accept().await {
+        state
+            .operation_coordinator
+            .quarantine_after_restore_failure(error.to_string());
+        restore_attempt.resolve();
+        return Err(error.to_string());
+    }
+    restore_attempt.resolve();
+    Ok(serde_json::Value::Null)
+}
+
 /// Dispatch a JSON-RPC command by name to the appropriate handler function.
 /// Used by the sidecar binary's stdin loop.
 ///
@@ -5869,165 +6063,16 @@ pub async fn dispatch_command(
             serde_json::to_value(info).map_err(|e| e.to_string())
         }
         "restore_backup_default" => {
-            let operation_lease = state
-                .operation_coordinator
-                .acquire_library_replacement(operation_coordinator::OperationKind::Restore)
-                .await?;
-            let _storage_guard = state.audio_storage_gate.try_lock().map_err(|_| {
-                "Cannot restore while recording encryption or storage cleanup is active."
-                    .to_string()
-            })?;
-            if state.audio_capture.lock().await.is_recording() {
-                return Err("Stop the active meeting before restoring a backup.".to_string());
-            }
-            if active_dictation_session_id(state.as_ref()).await.is_some() {
-                return Err("Finish the active dictation before restoring a backup.".to_string());
-            }
-            if state
-                .db
-                .lock()
-                .await
-                .has_open_recording_audio_operations()
-                .map_err(|error| error.to_string())?
-            {
-                return Err(
-                    "Finish or retry recording audio encryption before restoring a backup."
-                        .to_string(),
-                );
-            }
-            let backup_id: String =
-                serde_json::from_value(params["backupId"].clone()).map_err(|e| e.to_string())?;
-            let data_dir = crate::paths::data_dir()
-                .ok_or("Could not find data directory")?
-                .join("Plainsong");
-            let previous_settings = state.settings_manager.lock().await.settings().clone();
-            let mut database = state.db.lock().await;
-            let previous_publish_config = database.publish_config().map_err(|e| e.to_string())?;
-            let mut restore_attempt = operation_lease.into_restore_attempt()?;
-            let pending = {
-                let bm = state.backup_manager.lock().await;
-                match bm
-                    .restore_backup(&backup_id, &data_dir, &mut database)
-                    .await
-                {
-                    Ok(pending) => pending,
-                    Err(error) => {
-                        if backup::restore_error_requires_recovery(&error) {
-                            state
-                                .operation_coordinator
-                                .quarantine_after_restore_failure(error.to_string());
-                        }
-                        if backup::restore_error_rolled_back(&error) {
-                            match db::Database::open_at_path(&data_dir.join("plainsong.db"), None) {
-                                Ok(reopened) => {
-                                    *database = reopened;
-                                }
-                                Err(reopen_error) => {
-                                    state.operation_coordinator.quarantine_after_restore_failure(
-                                        format!("Original database could not reopen after restore failure: {reopen_error}"),
-                                    );
-                                }
-                            }
-                        }
-                        restore_attempt.resolve();
-                        return Err(error.to_string());
-                    }
+            let control = backup::RestoreControl::default();
+            let state = Arc::clone(state);
+            let handle = handle.clone();
+            backup::run_restore_detached(control.clone(), async move {
+                tokio::select! {
+                    result = restore_backup_default(&state, &handle, params, &control) => result,
+                    never = report_restore_progress(&handle, &control) => match never {},
                 }
-            };
-            let outcome = pending.outcome();
-            let adoption = if outcome.restored_database {
-                match db::Database::open_at_path(&data_dir.join("plainsong.db"), None) {
-                    Ok(mut reopened) => {
-                        // A backup cannot re-enable publishing or replace the
-                        // folder the user most recently approved.
-                        let saved = reopened
-                            .save_publish_config(&previous_publish_config)
-                            .map_err(|error| {
-                                format!("Failed to preserve folder publishing settings: {error}")
-                            });
-                        *database = reopened;
-                        saved
-                    }
-                    Err(error) => Err(format!("Failed to reopen restored database: {error}")),
-                }
-            } else {
-                Ok(())
-            };
-            drop(database);
-            let acceptance = match adoption {
-                Ok(()) if outcome.restored_settings => {
-                    reload_settings_after_restore(state.as_ref(), handle).await
-                }
-                result => result,
-            };
-            if let Err(error) = acceptance {
-                let mut failures = vec![error];
-                let mut recovery_failed = false;
-                let mut database = state.db.lock().await;
-                if outcome.restored_database {
-                    if let Err(close_error) = database.close_for_restore() {
-                        let message =
-                            format!("Cannot close restored database for recovery: {close_error}");
-                        state
-                            .operation_coordinator
-                            .quarantine_after_restore_failure(message.clone());
-                        restore_attempt.resolve();
-                        return Err(message);
-                    }
-                }
-                if let Err(recovery_error) = pending.rollback().await {
-                    recovery_failed = true;
-                    failures.push(format!("File recovery incomplete: {recovery_error}"));
-                }
-                if outcome.restored_database && !recovery_failed {
-                    match db::Database::open_at_path(&data_dir.join("plainsong.db"), None) {
-                        Ok(reopened) => {
-                            *database = reopened;
-                        }
-                        Err(recovery_error) => {
-                            recovery_failed = true;
-                            failures.push(format!("Original database could not reopen after rollback: {recovery_error}"));
-                        }
-                    }
-                }
-                drop(database);
-                if outcome.restored_settings {
-                    *state.settings_manager.lock().await.settings_mut() = previous_settings.clone();
-                    if let Err(recovery_error) = apply_restored_settings_to_runtime(
-                        state.as_ref(),
-                        handle,
-                        previous_settings
-                            .transcription
-                            .meeting_custom_prompt
-                            .clone(),
-                        previous_settings,
-                    )
-                    .await
-                    {
-                        recovery_failed = true;
-                        failures.push(format!(
-                            "Runtime settings recovery incomplete: {recovery_error}"
-                        ));
-                    }
-                }
-                let message = failures.join("; ");
-                if recovery_failed {
-                    state
-                        .operation_coordinator
-                        .quarantine_after_restore_failure(message.clone());
-                }
-                restore_attempt.resolve();
-                return Err(message);
-            }
-            if let Err(error) = pending.accept().await {
-                state
-                    .operation_coordinator
-                    .quarantine_after_restore_failure(error.to_string());
-                restore_attempt.resolve();
-                return Err(error.to_string());
-            }
-            restore_attempt.resolve();
-            Ok(serde_json::Value::Null)
+            })
+            .await
         }
         "verify_backup_cloud_connection" => {
             let bm = state.backup_manager.lock().await;
