@@ -115,10 +115,13 @@ describe("clean-account first-run exclusion", () => {
 });
 
 
-describe("scoped exclusions in the pre-audit CLI", () => {
-  it("reports scoped proofs separately and keeps candidate binding and other parts mandatory", () => {
+describe("scope decisions in the pre-audit CLI", () => {
+  it("does not carry the beta.7 decisions over to a later candidate", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "plainsong-scoped-audit-"));
     try {
+      const version: string = JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "../../package.json"), "utf8")).version;
+      expect(version).not.toBe("0.9.0-beta.7");
+      expect(releaseScopeDecisions(version)).toEqual([]);
       const candidatePath = path.join(root, "candidate");
       const qa = path.join(root, "qa");
       const appPath = path.join(candidatePath, "mac-arm64/Plainsong.app");
@@ -130,9 +133,9 @@ describe("scoped exclusions in the pre-audit CLI", () => {
         fs.writeFileSync(path.join(appPath, file), "synthetic fixture");
       }
       fs.writeFileSync(path.join(appPath, "Contents/Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
-        <plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>0.9.0-beta.7</string></dict></plist>`);
-      for (const name of ["Plainsong-0.9.0-beta.7-arm64.dmg", "Plainsong-0.9.0-beta.7-arm64-mac.zip",
-        "Plainsong-0.9.0-beta.7-arm64-mac.zip.blockmap", "beta-mac.yml"]) fs.writeFileSync(path.join(candidatePath, name), "fixture");
+        <plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>`);
+      for (const name of [`Plainsong-${version}-arm64.dmg`, `Plainsong-${version}-arm64-mac.zip`,
+        `Plainsong-${version}-arm64-mac.zip.blockmap`, "beta-mac.yml"]) fs.writeFileSync(path.join(candidatePath, name), "fixture");
       fs.mkdirSync(qa);
       const candidateIdentity = collectReleaseCandidateIdentity({ candidatePath, appPath });
       expect(candidateIdentity.complete).toBe(true);
@@ -141,50 +144,22 @@ describe("scoped exclusions in the pre-audit CLI", () => {
         "app-matrix-preflight.json": hostReceipt(),
         "clean-install.json": installReceipt(),
       };
-      function writeReceipt(name: string, receipt: object) {
+      for (const [name, receipt] of Object.entries(fixtures)) {
         fs.writeFileSync(path.join(qa, name), JSON.stringify({ candidateIdentity, candidateAppUnchanged: true, ...receipt }));
       }
-      for (const [name, receipt] of Object.entries(fixtures)) writeReceipt(name, receipt);
-      function runAudit() {
-        const result = spawnSync("bun", [path.resolve(import.meta.dirname, "../../scripts/capture-packaged-macos-release-audit.ts"),
-          "--phase", "pre", "--candidate", candidatePath, "--qa-dir", qa], { encoding: "utf8", timeout: 10_000 });
-        expect(result.status, result.stderr).toBe(1);
-        return JSON.parse(fs.readFileSync(path.join(qa, "release-pre-audit.json"), "utf8"));
+      const result = spawnSync("bun", [path.resolve(import.meta.dirname, "../../scripts/capture-packaged-macos-release-audit.ts"),
+        "--phase", "pre", "--candidate", candidatePath, "--qa-dir", qa], { encoding: "utf8", timeout: 10_000 });
+      expect(result.status, result.stderr).toBe(1);
+      const report = JSON.parse(fs.readFileSync(path.join(qa, "release-pre-audit.json"), "utf8"));
+      expect(report.summary["proved with scoped exclusion"] ?? 0).toBe(0);
+      expect(report.summary["excluded by decision"] ?? 0).toBe(0);
+      for (const id of ["memory-footprint", "host-matrix", "clean-install"]) {
+        const row = report.requirements.find((entry: { id: string }) => entry.id === id);
+        expect(row).toMatchObject({ status: "contradicted" });
+        expect(row).not.toHaveProperty("scopeDecision");
       }
-      const report = runAudit();
-      expect(report.summary["proved with scoped exclusion"]).toBe(3);
-      expect(report.summary["excluded by decision"]).toBe(1);
-      expect(report.summary.proved).toBe(3);
-      const markdown = fs.readFileSync(path.join(qa, "release-pre-audit.md"), "utf8");
-      for (const decision of releaseScopeDecisions("0.9.0-beta.7").filter((row) => row.scope)) {
-        expect(report.requirements.find((row: { id: string }) => row.id === decision.requirement))
-          .toMatchObject({ status: "proved with scoped exclusion", scopeDecision: decision });
-        expect(markdown).toContain(JSON.stringify(decision.scope));
-        expect(markdown).toContain(decision.decision);
-      }
-      const cases = [
-        { id: "memory-footprint", name: "footprint-8gb.json", receipt: fixtures["footprint-8gb.json"],
-          failed: { ...footprintReceipt(), measurementErrors: ["Search helper job did not complete"] } },
-        { id: "host-matrix", name: "app-matrix-preflight.json", receipt: fixtures["app-matrix-preflight.json"],
-          failed: { ...hostReceipt(), rows: hostReceipt().rows.map((row) => row.app === "Slack" ? { ...row, launchReady: false } : row) } },
-        { id: "clean-install", name: "clean-install.json", receipt: fixtures["clean-install.json"],
-          failed: { ...installReceipt(), observations: installReceipt().observations.map((row) =>
-            row.id === "quarantined-dmg-gatekeeper" ? { ...row, status: "fail" } : row) } },
-      ];
-      for (const testCase of cases) {
-        const bindingReceipts = testCase.id === "memory-footprint" ? [
-          { ...testCase.receipt, candidateAppUnchanged: false },
-          { ...testCase.receipt, candidateIdentity: { appBundle: { sha256: "stale" }, releaseSha256: "stale" } },
-        ] : [];
-        for (const receipt of [testCase.failed, ...bindingReceipts]) {
-          writeReceipt(testCase.name, receipt);
-          const failed = runAudit();
-          expect(failed.requirements.find((row: { id: string }) => row.id === testCase.id))
-            .toMatchObject({ status: "contradicted", scopeDecision: { requirement: testCase.id } });
-          expect(failed.summary["proved with scoped exclusion"]).toBe(2);
-        }
-        writeReceipt(testCase.name, testCase.receipt);
-      }
+      expect(report.requirements.find((entry: { id: string }) => entry.id === "signed-updater").status)
+        .not.toBe("excluded by decision");
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

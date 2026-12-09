@@ -407,6 +407,38 @@ describe("SettingsView performance behavior", () => {
     expect(patchStore?.transcription.dictationNearbySpelling).toBe(false);
   });
 
+  it("sends saved words to cloud speech until the user turns it off", async () => {
+    const backend = await import("@/lib/backend");
+    render(<ToastProvider><SettingsView /></ToastProvider>);
+    await screen.findByText("How Plainsong listens, writes, and what it keeps.");
+    openSection("Dictation");
+    const control = await screen.findByRole("switch", {
+      name: "Send saved words to cloud speech services",
+    });
+    expect(control).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(control);
+    await waitFor(() => expect(backend.patchSettings).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(backend.patchSettings).mock.calls[0][0].operations).toEqual([
+      { op: "set", path: ["transcription", "dictationSendSavedWordsToCloud"], value: false },
+    ]);
+    await waitFor(() => expect(control).toHaveAttribute("aria-checked", "false"));
+    expect(patchStore?.transcription.dictationSendSavedWordsToCloud).toBe(false);
+  });
+
+  it("shows saved words held back from cloud speech when the setting is off", async () => {
+    vi.mocked((await import("@/lib/backend")).getSettings).mockResolvedValueOnce({
+      ...baseSettings,
+      transcription: { ...baseSettings.transcription, dictationSendSavedWordsToCloud: false },
+    } as unknown as Settings);
+    render(<ToastProvider><SettingsView /></ToastProvider>);
+    await screen.findByText("How Plainsong listens, writes, and what it keeps.");
+    openSection("Dictation");
+    const control = await screen.findByRole("switch", {
+      name: "Send saved words to cloud speech services",
+    });
+    expect(control).toHaveAttribute("aria-checked", "false");
+  });
+
   it("moves between sections with the arrow keys and names the open one", async () => {
     render(<ToastProvider><SettingsView /></ToastProvider>);
 

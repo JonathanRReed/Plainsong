@@ -328,6 +328,11 @@ export interface TranscriptionSettings {
   dictationContactNames?: boolean;
   /** Off by default. Calendar names supply local, memory-only spelling hints. */
   dictationCalendarNames?: boolean;
+  /**
+   * Absent means on. Dictation sent to a cloud speech service carries saved
+   * words to help it spell. Mirrors `dictation_send_saved_words_to_cloud`.
+   */
+  dictationSendSavedWordsToCloud?: boolean;
   dictationRoutePreference?: "local" | "cloud";
   dictationRouteOverrideEnabled?: boolean;
   dictationKeepWarm?: "off" | "on";

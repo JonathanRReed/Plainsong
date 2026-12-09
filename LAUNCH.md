@@ -1,8 +1,32 @@
 # Plainsong limited beta launch checklist
 
-Source target: `0.9.0-beta.7`
+Source target: `0.9.0-beta.8`
 
-Last reconciled: October 30, 2026
+Last reconciled: December 9, 2026
+
+## Beta.8 release decision
+
+Beta.8 carries the December 8 quality pass (PR #252) and a switch for sending
+saved words to cloud speech services. Its changes are listed in the
+[changelog](nautilus-bot/CHANGELOG.md).
+
+The five recorded beta.7 scope decisions apply to beta.7 only. The audit
+returns none of them for a beta.8 candidate, so a beta.8 pre-audit cannot
+report `PASS` without every requirement proved on the delivered bytes.
+
+On December 9, 2026 Jonathan was told that beta.8 could not pass the release
+audit that day. The named gaps were the three-hour meeting soak, the virtual
+audio fixtures, live dictation into Notes, Slack and Messages, and an update
+from an installed beta.7. Asked how beta.8 should go out, he answered: "ignore
+that req its fine". Beta.8 is therefore published on his decision without a
+passing pre-audit. This is not a scope decision in
+[release-scope-exceptions.json](nautilus-bot/release-scope-exceptions.json),
+and it does not turn an unrun check into a proved one.
+
+Signing, notarization, stapling, Gatekeeper, update metadata, licenses, size
+and source gates still have to pass on the delivered bytes. The pre-audit is
+still run and its result recorded as it stands. Everything below this section
+describes beta.7 or earlier candidates.
 
 ## Beta.7 evidence boundary
 

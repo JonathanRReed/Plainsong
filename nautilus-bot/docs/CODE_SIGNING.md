@@ -8,12 +8,12 @@ sidecar, native macOS shortcut helper, and Apple Speech helper.
 
 ## Current release target
 
-The app [package version](../package.json) targets `0.9.0-beta.7`. It remains
+The app [package version](../package.json) targets `0.9.0-beta.8`. It remains
 unreleased. Its expected outputs are:
 
-- `release/Plainsong-0.9.0-beta.7-arm64.dmg`
-- `release/Plainsong-0.9.0-beta.7-arm64-mac.zip`
-- `release/Plainsong-0.9.0-beta.7-arm64-mac.zip.blockmap`
+- `release/Plainsong-0.9.0-beta.8-arm64.dmg`
+- `release/Plainsong-0.9.0-beta.8-arm64-mac.zip`
+- `release/Plainsong-0.9.0-beta.8-arm64-mac.zip.blockmap`
 - `release/beta-mac.yml`
 - `release/mac-arm64/Plainsong.app`
 
@@ -22,7 +22,7 @@ Preserve accepted bytes. Historical signatures, notarization tickets,
 Gatekeeper results and hashes do not prove another candidate.
 
 Exact hashes, Apple submission identifiers, and QA receipts belong under
-`artifacts/qa/macos/`, not in this source guide. The current beta 7 candidate has not
+`artifacts/qa/macos/`, not in this source guide. The current beta 8 candidate has not
 been published. Keep the app-specific password only in the login Keychain,
 never in source, logs, shell history, or release artifacts.
 

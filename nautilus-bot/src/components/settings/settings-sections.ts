@@ -121,6 +121,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "nearby-spelling", section: "dictation", label: "Spell names from nearby text", keywords: "names identifiers screen context spelling accessibility" },
   { id: "calendar-names", section: "dictation", label: "Spell names from calendar", keywords: "names attendees organizer spelling calendar contacts", conditional: true },
   { id: "contact-names", section: "dictation", label: "Spell names from Contacts", keywords: "names people address book spelling", conditional: true },
+  { id: "cloud-saved-words", section: "dictation", label: "Send saved words to cloud speech services", keywords: "vocabulary dictionary snippets privacy prompt keyterms cloud speech" },
   { id: "match-surrounding", section: "dictation", label: "Match surrounding text", keywords: "spacing lowercase capitalisation names context" },
   { id: "translate", section: "dictation", label: "Translate to English", keywords: "translation language" },
   { id: "copy-to-clipboard", section: "dictation", label: "Also copy to the clipboard", keywords: "paste clipboard copy" },
