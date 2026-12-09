@@ -396,6 +396,9 @@ const MODE_CYCLE_NOTICE_MS = 1200;
 // A muted or wrong microphone reads as near zero. Both need hardware tuning.
 const SILENT_INPUT_LEVEL = 0.01;
 const SILENT_INPUT_NOTICE_MS = 3000;
+// A result that arrives under a resting pointer is held, but not for good: the
+// user may have clicked Stop there and gone back to typing.
+const PILL_RESTING_HOLD_MS = 30_000;
 
 function resolveHudState(phase: DictationPhase): HudState {
   switch (phase) {
@@ -595,6 +598,10 @@ export function DictationPopup() {
   // The pointer over a finished pill holds it; the sidecar owns the timer.
   const pillPointerInsideRef = useRef(false);
   const pillHoverHeldSessionRef = useRef<number | null>(null);
+  const pillPointerAtRef = useRef<string | null>(null);
+  const pillMovedOverResultRef = useRef(false);
+  const pillRestingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pillRestingExpiredRef = useRef(false);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
   const [isCopyingResult, setIsCopyingResult] = useState(false);
   const finalTextRef = useRef<string | null>(null);
@@ -1589,7 +1596,15 @@ export function DictationPopup() {
     }
   }, []);
 
+  const clearPillRestingHold = () => {
+    if (pillRestingTimerRef.current) clearTimeout(pillRestingTimerRef.current);
+    pillRestingTimerRef.current = null;
+    pillRestingExpiredRef.current = false;
+  };
+
   const handleShowDetails = async () => {
+    // Asking for the review is deliberate, so it is not capped.
+    clearPillRestingHold();
     const sessionId = currentReviewSessionIdRef.current;
     if (
       reviewHoldPendingRef.current ||
@@ -1654,17 +1669,22 @@ export function DictationPopup() {
     }
   };
 
+  const releasePillHold = async () => {
+    const held = pillHoverHeldSessionRef.current;
+    if (held !== null) {
+      pillHoverHeldSessionRef.current = null;
+      await invoke("release_dictation_overlay_review", { sessionId: held }).catch(() => {
+        // The result is already gone or replaced; nothing is held.
+      });
+    }
+  };
+
   const handlePillPointer = async (inside: boolean) => {
     pillPointerInsideRef.current = inside;
     const sessionId = currentReviewSessionIdRef.current;
     if (!inside) {
-      const held = pillHoverHeldSessionRef.current;
-      if (held !== null) {
-        pillHoverHeldSessionRef.current = null;
-        await invoke("release_dictation_overlay_review", { sessionId: held }).catch(() => {
-          // The result is already gone or replaced; nothing is held.
-        });
-      }
+      clearPillRestingHold();
+      await releasePillHold();
       return;
     }
     if (
@@ -1685,15 +1705,37 @@ export function DictationPopup() {
       pillHoverHeldSessionRef.current = sessionId;
       if (!pillPointerInsideRef.current) {
         await handlePillPointer(false);
+      } else if (!pillMovedOverResultRef.current) {
+        clearPillRestingHold();
+        pillRestingTimerRef.current = setTimeout(() => {
+          pillRestingTimerRef.current = null;
+          pillRestingExpiredRef.current = true;
+          void releasePillHold();
+        }, PILL_RESTING_HOLD_MS);
       }
     } catch {
       // Not held: the sidecar's own countdown still closes the pill.
     }
   };
 
+  // Screen coordinates, so a window that resizes under a still pointer does
+  // not read as movement.
+  const handlePillMove = (event: { screenX: number; screenY: number }) => {
+    const at = `${event.screenX},${event.screenY}`;
+    if (pillPointerAtRef.current === at) return;
+    pillPointerAtRef.current = at;
+    if (currentPhaseRef.current !== "done" && currentPhaseRef.current !== "error") return;
+    pillMovedOverResultRef.current = true;
+    const expired = pillRestingExpiredRef.current;
+    clearPillRestingHold();
+    if (expired) void handlePillPointer(true);
+  };
+
   // A pointer already resting on the pill sends no second "enter" when the
   // result arrives, so take the hold then.
   useEffect(() => {
+    pillMovedOverResultRef.current = false;
+    clearPillRestingHold();
     if (phase === "idle") {
       pillPointerInsideRef.current = false;
       pillHoverHeldSessionRef.current = null;
@@ -2190,6 +2232,7 @@ export function DictationPopup() {
           data-dock={pillDock}
           onMouseEnter={() => void handlePillPointer(true)}
           onMouseLeave={() => void handlePillPointer(false)}
+          onMouseMove={handlePillMove}
           onDoubleClick={() =>
             void (phase === "done" || phase === "error"
               ? handleShowDetails()

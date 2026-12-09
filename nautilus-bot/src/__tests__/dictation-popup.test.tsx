@@ -2757,6 +2757,81 @@ describe("DictationPopup", () => {
       });
     });
 
+    describe("a hold that began without pointer movement", () => {
+      const card = () => document.querySelector("[data-hud-card]") as HTMLElement;
+      const holdCalls = () => popupMocks.invoke.mock.calls
+        .map(([command]) => command)
+        .filter((command) => command.endsWith("_dictation_overlay_review"))
+        .map((command) => command.split("_")[0]);
+      const move = (screenX: number) => act(async () => {
+        fireEvent.mouseMove(card(), { screenX, screenY: 700 });
+      });
+      const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      // The pointer clicked Stop on the pill and stayed there.
+      const restingUnderResult = async (done: Record<string, unknown> = {}) => {
+        // jsdom has no layout; the click-through listener asks what is under the pointer.
+        document.elementFromPoint = () => card();
+        onTestFinished(() => { delete (document as Partial<Document>).elementFromPoint; });
+        asMinimalPill((command) =>
+          command === "release_dictation_overlay_review" ? { released: true } : undefined);
+        await act(async () => { render(<DictationPopup />); });
+        await screen.findByTestId("dictation-hud-status");
+        vi.useFakeTimers();
+        onTestFinished(() => { vi.useRealTimers(); });
+        await send({ phase: "preparing", sessionId: 91 });
+        await act(async () => { fireEvent.mouseEnter(card()); });
+        await move(400);
+        await send({ phase: "transcribing", sessionId: 91 });
+        await send({
+          phase: "done", sessionId: 91, outcome: "error", actions: ["paste", "copy"],
+          preview: "Ship it.", ...done,
+        });
+        expect(holdCalls()).toEqual(["hold"]);
+      };
+
+      it.each([
+        ["a finished result", {}],
+        ["Discarded with Undo", { outcome: "discarded", actions: ["undo"], preview: "", holdMs: 5000 }],
+      ])("releases %s after 30 seconds", async (_case, done) => {
+        await restingUnderResult(done);
+        await wait(29_000);
+        expect(holdCalls()).toEqual(["hold"]);
+        await wait(1_000);
+        expect(holdCalls()).toEqual(["hold", "release"]);
+        expect(popupMocks.invoke).toHaveBeenCalledWith("release_dictation_overlay_review", { sessionId: 91 });
+      });
+
+      it("is not capped once the pointer moves over the pill", async () => {
+        await restingUnderResult();
+        await move(402);
+        await wait(120_000);
+        expect(holdCalls()).toEqual(["hold"]);
+      });
+
+      it("does not count an event that left the pointer where it was", async () => {
+        await restingUnderResult();
+        await move(400);
+        await wait(30_000);
+        expect(holdCalls()).toEqual(["hold", "release"]);
+      });
+
+      it("holds again when the pointer moves after the release", async () => {
+        await restingUnderResult();
+        await wait(30_000);
+        await move(405);
+        await move(407);
+        await wait(120_000);
+        expect(holdCalls()).toEqual(["hold", "release", "hold"]);
+      });
+
+      it("leaves an opened Details review held", async () => {
+        await restingUnderResult();
+        await act(async () => { fireEvent.doubleClick(card()); });
+        await wait(120_000);
+        expect(holdCalls()).not.toContain("release");
+      });
+    });
+
     describe("discard with undo", () => {
       const discarded = async (sessionId = 81) => {
         await send({ phase: "preparing", sessionId });
