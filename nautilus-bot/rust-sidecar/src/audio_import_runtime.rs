@@ -346,6 +346,82 @@ pub(crate) fn persist_audio_import(
     Ok(())
 }
 
+/// `persist_audio_import`, cleaned up when it fails. The meeting row is saved
+/// before its audio is marked ready, so a failure between the two keeps the
+/// audio and leaves a meeting that can be retried.
+pub(crate) fn save_audio_import(
+    db: &mut db::Database,
+    prepared: &PreparedAudioImport,
+    recording: &models::Recording,
+) -> Result<(), String> {
+    let Err(error) = persist_audio_import(db, prepared, recording) else {
+        return Ok(());
+    };
+    if matches!(db.get_recording(&recording.id), Ok(None)) {
+        let _ = std::fs::remove_file(&prepared.plan.primary_path);
+        return Err(format!(
+            "Plainsong could not save the imported meeting: {error}"
+        ));
+    }
+    // The same repair startup runs on an interrupted meeting.
+    let repaired = db
+        .load_recording_audio_bundle(&recording.id)
+        .and_then(|bundle| {
+            db.repair_audio_asset_lifecycles(
+                &recording.id,
+                &revalidated_recording_audio_updates(&bundle),
+                Some("error"),
+            )
+        });
+    if let Err(repair_error) = repaired {
+        tracing::warn!("Could not repair a half-saved audio import: {repair_error}");
+        let _ = db.update_recording_status(&recording.id, "error");
+    }
+    Err(format!(
+        "The audio was imported, but Plainsong could not finish saving it. Open the meeting and retry transcription: {error}"
+    ))
+}
+
+/// A saved import whose transcription has not started. Dropped by an error or a
+/// cancelled request, it marks the meeting "error", which can be retried,
+/// instead of leaving it "processing" with nothing running.
+pub(crate) struct UnstartedImport(Option<AbandonedImport>);
+
+type AbandonedImport = (Arc<Mutex<db::Database>>, String, Box<dyn FnOnce() + Send>);
+
+impl UnstartedImport {
+    pub(crate) fn new(
+        db: Arc<Mutex<db::Database>>,
+        recording_id: String,
+        on_abandoned: impl FnOnce() + Send + 'static,
+    ) -> Self {
+        Self(Some((db, recording_id, Box::new(on_abandoned))))
+    }
+
+    /// The transcription task or an error path now owns the meeting's status.
+    pub(crate) fn settled(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for UnstartedImport {
+    fn drop(&mut self) {
+        let Some((db, recording_id, on_abandoned)) = self.0.take() else {
+            return;
+        };
+        tokio::spawn(async move {
+            if let Err(error) = db
+                .lock()
+                .await
+                .update_recording_status(&recording_id, "error")
+            {
+                tracing::warn!("Could not mark an abandoned audio import: {error}");
+            }
+            on_abandoned();
+        });
+    }
+}
+
 /// The imported file's format for the audit log: its extension, lowercased,
 /// and only when it looks like one. Never the name itself.
 fn audit_source_format(source_file_name: &str) -> Option<String> {
@@ -398,16 +474,35 @@ pub(crate) async fn import_audio_file_impl(
     let recording = imported_recording_row(&prepared, &project_id, chrono::Utc::now());
     {
         let mut db = state.db.lock().await;
-        if let Err(error) = persist_audio_import(&mut db, &prepared, &recording) {
+        if let Err(error) = save_audio_import(&mut db, &prepared, &recording) {
+            let kept = matches!(db.get_recording(&recording.id), Ok(Some(_)));
             drop(db);
-            let _ = std::fs::remove_file(&prepared.plan.primary_path);
-            return Err(format!(
-                "Plainsong could not save the imported meeting: {error}"
-            ));
+            if kept {
+                emit_meeting_lifecycle_phase(
+                    state.as_ref(),
+                    handle,
+                    "error",
+                    &recording.id,
+                    Some(&error),
+                );
+            }
+            return Err(error);
         }
     }
 
     let recording_id = recording.id.clone();
+    let unstarted = {
+        let (state, handle, id) = (Arc::clone(state), handle.clone(), recording_id.clone());
+        UnstartedImport::new(Arc::clone(&state.db), recording_id.clone(), move || {
+            emit_meeting_lifecycle_phase(
+                state.as_ref(),
+                &handle,
+                "error",
+                &id,
+                Some("The audio was imported, but the import was interrupted before transcription. Open the meeting and retry it."),
+            );
+        })
+    };
 
     // Same order the stop path uses: the audio is encrypted into the vault
     // before the pipeline is allowed to read it. An imported file lands in the
@@ -419,6 +514,7 @@ pub(crate) async fn import_audio_file_impl(
         let mut db = state.db.lock().await;
         let _ = db.update_recording_status(&recording_id, "error");
         drop(db);
+        unstarted.settled();
         let message = format!(
             "The audio was imported, but vault encryption must be retried before it can be transcribed: {error}"
         );
@@ -466,6 +562,7 @@ pub(crate) async fn import_audio_file_impl(
         recording_id.clone(),
         audio_postprocessing_guard,
     ));
+    unstarted.settled();
 
     Ok(serde_json::json!({
         "recordingId": recording_id,
@@ -757,6 +854,95 @@ mod audio_import_tests {
             .expect("switch");
         assert_eq!(db.count_encrypted_recordings().expect("counts"), (1, 1));
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn saved_import(label: &str) -> (PathBuf, PreparedAudioImport, models::Recording) {
+        let root = scratch_dir(label);
+        let source = root.join("call.wav");
+        write_stereo_fixture(&source, 1);
+        let prepared = prepare_audio_import(&source, &root.join("recordings")).expect("import");
+        let recording = imported_recording_row(&prepared, "inbox", chrono::Utc::now());
+        (root, prepared, recording)
+    }
+
+    #[test]
+    fn a_save_that_fails_after_the_row_keeps_the_audio_and_can_be_retried() {
+        let (root, mut prepared, recording) = saved_import("half-saved");
+        let mut db = db::Database::new_in_memory_for_test().expect("in-memory db");
+        // Too large for SQLite, so marking the audio ready fails after the row exists.
+        prepared.validated.plaintext_bytes = u64::MAX;
+
+        save_audio_import(&mut db, &prepared, &recording).unwrap_err();
+
+        let stored = db.get_recording(&recording.id).unwrap().expect("row");
+        assert_eq!(stored.status, "error");
+        assert!(
+            prepared.plan.primary_path.is_file(),
+            "the audio must be kept"
+        );
+        let bundle = db.load_recording_audio_bundle(&recording.id).unwrap();
+        assert_eq!(
+            bundle.primary.map(|asset| asset.lifecycle),
+            Some(recording_audio::RecordingAudioLifecycle::Ready),
+            "retry needs ready audio"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_import_is_marked_error_instead_of_processing_forever() {
+        let (root, prepared, recording) = saved_import("cancelled");
+        let mut db = db::Database::new_in_memory_for_test().expect("in-memory db");
+        save_audio_import(&mut db, &prepared, &recording).unwrap();
+        let db = Arc::new(Mutex::new(db));
+        let (armed_tx, armed_rx) = tokio::sync::oneshot::channel();
+        let (abandoned_tx, abandoned_rx) = tokio::sync::oneshot::channel();
+        let request = {
+            let (db, id) = (Arc::clone(&db), recording.id.clone());
+            tokio::spawn(async move {
+                let _unstarted = UnstartedImport::new(db, id, move || {
+                    let _ = abandoned_tx.send(());
+                });
+                armed_tx.send(()).unwrap();
+                std::future::pending::<()>().await;
+            })
+        };
+        armed_rx.await.unwrap();
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), abandoned_rx).await;
+
+        let stored = db
+            .lock()
+            .await
+            .get_recording(&recording.id)
+            .unwrap()
+            .expect("row");
+        assert_eq!(stored.status, "error");
+        assert!(prepared.plan.primary_path.is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn an_import_whose_transcription_started_stays_processing() {
+        let (root, prepared, recording) = saved_import("started");
+        let mut db = db::Database::new_in_memory_for_test().expect("in-memory db");
+        save_audio_import(&mut db, &prepared, &recording).unwrap();
+        let db = Arc::new(Mutex::new(db));
+        UnstartedImport::new(Arc::clone(&db), recording.id.clone(), || {
+            panic!("a started import is not abandoned")
+        })
+        .settled();
+        tokio::task::yield_now().await;
+
+        let stored = db
+            .lock()
+            .await
+            .get_recording(&recording.id)
+            .unwrap()
+            .expect("row");
+        assert_eq!(stored.status, "processing");
         let _ = std::fs::remove_dir_all(&root);
     }
 
