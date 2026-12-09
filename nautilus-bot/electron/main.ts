@@ -150,6 +150,7 @@ import {
 import {
   allowUpdaterDowngrade,
   effectiveUpdaterChannel,
+  pinnedUpdaterChannel,
   isMonotonicUpdateCandidate,
   macosUpdateRelauncherArgs,
   resolveUpdaterChannel,
@@ -2324,7 +2325,10 @@ async function handleLocalCommand(
       await installUpdateInElectron();
       return { handled: true, result: null };
     case "get_update_status":
-      return { handled: true, result: updateStatus };
+      return {
+        handled: true,
+        result: { ...updateStatus, pinnedChannel: pinnedUpdaterChannel(app.getVersion()) },
+      };
     case "get_dictation_shortcut_capability_status":
       return {
         handled: true,

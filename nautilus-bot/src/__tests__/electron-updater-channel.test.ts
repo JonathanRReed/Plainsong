@@ -9,6 +9,7 @@ import {
   allowUpdaterDowngrade,
   compareUpdaterVersions,
   effectiveUpdaterChannel,
+  pinnedUpdaterChannel,
   explicitUpdaterInstallStrategy,
   isMonotonicUpdateCandidate,
   macosShipItStateTargetsExpectedUpdate,
@@ -33,6 +34,14 @@ describe("resolveUpdaterChannel", () => {
     expect(effectiveUpdaterChannel("stable", "0.9.0-beta.1")).toBe("beta");
     expect(effectiveUpdaterChannel("beta", "0.9.0-beta.1")).toBe("beta");
     expect(effectiveUpdaterChannel("stable", "0.9.0")).toBe("stable");
+  });
+
+  it("reports the pin so Settings can show the channel in effect", () => {
+    expect(pinnedUpdaterChannel("0.9.0-beta.1")).toBe("beta");
+    expect(pinnedUpdaterChannel("0.9.0")).toBeNull();
+    const source = readFileSync(resolve(process.cwd(), "electron/main.ts"), "utf8");
+    const status = source.slice(source.indexOf('case "get_update_status":'));
+    expect(status.slice(0, 200)).toContain("pinnedUpdaterChannel(app.getVersion())");
   });
 });
 

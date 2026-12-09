@@ -4,6 +4,7 @@ import { Switch } from "@/components/ui/switch";
 import { AlertTriangle } from "lucide-react";
 import {
   getUpdateChannel,
+  getUpdateStatus,
   setUpdateChannel,
   type UpdateChannel,
 } from "@/lib/backend/updates";
@@ -15,9 +16,14 @@ interface BetaChannelToggleProps {
 export function BetaChannelToggle({ disabled }: BetaChannelToggleProps) {
   const [channel, setChannelState] = useState<UpdateChannel>("stable");
   const [isLoading, setIsLoading] = useState(false);
+  const [pinned, setPinned] = useState<UpdateChannel | null>(null);
+  const inEffect = pinned ?? channel;
 
   useEffect(() => {
     getUpdateChannel().then(setChannelState);
+    getUpdateStatus()
+      .then((status) => setPinned(status.pinnedChannel ?? null))
+      .catch((error) => console.error("Failed to read the update status:", error));
   }, []);
 
   const handleToggle = async (checked: boolean) => {
@@ -43,7 +49,13 @@ export function BetaChannelToggle({ disabled }: BetaChannelToggleProps) {
           Checks the beta feed instead of stable. Beta builds arrive earlier
           and are tested less.
         </p>
-        {channel === "beta" && (
+        {pinned === "beta" && (
+          <p id="beta-channel-pinned" className="text-sm leading-5 text-muted-foreground">
+            This beta build always checks the beta feed, so this stays on until
+            you install a release version.
+          </p>
+        )}
+        {inEffect === "beta" && (
           <p className="flex items-center gap-1.5 text-sm text-rust">
             <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0" />
             <span>
@@ -56,10 +68,12 @@ export function BetaChannelToggle({ disabled }: BetaChannelToggleProps) {
       <Switch
         id="beta-channel-toggle"
         className="mt-0.5"
-        aria-describedby="beta-channel-description"
-        checked={channel === "beta"}
+        aria-describedby={
+          pinned ? "beta-channel-description beta-channel-pinned" : "beta-channel-description"
+        }
+        checked={inEffect === "beta"}
         onCheckedChange={handleToggle}
-        disabled={disabled || isLoading}
+        disabled={disabled || isLoading || pinned !== null}
       />
     </div>
   );

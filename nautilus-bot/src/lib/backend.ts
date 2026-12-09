@@ -2298,6 +2298,8 @@ export interface UpdateStatusInfo {
   error?: string;
   /** Set when an update exists but this build cannot install it (e.g. unsigned macOS builds). */
   installBlockedReason?: "unsigned";
+  /** The channel this build checks whatever the saved setting says. */
+  pinnedChannel?: UpdateChannel | null;
 }
 
 /** Check for available updates. Returns update info if available, null if up to date. */
