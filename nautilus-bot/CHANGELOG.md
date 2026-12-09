@@ -6,6 +6,11 @@ All notable changes to Plainsong are documented in this file.
 
 ## [0.9.0-beta.8] - 2026-12-09
 
+- A new switch, Send saved words to cloud speech services in Settings >
+  Dictation, lets you dictate with a cloud speech service without sending the
+  words from your dictionary and snippets. It is on by default, so nothing
+  changes until you turn it off. Speech models on this Mac keep using them.
+
 - The dictation pill finishes the job where you are. When your words did not
   land it offers Paste here and Copy, and names your paste-last shortcut. While
   you speak it says which app it is listening for, and "Can't hear you" with

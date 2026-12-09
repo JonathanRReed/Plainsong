@@ -246,9 +246,12 @@ dictation send them too. The misheard forms in your dictionary and the text a
 snippet expands to are not part of this list. This applies to OpenAI, Groq,
 ElevenLabs, Deepgram, Google Gemini, Mistral and xAI. Cohere receives the audio
 without these words. Meetings send audio without your dictionary or snippets.
-There is no separate switch for this. To keep a word from being sent, turn off
-or delete its dictionary entry or snippet. Calendar, Contacts and nearby-screen
-words are never part of what is sent.
+To send audio only, turn off "Send saved words to cloud speech services" in
+Settings > Dictation. It is on by default and covers every route above. Speech
+models on this Mac use the words either way, and the dictionary still corrects
+spelling on this Mac after a cloud service returns the text. To keep a single
+word from being sent, turn off or delete its dictionary entry or snippet.
+Calendar, Contacts and nearby-screen words are never part of what is sent.
 
 ### ChatGPT sign-in
 
