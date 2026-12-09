@@ -27,18 +27,28 @@ pub(crate) const UNDO_STOP_REASON: &str = "undo";
 pub(crate) const DICTATION_DISCARD_UNDO_MS: u64 = 5_000;
 const UNDO_UNAVAILABLE: &str = "This dictation can no longer be restored.";
 
+/// How a capture ended, so an undo warns as the stop path would have.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CaptureEnd {
+    pub(crate) hit_max_duration: bool,
+    pub(crate) max_duration_seconds: u64,
+    pub(crate) interrupted: bool,
+}
+
 /// One session's captured audio, held in memory.
 #[derive(Clone)]
 pub(crate) struct SessionAudio {
     session_id: u64,
     bytes: Arc<Vec<u8>>,
+    end: CaptureEnd,
 }
 
 impl SessionAudio {
-    pub(crate) fn new(session_id: u64, bytes: Vec<u8>) -> Self {
+    pub(crate) fn new(session_id: u64, bytes: Vec<u8>, end: CaptureEnd) -> Self {
         Self {
             session_id,
             bytes: Arc::new(bytes),
+            end,
         }
     }
 }
@@ -57,6 +67,7 @@ impl std::fmt::Debug for SessionAudio {
 pub(crate) struct DiscardedDictation {
     pub(crate) session_id: u64,
     audio: Arc<Vec<u8>>,
+    end: CaptureEnd,
     options: models::DictationStartOptions,
     insertion_mode: DictationInsertionMode,
     copy_to_clipboard: bool,
@@ -95,10 +106,15 @@ pub(crate) async fn drop_discarded_dictation(
 }
 
 /// The audio an undo handed to the stop path of `session_id`.
-pub(crate) async fn take_undo_audio(state: &AppState, session_id: u64) -> Option<Vec<u8>> {
+pub(crate) async fn take_undo_audio(
+    state: &AppState,
+    session_id: u64,
+) -> Option<(Vec<u8>, CaptureEnd)> {
     let mut tracker = state.dictation_session_tracker.lock().await;
     match tracker.undo_audio.take() {
-        Some(audio) if audio.session_id == session_id => Some(Arc::unwrap_or_clone(audio.bytes)),
+        Some(audio) if audio.session_id == session_id => {
+            Some((Arc::unwrap_or_clone(audio.bytes), audio.end))
+        }
         other => {
             tracker.undo_audio = other;
             None
@@ -134,7 +150,7 @@ pub(crate) async fn discard_dictation_for_sidecar(
             .finishing_audio
             .take()
             .filter(|audio| audio.session_id == session_id)
-            .map(|audio| audio.bytes);
+            .map(|audio| (audio.bytes, audio.end));
         (
             finishing_audio,
             tracker
@@ -152,17 +168,31 @@ pub(crate) async fn discard_dictation_for_sidecar(
         let captured = if audio.is_meeting_aside() {
             None
         } else {
+            let hit_max_duration = audio.dictation_hit_max_duration();
+            let interrupted = audio.dictation_capture_interrupted();
+            let max_duration_seconds = audio.dictation_last_max_session_seconds();
             // Stopping rather than aborting closes the microphone and keeps
             // the samples. A capture the stop path already ended has none.
-            audio.stop_dictation_for_session(session_id).ok()
+            audio
+                .stop_dictation_for_session(session_id)
+                .ok()
+                .map(|bytes| {
+                    let hit_max_duration = hit_max_duration || audio.dictation_hit_max_duration();
+                    let end = CaptureEnd {
+                        hit_max_duration,
+                        max_duration_seconds,
+                        interrupted: !hit_max_duration
+                            && (interrupted || audio.dictation_capture_interrupted()),
+                    };
+                    (Arc::new(bytes), end)
+                })
         };
         audio.abort_dictation_for_session(session_id);
         captured
     };
     let held_audio = captured_audio
-        .map(Arc::new)
         .or(finishing_audio)
-        .filter(|audio| !audio.is_empty());
+        .filter(|(audio, _)| !audio.is_empty());
     persist_finished_meeting_aside(state, session_id).await;
     let cleaned_current_session = reset_dictation_session_runtime_if_current(
         &state.dictation_runtime_state,
@@ -181,7 +211,7 @@ pub(crate) async fn discard_dictation_for_sidecar(
     state.dictation_model_release.notify();
 
     let held = match held_audio {
-        Some(audio) => {
+        Some((audio, end)) => {
             let mut tracker = state.dictation_session_tracker.lock().await;
             // A session claimed since then owns the pill; nothing is held.
             let current = tracker.next_session_id == session_id;
@@ -189,6 +219,7 @@ pub(crate) async fn discard_dictation_for_sidecar(
                 tracker.discard_hold = Some(DiscardedDictation {
                     session_id,
                     audio,
+                    end,
                     options,
                     insertion_mode,
                     copy_to_clipboard,
@@ -300,6 +331,7 @@ pub(crate) async fn undo_discarded_dictation_for_sidecar(
             tracker.undo_audio = Some(SessionAudio {
                 session_id: restored_session_id,
                 bytes: held.audio,
+                end: held.end,
             });
         }
         let mut runtime = state.dictation_runtime_state.lock().await;

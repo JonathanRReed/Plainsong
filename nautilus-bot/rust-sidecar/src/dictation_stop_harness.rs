@@ -686,6 +686,79 @@ mod tests {
         assert!(next_launch_recovery(root.path()).is_none());
     }
 
+    fn done_warnings(harness: &mut Harness, session_id: u64) -> String {
+        let states = harness.states(session_id);
+        let done = states.last().expect("a terminal state");
+        assert_eq!(done["phase"], "done");
+        done["warnings"].to_string()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_undo_after_the_microphone_dropped_out() {
+        let Some(mut harness) = Harness::start("keep these words").await else {
+            return;
+        };
+        let session_id = harness.begin_session().await;
+        harness
+            .state
+            .audio_capture
+            .lock()
+            .await
+            .fail_test_dictation_stream();
+        discard(&harness, session_id).await;
+        let restored = undo(&harness, session_id).await.expect("undo");
+        let restored_id = restored["sessionId"].as_u64().expect("a new session");
+        let warnings = done_warnings(&mut harness, restored_id);
+        assert!(
+            warnings.contains("The microphone stopped sending audio"),
+            "{warnings}"
+        );
+        assert!(!warnings.contains("maximum length"), "{warnings}");
+    }
+
+    #[test]
+    fn an_undone_discard_still_says_the_microphone_dropped_out() {
+        run_child("child_undo_after_the_microphone_dropped_out");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_undo_after_the_maximum_length() {
+        let Some(mut harness) = Harness::start("keep these words").await else {
+            return;
+        };
+        let session_id = harness.begin_session().await;
+        harness
+            .state
+            .audio_capture
+            .lock()
+            .await
+            .hit_test_dictation_max_duration(600);
+        harness.hold_transcription();
+        let state = Arc::clone(&harness.state);
+        let handle = harness.handle.clone();
+        let stop = tokio::spawn(async move {
+            stop_dictation_for_sidecar(&state, &handle, "manual", Some(session_id), None).await
+        });
+        harness.transcription_entered().await;
+        discard(&harness, session_id).await;
+        harness.release_transcription();
+        assert_eq!(stop.await.unwrap(), Ok(String::new()));
+        let restored = undo(&harness, session_id).await.expect("undo");
+        let restored_id = restored["sessionId"].as_u64().expect("a new session");
+        let warnings = done_warnings(&mut harness, restored_id);
+        assert!(
+            warnings.contains("maximum length of 10 minutes"),
+            "{warnings}"
+        );
+    }
+
+    #[test]
+    fn an_undone_discard_still_says_it_reached_the_maximum_length() {
+        run_child("child_undo_after_the_maximum_length");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "child process for the stop harness"]
     async fn child_discard_while_transcribing_then_undo() {

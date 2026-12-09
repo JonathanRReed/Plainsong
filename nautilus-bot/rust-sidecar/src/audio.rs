@@ -2880,6 +2880,21 @@ impl AudioCapture {
         self.is_dictating.store(true, Ordering::SeqCst);
     }
 
+    /// The test capture's microphone failed partway.
+    #[cfg(test)]
+    pub(crate) fn fail_test_dictation_stream(&mut self) {
+        self.dictation_capture_started_at = Some(Instant::now());
+        self.dictation_stream_failed.store(true, Ordering::SeqCst);
+    }
+
+    /// The test capture ran into the maximum length.
+    #[cfg(test)]
+    pub(crate) fn hit_test_dictation_max_duration(&mut self, seconds: u64) {
+        self.dictation_last_max_session_seconds = seconds;
+        self.dictation_max_duration_reached
+            .store(true, Ordering::SeqCst);
+    }
+
     pub fn stop_dictation_for_session(&mut self, expected_session_id: u64) -> Result<Vec<u8>> {
         if self.dictation_capture_session_id != Some(expected_session_id) {
             return Err(anyhow::anyhow!(

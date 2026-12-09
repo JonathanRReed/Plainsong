@@ -3377,9 +3377,15 @@ pub(crate) async fn stop_dictation_for_sidecar(
     let was_meeting_aside = state.audio_capture.lock().await.is_meeting_aside();
     let (audio_stop_result, preview_handoff, ()) = tokio::join!(
         async {
-            if let Some(audio) = crate::dictation_discard::take_undo_audio(state, session_id).await
+            if let Some((audio, end)) =
+                crate::dictation_discard::take_undo_audio(state, session_id).await
             {
-                return Ok((audio, false, 0, false));
+                return Ok((
+                    audio,
+                    end.hit_max_duration,
+                    end.max_duration_seconds,
+                    end.interrupted,
+                ));
             }
             let aside_clock = state.audio_capture.lock().await.aside_tail_clock();
             let tail_incomplete = if let Some((tap, start, tail_frames)) = aside_clock {
@@ -3509,6 +3515,11 @@ pub(crate) async fn stop_dictation_for_sidecar(
         tracker.finishing_audio = Some(crate::dictation_discard::SessionAudio::new(
             session_id,
             audio_bytes.clone(),
+            crate::dictation_discard::CaptureEnd {
+                hit_max_duration,
+                max_duration_seconds,
+                interrupted: capture_interrupted,
+            },
         ));
         // Written under the claim a discard or cancel takes, so neither can
         // miss a checkpoint written after it.
