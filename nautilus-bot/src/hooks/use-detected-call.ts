@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@/lib/electron";
 import {
   dismissDetectedCall,
@@ -47,14 +47,18 @@ function normalizeEvent(payload: unknown): DetectedCall | null {
 export function useDetectedCall(options?: { enabled?: boolean }): DetectedCallState {
   const enabled = options?.enabled !== false;
   const [status, setStatus] = useState<MeetingCallStatus>(EMPTY_STATUS);
+  // Push events and newer requests supersede snapshots already in flight.
+  const revision = useRef(0);
 
   const refresh = useCallback(async () => {
+    const request = ++revision.current;
     try {
-      setStatus(await getMeetingCallStatus());
+      const next = await getMeetingCallStatus();
+      if (revision.current === request) setStatus(next);
     } catch {
       // A detector that cannot answer offers nothing. It never puts an error
       // over the reader's meetings.
-      setStatus(EMPTY_STATUS);
+      if (revision.current === request) setStatus(EMPTY_STATUS);
     }
   }, []);
 
@@ -69,6 +73,7 @@ export function useDetectedCall(options?: { enabled?: boolean }): DetectedCallSt
     void listen("meeting-call-detected", (event) => {
       const call = normalizeEvent(event.payload);
       if (disposed || !call) return;
+      revision.current += 1;
       setStatus((current) => ({ ...current, supported: true, enabled: true, activeCall: call }));
     }).then((dispose) => {
       if (disposed) dispose();
@@ -77,6 +82,7 @@ export function useDetectedCall(options?: { enabled?: boolean }): DetectedCallSt
     void listen("meeting-call-ended", (event) => {
       const call = normalizeEvent(event.payload);
       if (disposed) return;
+      revision.current += 1;
       setStatus((current) =>
         !call || current.activeCall?.callId === call.callId
           ? { ...current, activeCall: null }
@@ -89,12 +95,14 @@ export function useDetectedCall(options?: { enabled?: boolean }): DetectedCallSt
 
     return () => {
       disposed = true;
+      revision.current += 1;
       window.clearInterval(timer);
       unlisteners.forEach((dispose) => dispose());
     };
   }, [enabled, refresh]);
 
   const dismiss = useCallback(async (callId: number) => {
+    const request = ++revision.current;
     // Hide it at once; the sidecar's answer is the same status, re-read.
     setStatus((current) =>
       current.activeCall?.callId === callId
@@ -102,7 +110,8 @@ export function useDetectedCall(options?: { enabled?: boolean }): DetectedCallSt
         : current,
     );
     try {
-      setStatus(await dismissDetectedCall(callId));
+      const next = await dismissDetectedCall(callId);
+      if (revision.current === request) setStatus(next);
     } catch (error) {
       console.warn("Could not dismiss the detected call:", error);
     }

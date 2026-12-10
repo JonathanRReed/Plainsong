@@ -25,6 +25,7 @@ const popupMocks = vi.hoisted(() => {
   const listeners = new Map<string, (event: { payload: any }) => void>();
   return {
     listeners,
+    unlisten: vi.fn(),
     copyOverlayText: vi.fn(async (_text: string) => {}),
     invoke: vi.fn(async (command: string, args?: Record<string, unknown>): Promise<unknown> => {
       // These tests exercise the full card; the pill default has its own test.
@@ -98,7 +99,10 @@ vi.mock("@/lib/electron", () => ({
   listen: vi.fn(
     async (eventName: string, handler: (event: { payload: any }) => void) => {
       popupMocks.listeners.set(eventName, handler);
-      return () => popupMocks.listeners.delete(eventName);
+      return () => {
+        popupMocks.unlisten(eventName, handler);
+        if (popupMocks.listeners.get(eventName) === handler) popupMocks.listeners.delete(eventName);
+      };
     },
   ),
   getCurrentWindow: () => popupMocks.windowHandle,
@@ -130,6 +134,7 @@ vi.mock("@/lib/backend/dictation", () => ({
 describe("DictationPopup", () => {
   beforeEach(() => {
     popupMocks.listeners.clear();
+    popupMocks.unlisten.mockClear();
     popupMocks.invoke.mockClear();
     popupMocks.copyOverlayText.mockReset().mockResolvedValue(undefined);
     popupMocks.getSettings.mockClear();
@@ -244,6 +249,17 @@ describe("DictationPopup", () => {
     await waitFor(() => {
       expect(screen.queryByTestId("dictation-source-notice")).not.toBeInTheDocument();
     });
+  });
+
+  it("removes the link notice subscription when the popup unmounts before setup resolves", async () => {
+    const { unmount } = render(<DictationPopup />);
+    const listener = popupMocks.listeners.get("dictation-source-notice");
+    expect(listener).toBeDefined();
+    unmount();
+    await act(async () => {});
+
+    expect(popupMocks.unlisten).toHaveBeenCalledWith("dictation-source-notice", listener);
+    expect(popupMocks.listeners.has("dictation-source-notice")).toBe(false);
   });
 
   it("renders resolved runtime mode metadata from dictation state events", async () => {
@@ -2596,6 +2612,32 @@ describe("DictationPopup", () => {
       expect(popupMocks.invoke.mock.calls.map(([command]) => command)).not.toContain("open_main_window_to");
     });
 
+    it("lets a new session use Copy while the previous recovery action is pending", async () => {
+      const firstCopy = deferred<{ copied: boolean }>();
+      const secondCopy = deferred<{ copied: boolean }>();
+      const sessionIds: unknown[] = [];
+      asMinimalPill((command, args) => {
+        if (command !== "recopy_dictation_result") return undefined;
+        sessionIds.push(args?.sessionId);
+        return args?.sessionId === 61 ? firstCopy.promise : secondCopy.promise;
+      });
+      await act(async () => { render(<DictationPopup />); });
+      await finished({ outcome: "error", actions: ["copy"] });
+      fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+
+      await finished({ sessionId: 62, outcome: "error", actions: ["copy"] });
+      fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+      expect(sessionIds).toEqual([61, 62]);
+
+      await act(async () => { firstCopy.resolve({ copied: true }); });
+      expect(screen.getByTestId("dictation-hud-status")).not.toHaveTextContent("Copied");
+      fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+      expect(sessionIds).toEqual([61, 62]);
+
+      await act(async () => { secondCopy.resolve({ copied: true }); });
+      expect(screen.getByTestId("dictation-hud-status")).toHaveTextContent("Copied");
+    });
+
     it.each([
       ["nothing was sent", () => ({ pasted: false, copied: false, sent: false }), true],
       ["the paste may have been sent", () => Promise.reject(new Error("lost")), false],
@@ -2988,6 +3030,18 @@ describe("DictationPopup", () => {
         await send({ phase: "transcribing", sessionId: 85, processingStage: "polishing" });
         expect(screen.getByTestId("dictation-hud-status")).toHaveTextContent("Discarded");
         expect(pillButtons()).toContain("Undo");
+      });
+
+      it("accepts a restarted sidecar's first capture even when it reuses a discarded id", async () => {
+        asMinimalPill();
+        await act(async () => { render(<DictationPopup />); });
+        await discarded(61);
+        await send({ phase: "idle", sidecarReset: true });
+
+        await send({ phase: "preparing", sessionId: 61 });
+        await send({ phase: "recording", sessionId: 61, captureReady: true });
+
+        expect(screen.getByTestId("dictation-hud-status")).toHaveTextContent("Listening");
       });
 
       it("holds the Undo window while the pointer rests on the pill and releases it on leave", async () => {

@@ -898,7 +898,7 @@ export class IpcBridge {
   private probeSidecarAfterTimeout(): void {
     const child = this.process;
     if (
-      !child || !this.firstResponseSeen || !this.sidecarHealthy || this.healthProbeProcess === child ||
+      !child || this.unresponsiveProcess === child || this.healthProbeProcess === child ||
       this.shuttingDown || this.quitPending || this.pendingTerminationReason
     ) return;
 

@@ -4,6 +4,24 @@ import { createDictationShortcutSignalRuntime, DICTATION_HOLD_WATCHDOG_MS } from
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); });
 
 describe("shortcut storms", () => {
+  it("lets Escape retry a failed discard of the same session", async () => {
+    const invoke = vi.fn().mockRejectedValueOnce(new Error("discard failed")).mockResolvedValue(undefined);
+    const runtime = createDictationShortcutSignalRuntime({
+      getPhase: () => "recording",
+      getSessionId: () => 42,
+      invoke,
+    });
+    const escape = { behavior: "toggle", capability: "press_only", signal: "cancelled" } as const;
+
+    await expect(runtime.handleSignal(escape)).rejects.toThrow("discard failed");
+    await runtime.handleSignal(escape);
+    expect(invoke.mock.calls).toEqual([
+      ["discard_dictation", { sessionId: 42 }],
+      ["discard_dictation", { sessionId: 42 }],
+    ]);
+    runtime.dispose();
+  });
+
   it.each(["hold_to_talk", "toggle"] as const)("coalesces stop signals while %s is awaiting its stop response", async behavior => {
     let finishStop!: () => void;
     const stopping = new Promise<void>(resolve => { finishStop = resolve; });

@@ -328,6 +328,23 @@ describe("useDictationRuntime", () => {
     unmount();
   });
 
+  it("forgets the previous process's sequence and result when the sidecar exits", async () => {
+    const { result } = renderHook(() => useDictationRuntime());
+    await waitFor(() => expect(mocks.handlers.size).toBe(2));
+    const sendState = mocks.handlers.get("dictation-state-changed");
+    await act(async () => {
+      sendState?.({ payload: { phase: "done", sessionId: 900, startedAtMs: 10_000 } });
+      mocks.handlers.get("dictation-text-ready")?.({ payload: { text: "Old result", sessionId: 900 } });
+    });
+    await act(async () => { sendState?.({ payload: { phase: "idle", sidecarReset: true } }); });
+    expect(result.current.textReadyEvent).toBeNull();
+    expect(result.current.stateEvent?.sessionId).toBeUndefined();
+
+    await act(async () => { sendState?.({ payload: { phase: "preparing", sessionId: 1 } }); });
+    expect(result.current.stateEvent).toMatchObject({ phase: "preparing", sessionId: 1 });
+    expect(result.current.stateEvent).not.toHaveProperty("sidecarReset");
+  });
+
   it("keeps recognition review words with their session and rejects an older completion", async () => {
     const { result, unmount } = renderHook(() => useDictationRuntime());
     await waitFor(() => expect(mocks.handlers.size).toBe(2));

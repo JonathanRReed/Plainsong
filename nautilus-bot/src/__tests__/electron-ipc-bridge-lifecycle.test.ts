@@ -494,6 +494,21 @@ describe("IpcBridge crash-loop containment", () => {
     vi.useRealTimers();
   });
 
+  it("offers Retry when the initial sidecar never answers its first command", async () => {
+    const child = fakeChildProcess();
+    const { IpcBridge } = await import("../../electron/ipc-bridge");
+    const bridge = new IpcBridge("/tmp/plainsong-sidecar", vi.fn().mockReturnValue(child));
+    bridge.start();
+    const timeout = expect(bridge.invokeSidecar("get_settings")).rejects.toThrow("Command timed out");
+    await vi.advanceTimersByTimeAsync(getCommandTimeoutMs("get_settings"));
+    await timeout;
+    await vi.advanceTimersByTimeAsync(getCommandTimeoutMs("get_update_status"));
+
+    expect(bridge.getRuntimeStatus()).toMatchObject({ ready: false, reason: "unresponsive" });
+    expect(bridge.canRetryAfterFailure()).toBe(true);
+    bridge.shutdown();
+  });
+
   it("marks a hung sidecar unavailable and replaces it once the user retries", async () => {
     const first = fakeChildProcess();
     const replacement = fakeChildProcess();

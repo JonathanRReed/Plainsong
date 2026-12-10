@@ -594,7 +594,7 @@ export function DictationPopup() {
   const [historySaved, setHistorySaved] = useState<boolean | null>(null);
   const [pillActionFeedback, setPillActionFeedback] = useState<string | null>(null);
   const [pillPasteUsed, setPillPasteUsed] = useState(false);
-  const pillActionPendingRef = useRef(false);
+  const pillActionPendingRef = useRef<{ sessionId: number } | null>(null);
   // The pointer over a finished pill holds it; the sidecar owns the timer.
   const pillPointerInsideRef = useRef(false);
   const pillHoverHeldSessionRef = useRef<number | null>(null);
@@ -765,6 +765,10 @@ export function DictationPopup() {
   };
 
   const applyOverlaySnapshot = (payload: DictationStateChangedEvent & { shortcutLocked?: boolean }) => {
+    if (payload.sidecarReset) {
+      discardedSessionIdRef.current = null;
+      pillActionPendingRef.current = null;
+    }
     if (payload.dismissed) {
       currentPhaseRef.current = "idle";
       currentReviewSessionIdRef.current = null;
@@ -1006,11 +1010,12 @@ export function DictationPopup() {
   // microphone opening has to be attributable on screen rather than silent.
   const [sourceNotice, setSourceNotice] = useState<string | null>(null);
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
+    let disposed = false;
     let clearTimer: ReturnType<typeof setTimeout> | undefined;
-    void listen<{ message?: unknown; durationMs?: unknown }>(
+    const subscription = listen<{ message?: unknown; durationMs?: unknown }>(
       "dictation-source-notice",
       (event) => {
+        if (disposed) return;
         const message =
           typeof event.payload?.message === "string" ? event.payload.message.trim() : "";
         if (!message) {
@@ -1026,11 +1031,10 @@ export function DictationPopup() {
         }
         clearTimer = setTimeout(() => setSourceNotice(null), durationMs);
       },
-    ).then((fn) => {
-      unlisten = fn;
-    });
+    );
     return () => {
-      unlisten?.();
+      disposed = true;
+      void subscription.then((unlisten) => unlisten());
       if (clearTimer) {
         clearTimeout(clearTimer);
       }
@@ -1866,7 +1870,7 @@ export function DictationPopup() {
     const sessionId = currentReviewSessionIdRef.current;
     const text = finalTextRef.current;
     if (
-      pillActionPendingRef.current ||
+      pillActionPendingRef.current?.sessionId === sessionId ||
       currentPhaseRef.current !== "done" ||
       !text?.trim() ||
       typeof sessionId !== "number" ||
@@ -1875,7 +1879,8 @@ export function DictationPopup() {
     ) {
       return;
     }
-    pillActionPendingRef.current = true;
+    const request = { sessionId };
+    pillActionPendingRef.current = request;
     if (action === "paste") {
       // Re-armed only when the sidecar says nothing was sent: a paste that
       // errored late may still have landed.
@@ -1887,7 +1892,7 @@ export function DictationPopup() {
         action === "paste" ? "repaste_dictation_result" : "recopy_dictation_result",
         { sessionId, expectedText: text },
       );
-      if (currentReviewSessionIdRef.current === sessionId) {
+      if (pillActionPendingRef.current === request && currentReviewSessionIdRef.current === sessionId) {
         if (action === "paste" && result?.sent === false) {
           setPillPasteUsed(false);
           setPillActionFeedback("Couldn't paste");
@@ -1907,11 +1912,11 @@ export function DictationPopup() {
       }
     } catch (error) {
       console.error(`Failed to ${action} the dictation from the pill:`, error);
-      if (currentReviewSessionIdRef.current === sessionId) {
+      if (pillActionPendingRef.current === request && currentReviewSessionIdRef.current === sessionId) {
         setPillActionFeedback(action === "paste" ? "Couldn't paste" : "Couldn't copy");
       }
     } finally {
-      pillActionPendingRef.current = false;
+      if (pillActionPendingRef.current === request) pillActionPendingRef.current = null;
     }
   };
 
@@ -1921,7 +1926,7 @@ export function DictationPopup() {
   const handlePillUndo = async () => {
     const sessionId = currentReviewSessionIdRef.current;
     if (
-      pillActionPendingRef.current ||
+      pillActionPendingRef.current?.sessionId === sessionId ||
       currentPhaseRef.current !== "done" ||
       typeof sessionId !== "number" ||
       !Number.isSafeInteger(sessionId) ||
@@ -1929,17 +1934,18 @@ export function DictationPopup() {
     ) {
       return;
     }
-    pillActionPendingRef.current = true;
+    const request = { sessionId };
+    pillActionPendingRef.current = request;
     setPillActionFeedback(null);
     try {
       await invoke("undo_discarded_dictation", { sessionId });
     } catch (error) {
       console.error("Failed to undo the discarded dictation:", error);
-      if (currentReviewSessionIdRef.current === sessionId) {
+      if (pillActionPendingRef.current === request && currentReviewSessionIdRef.current === sessionId) {
         setPillActionFeedback("Couldn't undo");
       }
     } finally {
-      pillActionPendingRef.current = false;
+      if (pillActionPendingRef.current === request) pillActionPendingRef.current = null;
     }
   };
 

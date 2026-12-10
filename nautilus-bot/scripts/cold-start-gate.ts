@@ -8,6 +8,7 @@ const args = process.argv.slice(2);
 
 interface LaunchState {
   closed: boolean;
+  error: Error | null;
   code: number | null;
   signal: NodeJS.Signals | null;
   stdout: string;
@@ -42,13 +43,29 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function runReadyCommand(shellCommand: string): Promise<boolean> {
-  return new Promise((resolve) => {
+function runReadyCommand(shellCommand: string, budgetMs: number): Promise<boolean> {
+  return new Promise((resolve, reject) => {
     const child = spawn(process.platform === "win32" ? "cmd" : "bash", process.platform === "win32" ? ["/C", shellCommand] : ["-lc", shellCommand], {
+      detached: process.platform !== "win32",
       stdio: "ignore",
     });
-    child.on("error", () => resolve(false));
-    child.on("close", (code) => resolve(code === 0));
+    const timeout = setTimeout(() => {
+      try {
+        signalLaunch(child, "SIGKILL");
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      reject(new Error(`Readiness command timed out after ${budgetMs}ms`));
+    }, budgetMs);
+    child.once("error", () => {
+      clearTimeout(timeout);
+      resolve(false);
+    });
+    child.once("close", (code) => {
+      clearTimeout(timeout);
+      resolve(code === 0);
+    });
   });
 }
 
@@ -58,6 +75,7 @@ async function waitForReadiness(startedAt: number, launchState: LaunchState): Pr
   }
 
   while (Date.now() - startedAt < thresholdMs) {
+    if (launchState.error) throw launchState.error;
     if (launchState.closed) {
       const exitReason = launchState.code !== null
         ? `code ${launchState.code}`
@@ -65,7 +83,8 @@ async function waitForReadiness(startedAt: number, launchState: LaunchState): Pr
       throw new Error(`Launch command exited before readiness check completed (${exitReason})`);
     }
 
-    const commandReady = readyCommand ? await runReadyCommand(readyCommand) : true;
+    const remainingMs = startedAt + thresholdMs - Date.now();
+    const commandReady = readyCommand ? await runReadyCommand(readyCommand, remainingMs) : true;
     const outputReady = readyOutputPattern
       ? `${launchState.stdout}\n${launchState.stderr}`.includes(readyOutputPattern)
       : true;
@@ -120,7 +139,7 @@ async function stopLaunch(launch: ChildProcess, launchState: LaunchState): Promi
 
 async function main() {
   if (readyCommand) {
-    const alreadyReady = await runReadyCommand(readyCommand);
+    const alreadyReady = await runReadyCommand(readyCommand, thresholdMs);
     if (alreadyReady) {
       console.error("Cold-start gate invalid: readiness command already succeeds before launch. Ensure the app is fully closed before running the gate.");
       process.exit(1);
@@ -160,6 +179,7 @@ async function main() {
 
   const launchState: LaunchState = {
     closed: false,
+    error: null,
     code: null,
     signal: null,
     stdout: "",
@@ -174,8 +194,7 @@ async function main() {
   });
 
   launch.on("error", (err) => {
-    console.error(`Failed to execute cold start command: ${err.message}`);
-    process.exit(1);
+    launchState.error = new Error(`Failed to execute cold start command: ${err.message}`);
   });
 
   launch.on("close", (code, signal) => {
@@ -187,7 +206,15 @@ async function main() {
   try {
     if (!readyCommand && !readyOutputPattern) {
       await new Promise<void>((resolve, reject) => {
-        launch.on("close", (code) => {
+        const timeout = setTimeout(() => {
+          reject(new Error(`Launch command did not exit within ${thresholdMs}ms`));
+        }, started + thresholdMs - Date.now());
+        launch.once("close", (code) => {
+          clearTimeout(timeout);
+          if (launchState.error) {
+            reject(launchState.error);
+            return;
+          }
           if (code !== 0) {
             reject(new Error(`Cold start command exited with code ${code}`));
             return;
@@ -201,8 +228,7 @@ async function main() {
     const elapsedMs = readyAt - started;
 
     if (elapsedMs >= thresholdMs) {
-      console.error(`Cold-start gate failed: ${elapsedMs}ms >= ${thresholdMs}ms`);
-      process.exit(1);
+      throw new Error(`Cold-start gate failed: ${elapsedMs}ms >= ${thresholdMs}ms`);
     }
 
     await stopLaunch(launch, launchState);
@@ -240,4 +266,7 @@ async function main() {
   }
 }
 
-await main();
+await main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+});

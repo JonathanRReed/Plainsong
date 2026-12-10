@@ -41,6 +41,7 @@ export type DictationOutcomeAction = "paste" | "copy" | "undo";
 
 export interface DictationStateChangedEvent {
   phase: DictationPhase;
+  sidecarReset?: true;
   dismissed?: boolean;
   startedAtMs?: number | null;
   message?: string | null;
@@ -275,6 +276,7 @@ export function reduceDictationStateEvent(
   previous: DictationStateChangedEvent | null,
   next: DictationStateChangedEvent,
 ): DictationStateChangedEvent {
+  if (next.sidecarReset) return normalizeStateEvent(next);
   const validSessionId = (id: number | null | undefined) =>
     typeof id === "number" && Number.isSafeInteger(id) && id > 0;
   const changedSession = validSessionId(previous?.sessionId)
@@ -285,6 +287,7 @@ export function reduceDictationStateEvent(
   const carried: Partial<DictationStateChangedEvent> = changedSession
     ? {}
     : { ...(previous ?? {}) };
+  delete carried.sidecarReset;
   // Host-level startup failures have no native session to hold or cancel.
   // Never inherit the previous capture's ID onto that error.
   if (next.phase === "error" && !validSessionId(next.sessionId)) {
@@ -366,9 +369,16 @@ export function useDictationRuntime() {
           const unlisten = await listen<DictationStateChangedEvent>(
             "dictation-state-changed",
             (event) => {
-              if (!disposed && acceptState(event.payload)) {
+              if (disposed) return;
+              const { payload } = event;
+              if (payload.sidecarReset) {
+                currentSession = null;
+                deliveredKeys.clear();
+                setTextReadyEvent(null);
+              }
+              if (acceptState(payload)) {
                 receivedLiveEvent = true;
-                setStateEvent((previous) => reduceDictationStateEvent(previous, event.payload));
+                setStateEvent((previous) => reduceDictationStateEvent(previous, payload));
               }
             },
           );

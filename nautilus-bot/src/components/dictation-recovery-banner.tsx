@@ -21,6 +21,19 @@ function isPendingDictationRecovery(value: unknown): value is PendingDictationRe
   );
 }
 
+async function readPendingRecovery(): Promise<PendingDictationRecovery | null> {
+  const value = await invoke<unknown>("get_pending_dictation_recovery");
+  return isPendingDictationRecovery(value) ? value : null;
+}
+
+async function discardSavedRecovery(savedAtMs: number): Promise<PendingDictationRecovery | null> {
+  await invoke("discard_pending_dictation_recovery", { savedAtMs });
+  // The sidecar can acknowledge the command while the same file remains.
+  const next = await readPendingRecovery();
+  if (next?.savedAtMs === savedAtMs) throw new Error("Dictation recovery remains pending");
+  return next;
+}
+
 interface RecoveredDictation {
   text: string;
   stage: PendingDictationRecovery["stage"];
@@ -52,9 +65,9 @@ export function DictationRecoveryBanner() {
   useEffect(() => {
     mountedRef.current = true;
     const refresh = () => {
-      void invoke<unknown>("get_pending_dictation_recovery")
+      void readPendingRecovery()
         .then((value) => {
-          if (mountedRef.current && isPendingDictationRecovery(value)) {
+          if (mountedRef.current && value) {
             setPending(value);
             setRecovered(null);
             setCopied(false);
@@ -87,38 +100,48 @@ export function DictationRecoveryBanner() {
   }, []);
 
   const showNext = useCallback(async () => {
-    const next = await invoke<unknown>("get_pending_dictation_recovery");
-    setPending(isPendingDictationRecovery(next) ? next : null);
+    const next = await readPendingRecovery();
+    if (!mountedRef.current) return;
+    setPending(next);
     setRecovered(null);
     setCopied(false);
   }, []);
 
   const discard = useCallback(async () => {
+    const target = recovered ?? pending;
+    if (!target) return;
     setBusy("discard");
     setError(null);
     try {
-      await invoke("discard_pending_dictation_recovery", { savedAtMs: (recovered ?? pending)?.savedAtMs });
+      const next = await discardSavedRecovery(target.savedAtMs);
       if (mountedRef.current) {
-        await showNext();
+        setPending(next);
+        setRecovered(null);
+        setCopied(false);
       }
     } catch {
       if (mountedRef.current) setError("Couldn't discard the dictation. Try again.");
     } finally {
       if (mountedRef.current) setBusy(null);
     }
-  }, [pending, recovered, showNext]);
+  }, [pending, recovered]);
 
   const copy = useCallback(async () => {
     if (!recovered) return;
     setBusy("copy");
     setError(null);
+    let clipboardWritten = false;
     try {
       await navigator.clipboard.writeText(recovered.text);
-      // Copied is the outcome: the kept audio is no longer needed.
-      await invoke("discard_pending_dictation_recovery", { savedAtMs: recovered.savedAtMs }).catch(() => undefined);
+      clipboardWritten = true;
+      await discardSavedRecovery(recovered.savedAtMs);
       if (mountedRef.current) setCopied(true);
     } catch {
-      if (mountedRef.current) setError("Couldn't copy the words. Select them and copy by hand.");
+      if (mountedRef.current) {
+        setError(clipboardWritten
+          ? "Words copied. Couldn't confirm that the saved audio was removed. Try Discard again."
+          : "Couldn't copy the words. Select them and copy by hand.");
+      }
     } finally {
       if (mountedRef.current) setBusy(null);
     }
@@ -132,7 +155,7 @@ export function DictationRecoveryBanner() {
         tone="muted"
         role="status"
         title="Recovered dictation copied"
-        message="The words are on your clipboard, and the kept audio was deleted."
+        message="The words are on your clipboard."
         actions={<Button size="sm" variant="ghost" onClick={() => { void showNext().catch(() => setPending(null)); }}>Close</Button>}
       />
     );

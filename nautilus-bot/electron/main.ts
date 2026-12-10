@@ -3033,6 +3033,8 @@ function scheduleDictationErrorReset(): void {
 
 function surfaceDictationShortcutFailure(source: string, error: unknown): void {
   console.error(`[shortcuts] ${source} failed`, error);
+  // A rejected shortcut command does not end a live sidecar session.
+  if (dictationSessionCanCancel(dictationPhase) || dictationPhase === "delivering") return;
   const payload = {
     phase: "error",
     message: dictationShortcutFailureMessage(error),
@@ -4665,12 +4667,13 @@ async function bootstrap() {
   }
 
   app.on("second-instance", (_event, argv) => {
-    showAndFocusMainWindow();
     // Windows and Linux deliver a protocol launch as a second instance with
     // the URL in argv; macOS delivers `open-url` below instead.
     const url = deepLinkFromArgv(argv);
     if (url) {
       void handleDeepLink(url);
+    } else {
+      showAndFocusMainWindow();
     }
   });
 
@@ -4680,6 +4683,10 @@ async function bootstrap() {
     event.preventDefault();
     void handleDeepLink(url);
   });
+  if (process.platform !== "darwin") {
+    const url = deepLinkFromArgv(process.argv);
+    if (url) void handleDeepLink(url);
+  }
 
   await app.whenReady();
   recordLaunchMilestone("app-ready");
@@ -4821,17 +4828,16 @@ async function bootstrap() {
     // Any hold-to-talk session died with the process: drop its watchdog even
     // if the cached phase never left "idle" (start acked, recording event
     // never observed before the crash).
+    dictationSessionId = null;
+    dictationMeetingAside = false;
     dictationShortcutSignalRuntime.onPhase("idle");
     // The restarted sidecar starts with an empty recent-results list, so the
     // menu must not offer to re-paste entries it no longer has.
     recentDictationResults = [];
-    const wasIdle = dictationPhase === "idle";
     // Unconditional: undoes any mute and refreshes the tray for the cleared
     // list even when the phase already looked idle.
     applyDictationPhase("idle");
-    if (!wasIdle) {
-      broadcastRendererEvent("dictation-state-changed", { phase: "idle" });
-    }
+    broadcastRendererEvent("dictation-state-changed", { phase: "idle", sidecarReset: true });
 
     // A meeting dies with the process too. Reporting it as "error" rather than
     // "idle" is deliberate: idle would silently reset the UI as though the user

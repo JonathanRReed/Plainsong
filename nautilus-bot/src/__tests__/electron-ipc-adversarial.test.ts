@@ -143,7 +143,9 @@ describe("sidecar generation and protocol", () => {
     current.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: current.requests[0].id, result: "late" })}\n`);
     expect(resolved).not.toHaveBeenCalled();
     const fresh = bridge.invoke("get_settings");
-    current.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: current.requests[2].id, result: "fresh" })}\n`);
+    const freshRequest = current.requests.at(-1)!;
+    expect(freshRequest.method).toBe("get_settings");
+    current.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: freshRequest.id, result: "fresh" })}\n`);
     await expect(fresh).resolves.toBe("fresh");
     expect(resolved).toHaveBeenCalledOnce();
     bridge.shutdown();

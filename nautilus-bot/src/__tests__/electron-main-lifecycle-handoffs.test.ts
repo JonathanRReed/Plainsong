@@ -17,7 +17,7 @@ import {
 import { describeTrayStatus } from "../../electron/tray-status";
 import { dictationSessionCanCancel } from "../../electron/native-macos-shortcut";
 import { updaterInstallBlockedByActiveMeeting } from "../../electron/updater-channel";
-import { deepLinkNeedsRecordingNotice, LINK_RECORDING_NOTICE, LINK_RECORDING_NOTICE_MS } from "../../electron/deep-link-policy";
+import { deepLinkFromArgv, deepLinkNeedsRecordingNotice, LINK_RECORDING_NOTICE, LINK_RECORDING_NOTICE_MS } from "../../electron/deep-link-policy";
 import { createMainWindowRequests } from "../../electron/main-window-requests";
 
 const main = readFileSync(process.env.PLAINSONG_TEST_MAIN_SOURCE ?? "electron/main.ts", "utf8");
@@ -35,6 +35,80 @@ function evaluate(source: string, name: string, dependencies: Record<string, unk
 }
 
 describe("main-process lifecycle handoffs", () => {
+  it("resets renderer dictation session IDs when the sidecar dies while main is idle", () => {
+    const start = main.indexOf('ipcBridge.onTerminated(() => {');
+    const end = main.indexOf("    // A meeting dies", start);
+    const callbackBody = main.slice(start + 'ipcBridge.onTerminated(() => {'.length, end);
+    const broadcastRendererEvent = vi.fn();
+    const reset = evaluate("function reset() {\n" + callbackBody + "\nreturn dictationSessionId;\n}", "reset", {
+      dictationPhase: "idle", dictationSessionId: 42, dictationMeetingAside: false,
+      recentDictationResults: [],
+      releaseAllPlayback: vi.fn(),
+      dictationShortcutSignalRuntime: { onPhase: vi.fn() },
+      applyDictationPhase: vi.fn(),
+      broadcastRendererEvent,
+    });
+
+    expect(reset()).toBeNull();
+    expect(broadcastRendererEvent).toHaveBeenCalledExactlyOnceWith("dictation-state-changed", {
+      phase: "idle", sidecarReset: true,
+    });
+  });
+
+  it("preserves live dictation controls after a shortcut request fails", () => {
+    const applyDictationPhase = vi.fn();
+    const scheduleDictationErrorReset = vi.fn();
+    const surfaceFailure = evaluate(functionSource("surfaceDictationShortcutFailure"), "surfaceDictationShortcutFailure", {
+      dictationPhase: "recording",
+      dictationSessionCanCancel,
+      console: { error: vi.fn() },
+      dictationShortcutFailureMessage: () => "Could not stop",
+      applyDictationPhase,
+      dictationShortcutSignalRuntime: { onPhase: vi.fn() },
+      showDictationOverlayEnabled: false,
+      broadcastRendererEvent: vi.fn(),
+      scheduleDictationErrorReset,
+    });
+
+    surfaceFailure("dictation cancel", new Error("Could not stop"));
+
+    expect(applyDictationPhase).not.toHaveBeenCalled();
+    expect(scheduleDictationErrorReset).not.toHaveBeenCalled();
+  });
+
+  it.each(["win32", "linux", "darwin"] as const)("routes initial protocol arguments on %s", (platform) => {
+    const bootstrap = functionSource("bootstrap");
+    const registration = bootstrap.slice(bootstrap.indexOf('  app.on("second-instance"'), bootstrap.indexOf("  await app.whenReady();"));
+    const handleDeepLink = vi.fn();
+    evaluate("function register() {\n" + registration + "\n}", "register", {
+      app: { on: vi.fn() },
+      process: { platform, argv: ["Plainsong", "plainsong://meeting/start"] },
+      deepLinkFromArgv,
+      handleDeepLink,
+    })();
+
+    expect(handleDeepLink.mock.calls).toEqual(platform === "darwin" ? [] : [["plainsong://meeting/start"]]);
+  });
+
+  it("routes a second-instance record link without focusing the main window", () => {
+    const bootstrap = functionSource("bootstrap");
+    const start = bootstrap.indexOf('  app.on("second-instance"');
+    const handler = bootstrap.slice(start, bootstrap.indexOf("\n  });", start) + 6);
+    const handleDeepLink = vi.fn();
+    const focus = vi.fn();
+    evaluate("function register() {\n" + handler + "\n}", "register", {
+      app: { on: (_event: string, callback: (event: unknown, args: string[]) => void) => {
+        callback(null, ["Plainsong", "plainsong://record"]);
+      } },
+      deepLinkFromArgv,
+      handleDeepLink,
+      showAndFocusMainWindow: focus,
+    })();
+
+    expect(handleDeepLink).toHaveBeenCalledExactlyOnceWith("plainsong://record");
+    expect(focus).not.toHaveBeenCalled();
+  });
+
   it("reuses a main window opened by a second launch while startup settings are pending", async () => {
     const bootstrap = functionSource("bootstrap");
     const handlerStart = bootstrap.indexOf('app.on("second-instance"');

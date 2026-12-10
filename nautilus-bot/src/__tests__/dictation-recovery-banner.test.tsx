@@ -32,9 +32,11 @@ describe("Recover last dictation", () => {
   });
 
   it("re-transcribes on request and offers Copy and Discard, never inserting", async () => {
+    let saved = true;
     mocks.invoke.mockImplementation(async (command: string) => {
-      if (command === "get_pending_dictation_recovery") return pending;
+      if (command === "get_pending_dictation_recovery") return saved ? pending : null;
       if (command === "recover_pending_dictation") return { text: "Meet at 3, not 4.", stage: "recognized", savedAtMs: pending.savedAtMs };
+      if (command === "discard_pending_dictation_recovery") saved = false;
       return null;
     });
     await act(async () => {
@@ -54,6 +56,25 @@ describe("Recover last dictation", () => {
     expect(await screen.findByText("Recovered dictation copied")).toBeInTheDocument();
   });
 
+  it.each(["rejects", "leaves the checkpoint"] as const)("keeps the recovered words available when cleanup %s", async (failure) => {
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "get_pending_dictation_recovery") return pending;
+      if (command === "recover_pending_dictation") return { ...pending, text: "Keep these words." };
+      if (failure === "rejects" && command === "discard_pending_dictation_recovery") {
+        throw new Error("Could not remove the saved audio");
+      }
+      return null;
+    });
+    render(<DictationRecoveryBanner />);
+    fireEvent.click(await screen.findByRole("button", { name: "Recover last dictation" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Copy" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/copied.*couldn't confirm/i);
+    expect(screen.getByLabelText("Recovered words")).toHaveTextContent("Keep these words.");
+    expect(screen.getByRole("button", { name: "Discard" })).toBeEnabled();
+    expect(screen.queryByText(/kept audio was deleted/)).not.toBeInTheDocument();
+  });
+
   it("discards without transcribing", async () => {
     let saved = true;
     mocks.invoke.mockImplementation(async (command: string) => {
@@ -69,11 +90,23 @@ describe("Recover last dictation", () => {
     expect(mocks.invoke).not.toHaveBeenCalledWith("recover_pending_dictation");
   });
 
+  it("offers a retry when Discard leaves the same audio pending", async () => {
+    mocks.invoke.mockImplementation(async (command: string) =>
+      command === "get_pending_dictation_recovery" ? pending : null,
+    );
+    render(<DictationRecoveryBanner />);
+    fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't discard the dictation. Try again.");
+    expect(screen.getByRole("button", { name: "Discard" })).toBeEnabled();
+  });
+
   it("offers the next saved dictation after discarding one", async () => {
+    const savedRecoveries = [{ ...pending, savedAtMs: pending.savedAtMs + 1 }, pending];
     let saved = 2;
     mocks.invoke.mockImplementation(async (command: string) => {
       if (command === "discard_pending_dictation_recovery") saved -= 1;
-      return command === "get_pending_dictation_recovery" && saved ? pending : null;
+      return command === "get_pending_dictation_recovery" ? savedRecoveries[saved - 1] ?? null : null;
     });
     await act(async () => { render(<DictationRecoveryBanner />); });
     fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
