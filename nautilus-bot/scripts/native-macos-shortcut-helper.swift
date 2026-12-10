@@ -1,5 +1,6 @@
 import CoreFoundation
 import CoreGraphics
+import Darwin
 import Foundation
 
 // Plainsong's native macOS shortcut helper.
@@ -119,12 +120,27 @@ var pendingModifierArms: [String: DispatchWorkItem] = [:]
 var activeEventTap: CFMachPort?
 var heldKeys = Set<CGKeyCode>()
 var heldMouseButtons = Set<Int64>()
-let eventEpochOffsetMs = Date().timeIntervalSince1970 * 1000 - Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000
+var eventEpochOffsetMs = Date().timeIntervalSince1970 * 1000 - Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000
 var occurrenceEpochMs = Date().timeIntervalSince1970 * 1000
 var selfTestPayloads: [[String: Any]] = []
 
+func currentEventEpochOffsetMs(
+  nowEpochMs: Double = Date().timeIntervalSince1970 * 1000,
+  uptimeNs: UInt64 = DispatchTime.now().uptimeNanoseconds
+) -> Double {
+  let fresh = nowEpochMs - Double(uptimeNs) / 1_000_000
+  // Re-anchor when wall-clock vs monotonic uptime jumps (for example across
+  // macOS sleep/wake, where uptimeNanoseconds pauses while Date advances),
+  // without introducing sub-millisecond jitter between consecutive events.
+  if abs(fresh - eventEpochOffsetMs) > 50 {
+    eventEpochOffsetMs = fresh
+  }
+  return eventEpochOffsetMs
+}
+
 func observeOccurrence(_ event: CGEvent) {
-  occurrenceEpochMs = eventEpochOffsetMs + Double(event.timestamp) / 1_000_000
+  let offset = selfTestEvents == nil ? currentEventEpochOffsetMs() : eventEpochOffsetMs
+  occurrenceEpochMs = offset + Double(event.timestamp) / 1_000_000
 }
 var blockedModifiers = Set<String>()
 var modifierArmGeneration: [String: Int] = [:]
@@ -398,6 +414,15 @@ func handleFlagsChanged(_ event: CGEvent) {
         } else {
           markUp(binding.id)
         }
+        blockedModifiers.remove(binding.id)
+        modifierPressEpochMs.removeValue(forKey: binding.id)
+      } else if pendingModifierArms[binding.id] != nil || downBindingIds.contains(binding.id) || blockedModifiers.contains(binding.id) {
+        // The modifier flag cleared via a coalesced or non-matching keyCode
+        // event (e.g. Bluetooth keyboard keyCode 0 or focus/secure-input
+        // transition). Tear down pending/held state so the arm timer cannot
+        // fire a phantom `down` after release and the binding cannot stick.
+        cancelPendingModifierArm(binding.id)
+        markUp(binding.id)
         blockedModifiers.remove(binding.id)
         modifierPressEpochMs.removeValue(forKey: binding.id)
       }
@@ -678,7 +703,34 @@ func runSelfTest() {
     assert(selfTestEvents == ["down:right", "up:right"], "quick tap missing")
     releaseEverything()
     assert(selfTestEvents!.last == "cancel:right", "outage did not cancel")
+
+    // Regression: a modifier release arriving with keyCode 0 (e.g. coalesced or
+    // Bluetooth keyboard flagsChanged) must cancel any pending arm and release
+    // any held binding instead of leaving the binding stuck or firing a phantom
+    // delayed `down`.
+    reset(name)
+    handleFlagsChanged(event(code, flag | mask))
+    assert(pendingModifierArms["right"] != nil, "arm did not schedule")
+    handleFlagsChanged(event(0, 0))
+    assert(pendingModifierArms["right"] == nil, "non-matching release keyCode left pending arm alive")
+    assert(selfTestEvents == [], "non-matching release keyCode emitted unexpected events")
+
+    reset(name)
+    markDown("right")
+    handleFlagsChanged(event(0, 0))
+    assert(!downBindingIds.contains("right"), "non-matching release keyCode left binding stuck down")
+    assert(selfTestEvents == ["down:right", "up:right"], "non-matching release keyCode did not emit up")
   }
+
+  // Regression: wall-clock/uptime offset must re-anchor after sleep/wake jumps.
+  let savedOffset = eventEpochOffsetMs
+  let baselineUptimeNs: UInt64 = 10_000_000_000
+  let awakeEpochMs = savedOffset + Double(baselineUptimeNs) / 1_000_000
+  let afterSleepEpochMs = awakeEpochMs + 600_000 // +10 minutes wall-clock with frozen uptime
+  let reanchored = currentEventEpochOffsetMs(nowEpochMs: afterSleepEpochMs, uptimeNs: baselineUptimeNs)
+  assert(abs(reanchored - (savedOffset + 600_000)) < 0.01, "eventEpochOffsetMs did not re-anchor after sleep")
+  eventEpochOffsetMs = savedOffset
+
   print("PASS native shortcut physical-side, chord cancellation, release, tap, outage self-test")
 }
 
@@ -723,11 +775,43 @@ guard let eventTap = CGEvent.tapCreate(
   exit(2)
 }
 
+func shutdownHelper() {
+  dictationSessionActive = false
+  if let tap = activeEventTap {
+    CGEvent.tapEnable(tap: tap, enable: false)
+  }
+  CFRunLoopStop(CFRunLoopGetMain())
+}
+
+var stdinStat = stat()
+let stdinIsPipe = fstat(STDIN_FILENO, &stdinStat) == 0 && (stdinStat.st_mode & S_IFMT) == S_IFIFO
+
 DispatchQueue.global().async {
   while let line = readLine() {
     DispatchQueue.main.async { handleControlLine(line) }
   }
-  DispatchQueue.main.async { dictationSessionActive = false }
+  DispatchQueue.main.async {
+    if stdinIsPipe {
+      shutdownHelper()
+    } else {
+      dictationSessionActive = false
+    }
+  }
+}
+
+let parentPid = getppid()
+var parentExitSource: DispatchSourceProcess?
+if parentPid > 1 {
+  let source = DispatchSource.makeProcessSource(
+    identifier: parentPid,
+    eventMask: .exit,
+    queue: DispatchQueue.main
+  )
+  source.setEventHandler {
+    shutdownHelper()
+  }
+  source.resume()
+  parentExitSource = source
 }
 
 activeEventTap = eventTap
@@ -735,3 +819,4 @@ let runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap,
 CFRunLoopAddSource(CFRunLoopGetCurrent(), runLoopSource, .commonModes)
 CGEvent.tapEnable(tap: eventTap, enable: true)
 CFRunLoopRun()
+_ = parentExitSource

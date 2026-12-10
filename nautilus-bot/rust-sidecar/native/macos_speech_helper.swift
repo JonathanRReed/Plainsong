@@ -1317,19 +1317,20 @@ private final class RecognitionState: @unchecked Sendable {
       confidence = averageConfidence(result.bestTranscription)
     }
 
+    let emittedText = !candidate.isEmpty ? candidate : (result.isFinal ? text : "")
     var payload: LiveTranscriptPayload?
-    if !candidate.isEmpty, candidate != lastEmittedText || result.isFinal {
+    if !emittedText.isEmpty, emittedText != lastEmittedText || result.isFinal {
       payload = LiveTranscriptPayload(
         protocolVersion: protocolVersion,
         type: result.isFinal ? "final" : "partial",
         event: result.isFinal ? "final" : "partial",
-        text: candidate,
+        text: emittedText,
         language: language,
         confidence: confidence,
         isFinal: result.isFinal,
         contextualStringsApplied: contextualStringsApplied
       )
-      lastEmittedText = candidate
+      lastEmittedText = emittedText
     }
 
     if result.isFinal {

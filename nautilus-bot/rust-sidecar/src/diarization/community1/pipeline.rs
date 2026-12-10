@@ -141,6 +141,17 @@ pub(super) struct Clustering {
     pub hard: Vec<i32>,
 }
 
+fn is_valid_embedding(embedding: &[f32]) -> bool {
+    let mut sum_sq = 0.0_f64;
+    for &value in embedding {
+        if !value.is_finite() {
+            return false;
+        }
+        sum_sq += f64::from(value) * f64::from(value);
+    }
+    sum_sq.is_finite() && sum_sq > 0.0
+}
+
 /// `VBxClustering.__call__` followed by the pipeline's `hard[inactive] = -2`.
 /// `embeddings` is `chunks x LOCAL_SPEAKERS x EMBEDDING_DIM`; rows of chunks
 /// with no active speaker may be anything (they are never read).
@@ -150,7 +161,10 @@ pub(super) fn cluster(seg: &Segmentation, embeddings: &[f32], plda: &Plda) -> Cl
         let at = (c * LOCAL_SPEAKERS + s) * EMBEDDING_DIM;
         &embeddings[at..at + EMBEDDING_DIM]
     };
-    let train = training_pairs(seg);
+    let mut train = training_pairs(seg);
+    // Drop degenerate (zero-norm or non-finite) embeddings before AHC/PLDA/VBx
+    // so a failed or empty-mask window cannot inject NaN into clustering.
+    train.retain(|&(c, s)| is_valid_embedding(emb(c, s)));
     let inactive: Vec<bool> = (0..chunks)
         .flat_map(|c| (0..LOCAL_SPEAKERS).map(move |s| (c, s)))
         .map(|(c, s)| !seg.is_active(c, s))
@@ -227,7 +241,7 @@ pub(super) fn cluster(seg: &Segmentation, embeddings: &[f32], plda: &Plda) -> Cl
         .iter()
         .map(|c| c.iter().map(|v| v * v).sum::<f64>().sqrt())
         .collect();
-    let mut soft = vec![0.0f64; chunks * LOCAL_SPEAKERS * k];
+    let mut soft = vec![f64::NAN; chunks * LOCAL_SPEAKERS * k];
     let mut min_score = f64::INFINITY;
     for c in 0..chunks {
         for s in 0..LOCAL_SPEAKERS {
@@ -235,16 +249,25 @@ pub(super) fn cluster(seg: &Segmentation, embeddings: &[f32], plda: &Plda) -> Cl
                 continue;
             }
             let e = emb(c, s);
+            if !is_valid_embedding(e) {
+                continue;
+            }
             let norm = e
                 .iter()
                 .map(|&v| f64::from(v) * f64::from(v))
                 .sum::<f64>()
                 .sqrt();
             for (j, centroid) in centroids.iter().enumerate() {
+                let denom = norm * centroid_norms[j];
+                if denom <= 0.0 || !denom.is_finite() {
+                    continue;
+                }
                 let dot: f64 = centroid.iter().zip(e).map(|(a, &b)| a * f64::from(b)).sum();
-                let score = 2.0 - (1.0 - dot / (norm * centroid_norms[j]));
-                soft[(c * LOCAL_SPEAKERS + s) * k + j] = score;
-                min_score = min_score.min(score);
+                let score = 2.0 - (1.0 - dot / denom);
+                if score.is_finite() {
+                    soft[(c * LOCAL_SPEAKERS + s) * k + j] = score;
+                    min_score = min_score.min(score);
+                }
             }
         }
     }
@@ -253,6 +276,14 @@ pub(super) fn cluster(seg: &Segmentation, embeddings: &[f32], plda: &Plda) -> Cl
     } else {
         -1.0
     };
+    // Replace missing/non-finite cells with `floor` (matching pyannote's
+    // `np.nan_to_num`) so one degenerate speaker embedding cannot poison
+    // `max_assignment`'s sum with NaN and drop every speaker in the chunk.
+    for score in &mut soft {
+        if !score.is_finite() {
+            *score = floor;
+        }
+    }
     let mut hard = vec![-2i32; chunks * LOCAL_SPEAKERS];
     for c in 0..chunks {
         let mut rows: Vec<Vec<f64>> = Vec::with_capacity(LOCAL_SPEAKERS);
@@ -531,5 +562,27 @@ mod tests {
         // The last region opens and closes on the final frame: empty, dropped.
         assert_eq!(turns.len(), 1);
         assert!((turns[0].start - m(1.0)).abs() < 1e-12 && (turns[0].end - m(3.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn degenerate_embedding_is_replaced_with_floor_and_preserves_other_speakers() {
+        assert!(!is_valid_embedding(&[0.0; 4]));
+        assert!(!is_valid_embedding(&[1.0, f32::NAN, 0.0, 0.0]));
+        assert!(!is_valid_embedding(&[1.0, f32::INFINITY, 0.0, 0.0]));
+        assert!(is_valid_embedding(&[1.0, 0.0, 0.0, 0.0]));
+
+        // Before the fix, a NaN row when k >= 3 poisoned every complete
+        // assignment sum so max_assignment returned [None, None, None], wiping
+        // out the two valid speakers in the same 10-second chunk.
+        let floor = -1.0;
+        let rows_with_floor = vec![
+            vec![1.9, 0.2, 0.1],
+            vec![0.1, 1.8, 0.2],
+            vec![floor, floor, floor],
+        ];
+        let assigned = max_assignment(&rows_with_floor, 3);
+        assert_eq!(assigned[0], Some(0));
+        assert_eq!(assigned[1], Some(1));
+        assert_eq!(assigned[2], Some(2));
     }
 }

@@ -152,6 +152,9 @@ impl Plda {
 /// `scale * v / ||v||`.
 fn scale_to_norm(values: &mut [f64], scale: f64) {
     let norm = values.iter().map(|v| v * v).sum::<f64>().sqrt();
+    if norm <= 0.0 || !norm.is_finite() {
+        return;
+    }
     for value in values {
         *value = scale * *value / norm;
     }

@@ -69,8 +69,12 @@ impl VoiceActivityDetector {
 
     /// Process audio and detect speech segments
     pub fn detect_speech(&mut self, samples: &[f32]) -> Vec<SpeechSegment> {
-        let frame_size = self.config.frame_size;
+        let frame_size = self.config.frame_size.max(1);
         let sample_rate = self.config.sample_rate as f32;
+        if samples.is_empty() || self.config.sample_rate == 0 {
+            return Vec::new();
+        }
+        let total_duration = samples.len() as f64 / sample_rate as f64;
 
         let mut frames: Vec<(usize, f32)> = Vec::new();
         for (i, chunk) in samples.chunks(frame_size).enumerate() {
@@ -117,7 +121,7 @@ impl VoiceActivityDetector {
             } else if in_speech {
                 silence_count += 1;
                 if silence_count >= min_silence_frames {
-                    let speech_end = (i - silence_count + 1 + padding_frames).min(frames.len() - 1);
+                    let speech_end = (i - silence_count + 1 + padding_frames).min(frames.len());
                     let speech_duration = speech_end.saturating_sub(speech_start);
 
                     if speech_duration >= min_speech_frames {
@@ -129,7 +133,8 @@ impl VoiceActivityDetector {
 
                         segments.push(SpeechSegment {
                             start: speech_start as f64 * frame_size as f64 / sample_rate as f64,
-                            end: speech_end as f64 * frame_size as f64 / sample_rate as f64,
+                            end: (speech_end as f64 * frame_size as f64 / sample_rate as f64)
+                                .min(total_duration),
                             avg_energy_db: avg_energy,
                             confidence: ((avg_energy - threshold) / 20.0).clamp(0.0, 1.0),
                         });
@@ -142,7 +147,7 @@ impl VoiceActivityDetector {
         }
 
         if in_speech {
-            let speech_end = frames.len() - 1;
+            let speech_end = frames.len();
             let speech_duration = speech_end.saturating_sub(speech_start);
 
             if speech_duration >= min_speech_frames {
@@ -154,7 +159,8 @@ impl VoiceActivityDetector {
 
                 segments.push(SpeechSegment {
                     start: speech_start as f64 * frame_size as f64 / sample_rate as f64,
-                    end: speech_end as f64 * frame_size as f64 / sample_rate as f64,
+                    end: (speech_end as f64 * frame_size as f64 / sample_rate as f64)
+                        .min(total_duration),
                     avg_energy_db: avg_energy,
                     confidence: ((avg_energy - threshold) / 20.0).clamp(0.0, 1.0),
                 });
@@ -288,6 +294,15 @@ pub trait VadGate {
     /// Whether the gate is currently latched into the "speech" state.
     fn is_speaking(&self) -> bool;
 
+    /// Latch the gate into the "speech" state without emitting an edge.
+    ///
+    /// Used when a hands-free dictation session takes over after the idle
+    /// monitor already detected sustained speech in its pre-roll: if the user
+    /// finished a short utterance during hand-off, subsequent silence must
+    /// still trigger `SilenceStarted` instead of recording until the safety
+    /// ceiling.
+    fn prime_speech_started(&mut self);
+
     /// Frames (or model chunks) per second this gate was configured with,
     /// forwarded to callers/events exactly as `StreamingVadGate::frames_per_second`
     /// already is.
@@ -352,6 +367,10 @@ impl VadGate for EnergyThresholdVadGate {
 
     fn is_speaking(&self) -> bool {
         self.gate.is_speaking()
+    }
+
+    fn prime_speech_started(&mut self) {
+        self.gate.prime_speech_started();
     }
 
     fn frames_per_second(&self) -> f32 {
@@ -509,6 +528,15 @@ impl StreamingVadGate {
     /// Whether the gate is currently latched into the "speech" state.
     pub fn is_speaking(&self) -> bool {
         self.in_speech
+    }
+
+    /// Latch the gate directly into the speech state so trailing silence can
+    /// emit `SilenceStarted` after a hands-free pre-roll hand-off.
+    pub fn prime_speech_started(&mut self) {
+        self.in_speech = true;
+        self.above_run = 0;
+        self.onset_gap_run = 0;
+        self.below_run = 0;
     }
 
     /// Frames per second this gate was configured with (useful for callers
@@ -851,5 +879,45 @@ mod tests {
                 VadEdge::SpeechStarted,
             ]
         );
+    }
+
+    #[test]
+    fn detect_speech_and_trim_silence_preserve_final_speech_frame() {
+        let sample_rate = 16_000;
+        // 1.0s of leading silence followed by 0.6s (20 exact 30ms frames) of speech
+        // continuing right to the end of the buffer.
+        let mut samples = vec![0.0_f32; sample_rate as usize];
+        let speech_frames = 20;
+        let speech_samples = speech_frames * 480;
+        samples.extend(std::iter::repeat_n(0.2_f32, speech_samples));
+
+        let range = silence_trim_range(&samples, sample_rate, -40.0);
+        assert_eq!(
+            range.end,
+            samples.len(),
+            "speech continuing to the end of the buffer must not clip the final 30ms frame"
+        );
+        assert!(range.start <= sample_rate as usize);
+    }
+
+    #[test]
+    fn primed_vad_gate_triggers_silence_stop_on_trailing_silence() {
+        use super::{EnergyThresholdVadGate, VadGate};
+
+        let config = VadConfig {
+            frame_size: 480,
+            sample_rate: 16_000,
+            threshold_db: None,
+            min_speech_duration: 0.3,
+            min_silence_duration: 0.3,
+            padding_seconds: 0.0,
+        };
+        let mut gate = EnergyThresholdVadGate::new(&config);
+        gate.prime_speech_started();
+        assert!(gate.is_speaking());
+
+        let silence = vec![0.0_f32; 480 * 12];
+        assert_eq!(gate.push_samples(&silence), VadEdge::SilenceStarted);
+        assert!(!gate.is_speaking());
     }
 }
