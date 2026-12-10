@@ -1189,6 +1189,10 @@ impl Database {
 
     pub(crate) fn open_at_path(db_path: &Path, key: Option<&str>) -> Result<Self> {
         let conn = Connection::open(db_path)?;
+        // Wait briefly for concurrent read-only CLI/MCP readers to finish their
+        // rollback-journal shared lock instead of failing sidecar writes with
+        // immediate SQLITE_BUSY.
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
 
         // SQLCipher reports its library version even for an unkeyed plaintext
         // database, so encryption state must come from the successful key path.
@@ -12047,6 +12051,48 @@ mod tests {
         assert_eq!(version, CURRENT_SCHEMA_VERSION);
         assert_eq!(foreign_keys, 1);
         assert!(!db.is_encrypted().unwrap());
+    }
+
+    #[test]
+    fn writer_open_at_path_waits_for_concurrent_reader_instead_of_sqlite_busy() {
+        let path = std::env::temp_dir().join(format!(
+            "plainsong-busy-timeout-{}.db",
+            uuid::Uuid::new_v4()
+        ));
+        let writer = Database::open_at_path(&path, None).expect("open writer");
+        let reader = Database::open_read_only_at_path(&path, None).expect("open reader");
+
+        // Hold a shared read lock briefly on a background thread (mirroring a
+        // concurrent `plainsong-cli` or MCP query in rollback journal mode).
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let reader_thread = std::thread::spawn(move || {
+            reader
+                .conn
+                .execute_batch("BEGIN TRANSACTION; SELECT count(*) FROM sqlite_master;")
+                .expect("acquire shared read lock");
+            locked_tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            reader
+                .conn
+                .execute_batch("COMMIT;")
+                .expect("release shared read lock");
+        });
+        locked_rx.recv().unwrap();
+
+        let write_result = writer.conn.execute(
+            "INSERT INTO projects (id, name, created_at, updated_at) VALUES ('p-busy', 'Busy Test', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        );
+        reader_thread.join().unwrap();
+        drop(writer);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path.with_extension("db-journal"));
+
+        assert!(
+            write_result.is_ok(),
+            "writer connection must wait on busy_timeout instead of failing with SQLITE_BUSY: {:?}",
+            write_result.err()
+        );
     }
 
     #[test]

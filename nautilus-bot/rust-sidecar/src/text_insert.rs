@@ -3016,15 +3016,20 @@ pub(crate) fn capture_focused_field_text_via_accessibility(
     else {
         return Ok(None);
     };
+    let focused_element = UndoAxObject(focused_element);
 
-    let value_settable = ax_is_attribute_settable(focused_element, "AXValue")?;
+    // Refuse before reading AXValue so Quick-Fix fallback can never bypass
+    // secure-field protection and capture a password or secure input box.
+    if let Some(signal) = classify_focused_element_security(focused_element.0) {
+        return Err(dictation_secure_field::secure_field_capture_refusal_message(signal));
+    }
+
+    let value_settable = ax_is_attribute_settable(focused_element.0, "AXValue")?;
     if !value_settable {
-        unsafe { CFRelease(focused_element) };
         return Ok(None);
     }
 
-    let current_value = ax_copy_string_attribute(focused_element, "AXValue")?;
-    unsafe { CFRelease(focused_element) };
+    let current_value = ax_copy_string_attribute(focused_element.0, "AXValue")?;
 
     Ok(current_value
         .map(|value| value.trim().to_string())
@@ -4394,28 +4399,27 @@ pub(crate) fn replace_focused_field_text_via_accessibility(
         ));
     };
 
+    let focused_element = UndoAxObject(focused_element);
+
     // Same refusal as cursor insertion: a whole-field replacement into a
     // password box is still a write into a password box.
-    if let Some(signal) = classify_focused_element_security(focused_element) {
-        unsafe { CFRelease(focused_element) };
+    if let Some(signal) = classify_focused_element_security(focused_element.0) {
         return Err(AccessibilityInsertFailure::SecureField(signal));
     }
     if let Err(error) = ensure_focused_element_still_matches_target(
-        focused_element,
+        focused_element.0,
         target_app,
         target_app_bundle_id,
     ) {
-        unsafe { CFRelease(focused_element) };
         return Err(AccessibilityInsertFailure::TargetChanged(error));
     }
 
-    let role = ax_copy_string_attribute(focused_element, "AXRole")
+    let role = ax_copy_string_attribute(focused_element.0, "AXRole")
         .ok()
         .flatten()
         .unwrap_or_else(|| "unknown".to_string());
-    let value_settable = ax_is_attribute_settable(focused_element, "AXValue")?;
+    let value_settable = ax_is_attribute_settable(focused_element.0, "AXValue")?;
     if !value_settable {
-        unsafe { CFRelease(focused_element) };
         return Err(AccessibilityInsertFailure::Other(format!(
             "Focused element role '{}' does not allow replacing the focused field.",
             role
@@ -4423,15 +4427,13 @@ pub(crate) fn replace_focused_field_text_via_accessibility(
     }
 
     if let Err(error) = ensure_focused_element_still_matches_target(
-        focused_element,
+        focused_element.0,
         target_app,
         target_app_bundle_id,
     ) {
-        unsafe { CFRelease(focused_element) };
         return Err(AccessibilityInsertFailure::TargetChanged(error));
     }
-    if let Err(error) = ax_set_string_attribute(focused_element, "AXValue", text) {
-        unsafe { CFRelease(focused_element) };
+    if let Err(error) = ax_set_string_attribute(focused_element.0, "AXValue", text) {
         return Err(error.into());
     }
     // A successful AX setter can still be ignored by the target application.
@@ -4440,26 +4442,26 @@ pub(crate) fn replace_focused_field_text_via_accessibility(
         text,
         || {
             ensure_focused_element_still_matches_target(
-                focused_element,
+                focused_element.0,
                 target_app,
                 target_app_bundle_id,
             )
             .is_ok()
         },
         || {
-            ax_copy_string_attribute(focused_element, "AXValue")
+            ax_copy_string_attribute(focused_element.0, "AXValue")
                 .ok()
                 .flatten()
         },
         || std::thread::sleep(std::time::Duration::from_millis(40)),
     );
     if confirmed
-        && ax_is_attribute_settable(focused_element, "AXSelectedTextRange").unwrap_or(false)
+        && ax_is_attribute_settable(focused_element.0, "AXSelectedTextRange").unwrap_or(false)
     {
         let caret = text.encode_utf16().count();
         if let Ok(location) = isize::try_from(caret) {
             let _ = ax_set_cf_range_attribute(
-                focused_element,
+                focused_element.0,
                 "AXSelectedTextRange",
                 CFRange {
                     location,
@@ -4468,7 +4470,6 @@ pub(crate) fn replace_focused_field_text_via_accessibility(
             );
         }
     }
-    unsafe { CFRelease(focused_element) };
     Ok(confirmed)
 }
 
@@ -5109,45 +5110,84 @@ pub(crate) fn dispatch_macos_keystroke(
 
         let result = (|| -> Result<(), String> {
             let modifier_keys = [
-                (modifiers.control, CONTROL_KEYCODE, "control"),
-                (modifiers.option, OPTION_KEYCODE, "option"),
-                (modifiers.shift, SHIFT_KEYCODE, "shift"),
-                (modifiers.command, COMMAND_KEYCODE, "command"),
+                (
+                    modifiers.control,
+                    CONTROL_KEYCODE,
+                    CGEventFlags::CGEventFlagControl,
+                    "control",
+                ),
+                (
+                    modifiers.option,
+                    OPTION_KEYCODE,
+                    CGEventFlags::CGEventFlagAlternate,
+                    "option",
+                ),
+                (
+                    modifiers.shift,
+                    SHIFT_KEYCODE,
+                    CGEventFlags::CGEventFlagShift,
+                    "shift",
+                ),
+                (
+                    modifiers.command,
+                    COMMAND_KEYCODE,
+                    CGEventFlags::CGEventFlagCommand,
+                    "command",
+                ),
             ];
 
-            for (enabled, modifier_keycode, label) in modifier_keys {
+            // Build every event before posting any so an allocation failure
+            // can never leave a synthetic modifier key stuck down.
+            let mut modifier_downs = Vec::new();
+            let mut held_flags = CGEventFlags::CGEventFlagNull;
+            for (enabled, modifier_keycode, flag, label) in modifier_keys {
                 if !enabled {
                     continue;
                 }
+                held_flags.insert(flag);
                 let modifier_down =
                     CGEvent::new_keyboard_event(source.clone(), modifier_keycode, true)
                         .map_err(|_| format!("Failed to create {} key down event", label))?;
-                modifier_down.set_flags(flags);
-                modifier_down.post(CGEventTapLocation::Session);
-                std::thread::sleep(std::time::Duration::from_millis(KEYSTROKE_DELAY_MS));
+                modifier_down.set_flags(held_flags);
+                modifier_downs.push(modifier_down);
             }
 
             let key_down = CGEvent::new_keyboard_event(source.clone(), target_keycode, true)
                 .map_err(|_| "Failed to create target key down event".to_string())?;
             key_down.set_flags(flags);
-            key_down.post(CGEventTapLocation::Session);
-
-            std::thread::sleep(std::time::Duration::from_millis(KEYSTROKE_DELAY_MS));
 
             let key_up = CGEvent::new_keyboard_event(source.clone(), target_keycode, false)
                 .map_err(|_| "Failed to create target key up event".to_string())?;
             key_up.set_flags(flags);
-            key_up.post(CGEventTapLocation::Session);
 
-            std::thread::sleep(std::time::Duration::from_millis(KEYSTROKE_DELAY_MS));
-
-            for (enabled, modifier_keycode, label) in modifier_keys.into_iter().rev() {
+            let mut modifier_ups = Vec::new();
+            let mut remaining_flags = flags;
+            for (enabled, modifier_keycode, flag, label) in modifier_keys.into_iter().rev() {
                 if !enabled {
                     continue;
                 }
+                remaining_flags.remove(flag);
                 let modifier_up =
                     CGEvent::new_keyboard_event(source.clone(), modifier_keycode, false)
                         .map_err(|_| format!("Failed to create {} key up event", label))?;
+                // Explicitly clear released modifier flags instead of
+                // inheriting CombinedSessionState's still-held flags.
+                modifier_up.set_flags(remaining_flags);
+                modifier_ups.push(modifier_up);
+            }
+
+            for modifier_down in modifier_downs {
+                modifier_down.post(CGEventTapLocation::Session);
+                std::thread::sleep(std::time::Duration::from_millis(KEYSTROKE_DELAY_MS));
+            }
+
+            key_down.post(CGEventTapLocation::Session);
+            std::thread::sleep(std::time::Duration::from_millis(KEYSTROKE_DELAY_MS));
+
+            key_up.post(CGEventTapLocation::Session);
+            std::thread::sleep(std::time::Duration::from_millis(KEYSTROKE_DELAY_MS));
+
+            for modifier_up in modifier_ups {
                 modifier_up.post(CGEventTapLocation::Session);
                 std::thread::sleep(std::time::Duration::from_millis(KEYSTROKE_DELAY_MS));
             }
@@ -5803,6 +5843,7 @@ impl Drop for UnscheduledClipboardRestore {
 /// clipboard; a copy the user made in the meantime is left alone.
 #[cfg(target_os = "macos")]
 fn retain_unrequested_macos_clipboard_text(text: &str, owned_change_count: isize) -> bool {
+    let _writing = clipboard_write_lock();
     if macos_clipboard_change_count() != owned_change_count {
         return false;
     }
@@ -7025,6 +7066,52 @@ mod automatic_target_policy_tests {
         assert!(
             running < open,
             "check the app is running before `open` can launch it"
+        );
+    }
+
+    #[test]
+    fn focused_field_accessibility_capture_enforces_secure_field_guard_and_raii_release() {
+        let source = include_str!("text_insert.rs");
+        let start = source
+            .find("pub(crate) fn capture_focused_field_text_via_accessibility(")
+            .expect("capture_focused_field_text_via_accessibility exists");
+        let end = start
+            + source[start..]
+                .find("\n}\n")
+                .expect("function body terminator");
+        let body = &source[start..end];
+        let secure_check = body
+            .find("classify_focused_element_security(")
+            .expect("focused field capture must check secure field status");
+        let ax_read = body
+            .find("ax_copy_string_attribute(")
+            .expect("focused field capture reads AXValue");
+        assert!(
+            secure_check < ax_read,
+            "secure-field classification must run before reading AXValue"
+        );
+        assert!(
+            body.contains("UndoAxObject(focused_element)"),
+            "focused element must be wrapped in RAII CFRelease guard"
+        );
+
+        let retain_start = source
+            .find("fn retain_unrequested_macos_clipboard_text(")
+            .expect("retain_unrequested_macos_clipboard_text exists");
+        let retain_end = retain_start
+            + source[retain_start..]
+                .find("\n}\n")
+                .expect("retain function terminator");
+        let retain_body = &source[retain_start..retain_end];
+        let lock_pos = retain_body
+            .find("clipboard_write_lock()")
+            .expect("retain must hold clipboard_write_lock");
+        let count_pos = retain_body
+            .find("macos_clipboard_change_count()")
+            .expect("retain checks clipboard change count");
+        assert!(
+            lock_pos < count_pos,
+            "clipboard_write_lock must guard the changeCount check and pasteboard write"
         );
     }
 

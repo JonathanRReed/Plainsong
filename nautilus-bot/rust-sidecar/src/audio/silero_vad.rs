@@ -570,6 +570,9 @@ impl SileroBackedVadGate {
                     );
                     let mut fallback =
                         super::vad::EnergyThresholdVadGate::new(&self.fallback_config);
+                    if self.in_speech {
+                        fallback.prime_speech_started();
+                    }
                     // Feed through any samples buffered towards Silero's next
                     // chunk that never got a chance to be scored, so the
                     // fallback doesn't silently lose that audio.
@@ -632,6 +635,9 @@ impl VadGate for SileroBackedVadGate {
                     );
                     let mut fallback =
                         super::vad::EnergyThresholdVadGate::new(&self.fallback_config);
+                    if self.in_speech {
+                        fallback.prime_speech_started();
+                    }
                     let edge = fallback.push_samples(&self.pending_samples[chunk_start..]);
                     self.fallback = Some(fallback);
                     self.pending_samples.clear();
@@ -652,6 +658,15 @@ impl VadGate for SileroBackedVadGate {
             return fallback.is_speaking();
         }
         self.in_speech
+    }
+
+    fn prime_speech_started(&mut self) {
+        if let Some(fallback) = self.fallback.as_mut() {
+            fallback.prime_speech_started();
+        }
+        self.in_speech = true;
+        self.above_run = 0;
+        self.below_run = 0;
     }
 
     fn frames_per_second(&self) -> f32 {

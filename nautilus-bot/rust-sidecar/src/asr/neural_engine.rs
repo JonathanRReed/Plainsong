@@ -1898,8 +1898,17 @@ pub(crate) fn prewarm(models_root: &Path, spec: &ModelSpec) -> Result<(), Neural
     if result.is_ok() && with_vocabulary {
         let helper = slot.as_mut().expect("helper is loaded");
         if let Err(error) = ensure_vocabulary_loaded(helper, models_root) {
-            // Dictation works without it: the next request decodes plainly.
-            tracing::info!("The vocabulary model did not load: {error}");
+            if vocabulary_load_leaves_helper_usable(&error) {
+                // Dictation works without it: the next request decodes plainly.
+                tracing::info!("The vocabulary model did not load: {error}");
+            } else {
+                // A timeout, broken pipe, or protocol error leaves the helper's
+                // framing out of sync, so discard it instead of keeping it warm.
+                tracing::warn!(
+                    "The speech helper failed while loading vocabulary; resetting: {error}"
+                );
+                slot.take();
+            }
         }
     }
     match &result {
@@ -2055,6 +2064,21 @@ pub(crate) fn vocabulary_model_ready(models_root: &Path) -> bool {
     runtime_override() != RuntimeOverride::Ggml
         && PARAKEET_CTC_VOCABULARY.files_installed(models_root)
         && prepare_state(models_root, &PARAKEET_CTC_VOCABULARY) == PrepareState::Prepared
+}
+
+/// Whether a failed `loadVocabularyModel` leaves the helper's request/response
+/// pipe synchronized and safe to reuse for plain decoding.
+///
+/// An explicit helper refusal (`refused == true`) means the helper read our
+/// request and answered cleanly, so the next `transcribe` will stay in sync.
+/// A timeout, I/O failure, or protocol mismatch (`refused == false`) leaves the
+/// pipe potentially mid-frame or holding a late reply, so the helper must be
+/// dropped rather than reused.
+fn vocabulary_load_leaves_helper_usable(error: &NeuralError) -> bool {
+    matches!(
+        error,
+        NeuralError::Admission(_) | NeuralError::Engine(EngineFailure { refused: true, .. })
+    )
 }
 
 fn ensure_vocabulary_loaded(
@@ -2252,16 +2276,20 @@ pub(crate) fn transcribe_blocking(
         }
         drop(compile);
         let helper = slot.as_mut().expect("helper is loaded");
-        // A vocabulary model that will not load costs this dictation its
-        // vocabulary, not its transcript.
-        let vocabulary =
-            vocabulary.filter(|_| match ensure_vocabulary_loaded(helper, models_root) {
-                Ok(()) => true,
-                Err(error) => {
+        // A vocabulary model that is refused cleanly costs this dictation its
+        // vocabulary, not its transcript; a timeout or protocol error leaves
+        // the helper pipe desynchronized and must fail out so the helper is reset.
+        let vocabulary = match vocabulary {
+            Some(vocabulary) => match ensure_vocabulary_loaded(helper, models_root) {
+                Ok(()) => Some(vocabulary),
+                Err(error) if vocabulary_load_leaves_helper_usable(&error) => {
                     tracing::info!("Decoding without the vocabulary model: {error}");
-                    false
+                    None
                 }
-            });
+                Err(error) => return Err(error),
+            },
+            None => None,
+        };
         let mut payload = Vec::with_capacity(samples.len() * 4);
         for sample in samples {
             payload.extend_from_slice(&sample.to_le_bytes());
@@ -4507,6 +4535,19 @@ mod tests {
             transcription_timeout(16_000 * 90),
             TRANSCRIBE_TIMEOUT_FLOOR + Duration::from_secs(45)
         );
+    }
+
+    #[test]
+    fn vocabulary_load_timeout_or_desync_invalidates_helper_while_refusal_keeps_it() {
+        assert!(vocabulary_load_leaves_helper_usable(&refused(
+            "vocabulary model unsupported"
+        )));
+        assert!(vocabulary_load_leaves_helper_usable(
+            &NeuralError::Admission(anyhow::anyhow!("low memory"))
+        ));
+        assert!(!vocabulary_load_leaves_helper_usable(&engine(
+            "the speech helper did not answer within 60s"
+        )));
     }
 }
 

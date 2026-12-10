@@ -4883,7 +4883,12 @@ pub async fn shutdown_for_sidecar() {
     }
     asr::whisper::clear_all_cached_models();
     #[cfg(feature = "asr-transcribe-cpp")]
-    asr::transcribe_cpp::clear_cached_runtime();
+    {
+        asr::transcribe_cpp::clear_cached_runtime();
+        asr::neural_engine::stop_helper();
+    }
+    llm::bundled_local::clear_cached_runtime();
+    llm::native_text::end_idle_helper_unless(|_| false);
 }
 
 /// Adopt exact legacy recording paths into the canonical bundle table before

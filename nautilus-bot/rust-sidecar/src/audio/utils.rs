@@ -581,6 +581,13 @@ fn load_wav_file(path: &Path) -> Result<Vec<f32>> {
 
     let spec = reader.spec();
     tracing::info!("WAV spec: {:?}", spec);
+    if spec.sample_rate == 0 || spec.channels == 0 {
+        anyhow::bail!(
+            "Invalid WAV audio spec: sample_rate={}, channels={}",
+            spec.sample_rate,
+            spec.channels
+        );
+    }
 
     let samples: Vec<f32> = match spec.sample_format {
         hound::SampleFormat::Int => match spec.bits_per_sample {
@@ -597,6 +604,13 @@ fn load_wav_file(path: &Path) -> Result<Vec<f32>> {
 
     let samples = if spec.channels == 2 {
         stereo_to_mono(&samples)
+    } else if spec.channels > 2 {
+        let channels = usize::from(spec.channels);
+        let divisor = spec.channels as f32;
+        samples
+            .chunks_exact(channels)
+            .map(|frame| frame.iter().copied().sum::<f32>() / divisor)
+            .collect()
     } else {
         samples
     };
@@ -1430,5 +1444,29 @@ mod tests {
     fn known_host_buffer_counts_are_checked_and_bounded_by_window() {
         assert!(moonshine_host_bytes(usize::MAX).is_err());
         assert!(parakeet_host_bytes(usize::MAX).is_err());
+    }
+
+    #[test]
+    fn load_wav_downmixes_multichannel_audio_to_mono_and_rejects_zero_rate() {
+        let fixture = AudioFixture::wav(16_000, 4, 64, |_frame, channel| match channel {
+            0 => 16_000,
+            1 => 8_000,
+            2 => 0,
+            _ => -8_000,
+        });
+        let samples = load_audio_file(&fixture.0).expect("4-channel wav loads");
+        assert_eq!(samples.len(), 64);
+        let expected = ((16_000.0 + 8_000.0 + 0.0 - 8_000.0) / 32768.0) / 4.0;
+        assert!((samples[0] - expected).abs() < 1e-4, "got {}", samples[0]);
+
+        // Patch sample_rate to 0 in a valid WAV header to verify error instead of OOM/panic.
+        let zero_rate_path =
+            std::env::temp_dir().join(format!("plainsong-zero-rate-{}.wav", uuid::Uuid::new_v4()));
+        let mut bytes = std::fs::read(&fixture.0).unwrap();
+        bytes[24..28].copy_from_slice(&0u32.to_le_bytes());
+        std::fs::write(&zero_rate_path, &bytes).unwrap();
+        let err = load_audio_file(&zero_rate_path);
+        let _ = std::fs::remove_file(&zero_rate_path);
+        assert!(err.is_err(), "zero sample rate WAV must fail cleanly");
     }
 }

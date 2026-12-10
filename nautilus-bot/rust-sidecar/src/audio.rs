@@ -2029,6 +2029,7 @@ impl AudioCapture {
             session_max_seconds,
             sample_rate,
             &auto_stop,
+            seed_from_pre_roll,
             event_handle,
         );
 
@@ -2224,6 +2225,7 @@ impl AudioCapture {
         session_max_seconds: u64,
         sample_rate: u32,
         auto_stop: &DictationAutoStopConfig,
+        prime_speech: bool,
         event_handle: Option<SidecarHandle>,
     ) -> (Arc<AtomicBool>, Arc<DictationCaptureSink>) {
         // Scope the auto-stop VAD gate to this session *before* the capture callback
@@ -2259,11 +2261,15 @@ impl AudioCapture {
                     min_silence_duration: auto_stop.silence_timeout_seconds,
                     padding_seconds: 0.0,
                 };
-                Some(build_vad_gate(
+                let mut gate = build_vad_gate(
                     auto_stop.vad_backend,
                     &vad_config,
                     auto_stop.silero_model_path.as_deref(),
-                ))
+                );
+                if prime_speech {
+                    gate.prime_speech_started();
+                }
+                Some(gate)
             } else {
                 None
             };
@@ -2397,6 +2403,7 @@ impl AudioCapture {
             session_max_seconds,
             sample_rate,
             &auto_stop,
+            false,
             event_handle,
         );
         if let Err(error) = self.begin_aside_capture_checkpoint(session_id, sample_rate) {
@@ -4173,7 +4180,13 @@ impl AudioCapture {
         self.hands_free_monitor_active
             .store(false, Ordering::SeqCst);
         if let Some(handle) = self.hands_free_monitor_thread.take() {
-            let _ = handle.join();
+            if let Err(error) = join_thread_with_timeout(
+                handle,
+                Duration::from_millis(250),
+                "hands-free monitor thread",
+            ) {
+                tracing::warn!("{}", error);
+            }
         }
     }
 
@@ -6687,8 +6700,14 @@ mod meeting_aside_capture_tests {
             .unwrap();
             capture.dictation_aside_tap = Some(Arc::clone(&tap));
             capture.dictation_sample_rate = 24_000;
-            let (_, sink) =
-                capture.begin_dictation_capture_session(1, 600, 24_000, &auto_stop_off(), None);
+            let (_, sink) = capture.begin_dictation_capture_session(
+                1,
+                600,
+                24_000,
+                &auto_stop_off(),
+                false,
+                None,
+            );
             capture.begin_aside_capture_checkpoint(1, 24_000).unwrap();
             Some(sink)
         } else {
@@ -6865,6 +6884,7 @@ mod meeting_aside_capture_tests {
             session_max_seconds,
             RATE,
             &auto_stop_off(),
+            false,
             None,
         );
         for block in &blocks {
@@ -6959,5 +6979,57 @@ mod meeting_aside_capture_tests {
             .expect("the dictation keeps its audio");
         assert!(!wav.is_empty());
         assert!(audio.dictation_capture_interrupted());
+    }
+
+    #[test]
+    fn stop_hands_free_monitor_returns_without_joining_stalled_thread_forever() {
+        let mut audio = AudioCapture::new();
+        let (release_tx, release_rx) = bounded::<()>(1);
+        audio
+            .hands_free_monitor_active
+            .store(true, Ordering::SeqCst);
+        audio.hands_free_monitor_thread = Some(std::thread::spawn(move || {
+            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+        }));
+
+        let started = std::time::Instant::now();
+        audio.stop_hands_free_monitor();
+        let elapsed = started.elapsed();
+
+        let _ = release_tx.send(());
+        assert!(
+            !audio.is_hands_free_monitor_active(),
+            "monitor flag must be cleared on stop"
+        );
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "stop_hands_free_monitor must not block indefinitely on a stalled Core Audio worker (took {:?})",
+            elapsed
+        );
+    }
+
+    #[test]
+    fn hands_free_primed_session_emits_silence_stop_without_post_handoff_speech() {
+        let mut audio = AudioCapture::new();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let handle = SidecarHandle::new(tx);
+        let auto_stop = DictationAutoStopConfig {
+            enabled: true,
+            silence_timeout_seconds: 0.3,
+            vad_backend: super::VadBackendKind::EnergyThreshold,
+            silero_model_path: None,
+        };
+        let (_capture_stop, sink) =
+            audio.begin_dictation_capture_session(42, 600, 16_000, &auto_stop, true, Some(handle));
+
+        // Simulate a short utterance whose speech ended in the pre-roll before
+        // hand-off: only silence arrives once the session owns the stream.
+        sink.process_samples(&vec![0.0_f32; 16_000], 1);
+
+        let event = rx
+            .try_recv()
+            .expect("primed hands-free session must emit silence_stop on trailing silence");
+        assert!(event.contains("\"signal\":\"silence_stop\""), "{event}");
+        assert!(event.contains("\"sessionId\":42"), "{event}");
     }
 }
