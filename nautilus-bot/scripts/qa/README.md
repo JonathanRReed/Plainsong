@@ -51,6 +51,28 @@ The 8 GB exclusion covers the named state's app-tree and effective-memory budget
 
 Physical 8 GB hardware is unavailable. Simulated Light-tier footprint receipts do not qualify physical 8 GB behavior. Encrypted migration has source-test evidence only. The packaged encrypted journey remains unqualified. Neither has an exception.
 
+## Lessons from the beta.8 candidates (b29, b30)
+
+- In QA mode the app refuses an Electron profile outside the system temporary
+  directory (`electron/qa-user-data.ts`). Launched with a profile anywhere
+  else, the packaged app stops at startup with no window and no log. Put every
+  disposable profile root under `$TMPDIR`.
+- Every launch creates `~/Documents/Plainsong`, the export root, in the real
+  home folder. QA mode does not redirect it. On a Mac whose Documents folder
+  syncs through iCloud, that empty folder appears on every other Mac on the
+  account and can collide with a folder of the same name there. Check for that
+  before launching a packaged build on a second machine.
+- The retention capture as committed fails on beta.7 and later: cleanup is
+  skipped unless `meetingRetentionConfirmed` is true, and neither the seed nor
+  the script sets it. Set it in the disposable profile's settings before the
+  capture, and say so beside the receipt.
+- Run the whisper transcription capture first. It migrates the seed database;
+  the exports capture fails on an unmigrated one.
+- The footprint script runs its system-audio test while the state is still
+  labelled `idle-after-dictation`, so a slow host can charge the meeting's
+  graphics memory to that state. Read the per-sample values before trusting a
+  peak there.
+
 ## b27 QA checklist
 
 These commands are for the candidate qualification operator. This tooling change does not execute them. Run from `nautilus-bot/`. Use absolute paths outside the production app/profile and a disposable seeded QA profile containing the required local models and fixtures. Preserve raw outputs, screenshots and logs. Do not modify the signed candidate between capture and audit.
