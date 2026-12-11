@@ -64,6 +64,14 @@ use std::time::{Duration, Instant};
 /// acquiring the lock, which keeps the ordering identical (capture is still
 /// live, `is_dictating` has not been flipped) without parking a runtime thread
 /// or the mutex.
+/// Minimum tail wait after hotkey release so Core Audio's active capture buffer
+/// flushes into the ring even when the speaker is already silent.
+pub(crate) const DICTATION_STOP_CAPTURE_TAIL_MIN_MS: u64 = 35;
+/// Polling step while checking whether the speaker's final syllable has trailed off.
+pub(crate) const DICTATION_STOP_CAPTURE_TAIL_POLL_MS: u64 = 15;
+/// Maximum adaptive tail wait when the speaker releases the hotkey mid-word.
+pub(crate) const DICTATION_STOP_CAPTURE_TAIL_MAX_MS: u64 = 200;
+/// Nominal tail duration kept for meeting-aside frame accounting and legacy docs.
 pub(crate) const DICTATION_STOP_CAPTURE_TAIL_MS: u64 = 120;
 /// Core Audio can take just over three seconds to construct its first input
 /// stream after launch, especially while the audio server is waking. This is
@@ -763,18 +771,34 @@ pub(crate) struct DictationPartialBuffer {
 /// cannot reset a peak either: the popup and the main window poll on their own
 /// timers, and whichever read second would see an empty window. So the capture
 /// callback, the only writer, rotates the window instead.
+/// Lock-free level + adaptive background noise-floor tracker updated by the
+/// capture worker and read both by UI metering and the adaptive stop-tail wait.
 #[derive(Default)]
-struct DictationLevelMeter {
+pub(crate) struct DictationLevelMeter {
     current: AtomicU32,
     previous: AtomicU32,
+    latest_rms: AtomicU32,
+    noise_floor: AtomicU32,
+    last_recorded_us: AtomicU64,
     window_started_us: AtomicU64,
 }
 
 impl DictationLevelMeter {
     const WINDOW_US: u64 = 120_000;
+    const TAIL_VOICE_RATIO: f32 = 2.5;
+    const TAIL_VOICE_FLOOR: f32 = 0.012;
 
-    fn record(&self, rms: f32, now_us: u64) {
-        let level = (rms.clamp(0.0, 1.0) * u32::MAX as f32) as u32;
+    fn encode_unit(value: f32) -> u32 {
+        (value.clamp(0.0, 1.0) * u32::MAX as f32) as u32
+    }
+
+    fn decode_unit(encoded: u32) -> f32 {
+        encoded as f32 / u32::MAX as f32
+    }
+
+    pub(crate) fn record(&self, rms: f32, now_us: u64) {
+        let clamped = rms.clamp(0.0, 1.0);
+        let level = Self::encode_unit(clamped);
         let rotate = now_us
             .checked_sub(self.window_started_us.load(Ordering::Relaxed))
             .is_none_or(|elapsed| elapsed >= Self::WINDOW_US);
@@ -785,19 +809,55 @@ impl DictationLevelMeter {
         } else {
             self.current.fetch_max(level, Ordering::Relaxed);
         }
+
+        // Update instant RMS and dual-speed ambient noise floor: drop quickly
+        // toward quiet room tone, climb very slowly so speech does not raise it.
+        self.latest_rms.store(level, Ordering::Relaxed);
+        let had_samples = self.last_recorded_us.swap(now_us.max(1), Ordering::Relaxed) != 0;
+        let next_floor = if !had_samples {
+            clamped.min(0.05)
+        } else {
+            let prev = Self::decode_unit(self.noise_floor.load(Ordering::Relaxed));
+            if clamped < prev {
+                prev * 0.75 + clamped * 0.25
+            } else {
+                prev * 0.992 + clamped * 0.008
+            }
+        };
+        self.noise_floor
+            .store(Self::encode_unit(next_floor), Ordering::Relaxed);
     }
 
-    fn read(&self) -> f32 {
+    pub(crate) fn read(&self) -> f32 {
         let level = self
             .current
             .load(Ordering::Relaxed)
             .max(self.previous.load(Ordering::Relaxed));
-        level as f32 / u32::MAX as f32
+        Self::decode_unit(level)
     }
 
-    fn reset(&self) {
+    pub(crate) fn has_samples(&self) -> bool {
+        self.last_recorded_us.load(Ordering::Relaxed) != 0
+    }
+
+    /// Whether the most recent audio callback still carries active voice energy
+    /// above the room's adaptive background noise floor.
+    pub(crate) fn is_tail_voice_active(&self) -> bool {
+        if !self.has_samples() {
+            return false;
+        }
+        let latest = Self::decode_unit(self.latest_rms.load(Ordering::Relaxed));
+        let floor = Self::decode_unit(self.noise_floor.load(Ordering::Relaxed));
+        let threshold = (floor * Self::TAIL_VOICE_RATIO).max(Self::TAIL_VOICE_FLOOR);
+        latest > threshold
+    }
+
+    pub(crate) fn reset(&self) {
         self.current.store(0, Ordering::Relaxed);
         self.previous.store(0, Ordering::Relaxed);
+        self.latest_rms.store(0, Ordering::Relaxed);
+        self.noise_floor.store(0, Ordering::Relaxed);
+        self.last_recorded_us.store(0, Ordering::Relaxed);
         self.window_started_us.store(0, Ordering::Relaxed);
     }
 }
@@ -2789,8 +2849,14 @@ impl AudioCapture {
             }
         }
 
-        let mut samples = Vec::new();
+        let expected_samples = self.dictation_buffered_samples.load(Ordering::Relaxed) as usize;
+        let mut samples = Vec::with_capacity(expected_samples);
+        let mut peak = 0.0_f32;
+        let mut sum_sq = 0.0_f64;
         while let Some(sample) = self.dictation_buffer.pop() {
+            peak = peak.max(sample.abs());
+            let s = f64::from(sample);
+            sum_sq += s * s;
             samples.push(sample);
         }
         self.dictation_buffered_samples.store(0, Ordering::SeqCst);
@@ -2829,8 +2895,7 @@ impl AudioCapture {
             ));
         }
 
-        let peak = samples.iter().fold(0.0_f32, |p, s| p.max(s.abs()));
-        let rms = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
+        let rms = (sum_sq / samples.len() as f64).sqrt() as f32;
         tracing::info!(
             "Audio stats: peak={}, rms={}, duration={}ms",
             peak,
@@ -3005,6 +3070,10 @@ impl AudioCapture {
         // Normal speech RMS ~0.01-0.15, after sqrt: 0.1-0.39
         // Louder speech RMS ~0.1-0.5, after sqrt: 0.32-0.71
         raw.sqrt()
+    }
+
+    pub(crate) fn dictation_level_meter(&self) -> Arc<DictationLevelMeter> {
+        Arc::clone(&self.dictation_audio_level)
     }
 
     /// Prepare every enabled writer and capture stream without allowing a
@@ -7031,5 +7100,31 @@ mod meeting_aside_capture_tests {
             .expect("primed hands-free session must emit silence_stop on trailing silence");
         assert!(event.contains("\"signal\":\"silence_stop\""), "{event}");
         assert!(event.contains("\"sessionId\":42"), "{event}");
+    }
+
+    #[test]
+    fn dictation_level_meter_tracks_adaptive_noise_floor_and_tail_voice() {
+        let meter = super::DictationLevelMeter::default();
+        assert!(!meter.has_samples());
+        assert!(!meter.is_tail_voice_active());
+
+        // Establish a quiet room floor (~0.005 RMS).
+        for step in 0..8 {
+            meter.record(0.005, (step + 1) * 20_000);
+        }
+        assert!(meter.has_samples());
+        assert!(!meter.is_tail_voice_active());
+
+        // Mid-word speech spikes well above the floor.
+        meter.record(0.14, 200_000);
+        assert!(meter.is_tail_voice_active());
+
+        // Once speech trails back down to room tone, tail voice clears immediately.
+        meter.record(0.006, 220_000);
+        assert!(!meter.is_tail_voice_active());
+
+        meter.reset();
+        assert!(!meter.has_samples());
+        assert!(!meter.is_tail_voice_active());
     }
 }

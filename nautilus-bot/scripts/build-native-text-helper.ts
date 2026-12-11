@@ -56,6 +56,17 @@ if (!existsSync(builtPath)) {
 
 copyFileSync(builtPath, outputPath);
 
+const strip = spawnSync("/usr/bin/strip", [outputPath], {
+  cwd: repoRoot,
+  stdio: "inherit",
+});
+if (strip.error) {
+  throw strip.error;
+}
+if (strip.status !== 0) {
+  process.exit(strip.status ?? 1);
+}
+
 // Ad-hoc signature for local builds. electron-builder re-signs the packaged
 // copy with the Developer ID identity and these same entitlements, routed by
 // scripts/sign-macos.mjs.

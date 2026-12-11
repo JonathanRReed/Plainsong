@@ -51,7 +51,14 @@ fn build_macos_speech_helper() {
         });
     }
 
-    let mut swiftc_arguments: Vec<&str> = vec!["swiftc", "-O", "-target", SWIFT_TARGET];
+    let mut swiftc_arguments: Vec<&str> = vec![
+        "swiftc",
+        "-O",
+        "-Xlinker",
+        "-dead_strip",
+        "-target",
+        SWIFT_TARGET,
+    ];
     // `@available(macOS 26, *)` only guards the *runtime*: the SpeechAnalyzer
     // symbols behind it still have to resolve while compiling, so an SDK older
     // than macOS 26 cannot build that section at all and the whole app would
@@ -94,6 +101,16 @@ fn build_macos_speech_helper() {
     require_success("compile the required macOS Speech helper", &output);
     require_regular_file(&helper_path);
     ensure_executable(&helper_path);
+    let stripped = Command::new("/usr/bin/strip")
+        .arg(path_str(&helper_path))
+        .output()
+        .unwrap_or_else(|error| {
+            panic!(
+                "Failed to launch strip for the macOS Speech helper: {}",
+                error
+            )
+        });
+    require_success("strip the macOS Speech helper", &stripped);
     let signature = Command::new("/usr/bin/codesign")
         .args([
             "--force",

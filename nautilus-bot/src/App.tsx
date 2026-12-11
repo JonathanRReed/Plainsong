@@ -32,7 +32,6 @@ import { DataCacheProvider } from "@/hooks/data-cache-context";
 import { ProductReadinessProvider } from "@/features/readiness/product-readiness-context";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/components/theme-provider";
-import { FirstRunWizard } from "@/components/first-run-wizard";
 import { ToastProvider, useToast } from "@/components/toast";
 import { useParakeetUpgradeNotice } from "@/hooks/use-parakeet-upgrade-notice";
 import { matchNavShortcut } from "@/lib/nav-shortcuts";
@@ -53,6 +52,10 @@ import {
 
 const AppCommandPalette = lazy(async () => ({
   default: (await import("@/components/app-command-palette")).AppCommandPalette,
+}));
+
+const FirstRunWizard = lazy(async () => ({
+  default: (await import("@/components/first-run-wizard")).FirstRunWizard,
 }));
 
 /**
@@ -721,10 +724,10 @@ function AppShell() {
 
       {/* Opened by the first-run gate, or by hand from Settings, Home or Setup. */}
       {wizardMode && (
-        <>
+        <Suspense fallback={null}>
           <FirstRunWizard mode={wizardMode} onComplete={handleWizardComplete} />
           <LaunchInteractiveReporter marked={interactiveMarkedRef} />
-        </>
+        </Suspense>
       )}
     </>
   );

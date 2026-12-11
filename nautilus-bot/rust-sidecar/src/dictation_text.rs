@@ -2766,8 +2766,11 @@ fn dictation_fragment_repair_target(
             .filter(|word| !word.is_empty())
             .collect::<Vec<_>>()
     };
-    let intro =
-        regex::Regex::new(r"(?i)^\s*(?:it|this|that|there)\s+(?:will|shall)\s+be\s+").unwrap();
+    static WILL_SHALL_INTRO_PATTERN: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"(?i)^\s*(?:it|this|that|there)\s+(?:will|shall)\s+be\s+").unwrap()
+        });
+    let intro = &*WILL_SHALL_INTRO_PATTERN;
     let mut candidate_offset = 0;
     for draft_sentence in candidate.split_inclusive(['.', '?', '!']) {
         let range = candidate_offset..candidate_offset + draft_sentence.len();

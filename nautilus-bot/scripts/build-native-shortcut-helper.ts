@@ -25,7 +25,7 @@ mkdirSync(dirname(outputPath), { recursive: true });
 // active Command Line Tools SDK's deployment target.
 const result = spawnSync(
   "swiftc",
-  [sourcePath, "-O", "-target", deploymentTarget, "-o", outputPath],
+  [sourcePath, "-O", "-Xlinker", "-dead_strip", "-target", deploymentTarget, "-o", outputPath],
   {
     cwd: repoRoot,
     stdio: "inherit",
@@ -37,6 +37,17 @@ if (result.error) {
 }
 if (result.status !== 0) {
   process.exit(result.status ?? 1);
+}
+
+const strip = spawnSync("/usr/bin/strip", [outputPath], {
+  cwd: repoRoot,
+  stdio: "inherit",
+});
+if (strip.error) {
+  throw strip.error;
+}
+if (strip.status !== 0) {
+  process.exit(strip.status ?? 1);
 }
 
 const signature = spawnSync(

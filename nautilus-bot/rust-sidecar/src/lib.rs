@@ -67,6 +67,7 @@ mod dictation_adversarial_tests;
 mod dictation_checkpoint;
 mod dictation_cleanup;
 mod dictation_commands;
+mod dictation_continuation;
 pub mod dictation_correction_capture;
 #[cfg(test)]
 mod dictation_delivery_field_tests;

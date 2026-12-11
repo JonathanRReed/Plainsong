@@ -437,11 +437,16 @@ pub(super) fn compute_fbank_features(
     sample_rate: u32,
     num_mel_bins: usize,
 ) -> Result<Vec<f32>> {
+    if samples.is_empty() {
+        return Ok(Vec::new());
+    }
     let frame_size = FBANK_FRAME_SIZE;
     let frame_shift = FBANK_FRAME_SHIFT;
     let fft_size = 512;
+    let num_spectrum_bins = fft_size / 2 + 1;
+    let inv_fft_size = 1.0_f64 / fft_size as f64;
 
-    let pre_emphasis = 0.97;
+    let pre_emphasis = 0.97_f32;
     let mut emphasized: Vec<f32> = Vec::with_capacity(samples.len());
     emphasized.push(samples[0]);
     for i in 1..samples.len() {
@@ -454,39 +459,63 @@ pub(super) fn compute_fbank_features(
         (emphasized.len() - frame_size) / frame_shift + 1
     };
 
+    // Precompute the Hamming window, FFT plan, scratch buffers, and sparse mel
+    // filterbank spans once per call instead of rebuilding them on every 10 ms
+    // frame (which previously allocated and replanned FFTs 100 times per second).
+    let hamming: Vec<f64> = (0..frame_size)
+        .map(|i| {
+            let w = 0.54 - 0.46 * (2.0 * PI * i as f32 / (frame_size - 1) as f32).cos();
+            f64::from(w)
+        })
+        .collect();
+
     let mel_bank = create_mel_filterbank(fft_size, sample_rate as f32, num_mel_bins);
+    let sparse_mel: Vec<(usize, Vec<f64>)> = mel_bank
+        .into_iter()
+        .map(|row| {
+            let capped_len = row.len().min(num_spectrum_bins);
+            let row = &row[..capped_len];
+            let first = row.iter().position(|&w| w != 0.0);
+            let last = row.iter().rposition(|&w| w != 0.0);
+            match (first, last) {
+                (Some(s), Some(e)) => (s, row[s..=e].to_vec()),
+                _ => (0, Vec::new()),
+            }
+        })
+        .collect();
+
+    let mut planner = FftPlanner::<f64>::new();
+    let fft = planner.plan_fft_forward(fft_size);
+    let mut buffer = vec![rustfft::num_complex::Complex::new(0.0_f64, 0.0_f64); fft_size];
+    let mut fft_scratch =
+        vec![rustfft::num_complex::Complex::new(0.0_f64, 0.0_f64); fft.get_inplace_scratch_len()];
+    let mut power_spectrum = vec![0.0_f64; num_spectrum_bins];
 
     let mut all_features = Vec::with_capacity(num_frames * num_mel_bins);
 
     for frame_idx in 0..num_frames {
         let start = frame_idx * frame_shift;
-        let end = (start + frame_size).min(emphasized.len());
+        let len = (emphasized.len() - start).min(frame_size);
+        let slice = &emphasized[start..start + len];
 
-        let mut frame = vec![0.0f64; fft_size];
-        for i in 0..(end - start) {
-            let window = 0.54 - 0.46 * (2.0 * PI * i as f32 / (frame_size - 1) as f32).cos();
-            frame[i] = emphasized[start + i] as f64 * window as f64;
+        for i in 0..len {
+            buffer[i] = rustfft::num_complex::Complex::new(f64::from(slice[i]) * hamming[i], 0.0);
+        }
+        for slot in &mut buffer[len..fft_size] {
+            *slot = rustfft::num_complex::Complex::new(0.0, 0.0);
         }
 
-        let mut planner = FftPlanner::new();
-        let fft = planner.plan_fft_forward(fft_size);
-        let mut buffer: Vec<rustfft::num_complex::Complex<f64>> = frame
-            .iter()
-            .map(|&x| rustfft::num_complex::Complex::new(x, 0.0))
-            .collect();
-        fft.process(&mut buffer);
+        fft.process_with_scratch(&mut buffer, &mut fft_scratch);
 
-        let power_spectrum: Vec<f64> = buffer[..fft_size / 2 + 1]
-            .iter()
-            .map(|c| (c.norm_sqr() / fft_size as f64).max(1e-10))
-            .collect();
+        for (dst, c) in power_spectrum.iter_mut().zip(&buffer[..num_spectrum_bins]) {
+            *dst = (c.norm_sqr() * inv_fft_size).max(1e-10);
+        }
 
-        for mel_idx in 0..num_mel_bins {
-            let mut mel_energy = 0.0f64;
-            for (bin_idx, &weight) in mel_bank[mel_idx].iter().enumerate() {
-                if bin_idx < power_spectrum.len() {
-                    mel_energy += power_spectrum[bin_idx] * weight;
-                }
+        for (bin_start, weights) in &sparse_mel {
+            let mut mel_energy = 0.0_f64;
+            let spec_slice = &power_spectrum[*bin_start..*bin_start + weights.len()];
+            for (&power, &weight) in spec_slice.iter().zip(weights) {
+                mel_energy += power * weight;
             }
             let log_mel = (mel_energy + 1e-10).ln();
             all_features.push(log_mel as f32);
@@ -497,17 +526,18 @@ pub(super) fn compute_fbank_features(
     let num_features = all_features.len() / num_mel_bins;
     if num_features > 0 {
         let mut means = vec![0.0f32; num_mel_bins];
-        for frame_idx in 0..num_features {
-            for mel_idx in 0..num_mel_bins {
-                means[mel_idx] += all_features[frame_idx * num_mel_bins + mel_idx];
+        for frame in all_features.chunks_exact(num_mel_bins) {
+            for (mean, &val) in means.iter_mut().zip(frame) {
+                *mean += val;
             }
         }
-        for mel_idx in 0..num_mel_bins {
-            means[mel_idx] /= num_features as f32;
+        let inv_num_features = 1.0 / num_features as f32;
+        for mean in &mut means {
+            *mean *= inv_num_features;
         }
-        for frame_idx in 0..num_features {
-            for mel_idx in 0..num_mel_bins {
-                all_features[frame_idx * num_mel_bins + mel_idx] -= means[mel_idx];
+        for frame in all_features.chunks_exact_mut(num_mel_bins) {
+            for (val, &mean) in frame.iter_mut().zip(&means) {
+                *val -= mean;
             }
         }
     }
@@ -760,6 +790,20 @@ impl EmbeddingClusterer {
 
         let n = embeddings.len();
 
+        // Keep each cluster's running sum of member embeddings and its
+        // L2-normalized centroid side by side. Pre-normalizing turns pairwise
+        // cosine distance into a single dot product (no per-pair sqrt), and
+        // running sums update a merged centroid in O(d) instead of rescanning
+        // every member of the growing cluster.
+        let mut cluster_sums: Vec<Vec<f32>> = embeddings
+            .iter()
+            .map(|(_, _, e)| e.iter().copied().collect())
+            .collect();
+        let mut cluster_centroids: Vec<(Vec<f32>, bool)> = cluster_sums
+            .iter()
+            .map(|sum| normalize_centroid(sum))
+            .collect();
+
         // Collect pairwise distance statistics for debugging and cache every
         // pair that can cause a merge. Distances above the threshold need not
         // be retained: if no eligible pair remains, AHC stops before any
@@ -771,7 +815,7 @@ impl EmbeddingClusterer {
         let mut distances = BinaryHeap::new();
         for i in 0..n {
             for j in (i + 1)..n {
-                let distance = cosine_distance(&embeddings[i].2, &embeddings[j].2);
+                let distance = unit_cosine_distance(&cluster_centroids[i], &cluster_centroids[j]);
                 min_d = min_d.min(distance);
                 max_d = max_d.max(distance);
                 sum_d += distance;
@@ -799,8 +843,6 @@ impl EmbeddingClusterer {
         );
 
         let mut cluster_members: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
-        let mut cluster_centroids: Vec<Array1<f32>> =
-            embeddings.iter().map(|(_, _, e)| e.clone()).collect();
         let mut active = vec![true; n];
         // Incremented whenever a centroid changes. Heap entries carrying an
         // older generation are discarded lazily rather than requiring an
@@ -832,22 +874,13 @@ impl EmbeddingClusterer {
             generations[merge_i] += 1;
             num_active -= 1;
 
-            // Recompute the centroid of the merged cluster as the
-            // L2-normalized mean of all member embeddings.
-            let embedding_len = cluster_centroids[merge_i].len();
-            let mut new_centroid = vec![0.0f32; embedding_len];
-            for &member_idx in &cluster_members[merge_i] {
-                for (k, &val) in embeddings[member_idx].2.iter().enumerate() {
-                    new_centroid[k] += val;
-                }
+            // Update the merged cluster's running sum in O(d) and renormalize
+            // its centroid in place.
+            let moved_sum = std::mem::take(&mut cluster_sums[merge_j]);
+            for (dst, src) in cluster_sums[merge_i].iter_mut().zip(moved_sum) {
+                *dst += src;
             }
-            let norm: f32 = new_centroid.iter().map(|x| x * x).sum::<f32>().sqrt();
-            if norm > 1e-6 {
-                for val in &mut new_centroid {
-                    *val /= norm;
-                }
-            }
-            cluster_centroids[merge_i] = Array1::from(new_centroid);
+            update_centroid_in_place(&cluster_sums[merge_i], &mut cluster_centroids[merge_i]);
 
             for other in 0..n {
                 if !active[other] || other == merge_i {
@@ -858,7 +891,7 @@ impl EmbeddingClusterer {
                 } else {
                     (merge_i, other)
                 };
-                let distance = cosine_distance(&cluster_centroids[i], &cluster_centroids[j]);
+                let distance = unit_cosine_distance(&cluster_centroids[i], &cluster_centroids[j]);
                 if distance <= self.threshold {
                     distances.push(ClusterDistance {
                         distance,
@@ -1097,6 +1130,48 @@ impl Default for EmbeddingClusterer {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Normalize `sum` into a unit-length centroid plus a validity flag.
+fn normalize_centroid(sum: &[f32]) -> (Vec<f32>, bool) {
+    let norm = sum.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm > 0.0 {
+        let inv = 1.0 / norm;
+        (sum.iter().map(|&x| x * inv).collect(), true)
+    } else {
+        (vec![0.0; sum.len()], false)
+    }
+}
+
+/// Update an existing normalized centroid buffer in place from `sum`.
+fn update_centroid_in_place(sum: &[f32], target: &mut (Vec<f32>, bool)) {
+    let norm = sum.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm > 1e-6 {
+        let inv = 1.0 / norm;
+        for (dst, &val) in target.0.iter_mut().zip(sum) {
+            *dst = val * inv;
+        }
+        target.1 = true;
+    } else if norm > 0.0 {
+        let inv = 1.0 / norm;
+        for (dst, &val) in target.0.iter_mut().zip(sum) {
+            *dst = val * inv;
+        }
+        target.1 = true;
+    } else {
+        target.0.fill(0.0);
+        target.1 = false;
+    }
+}
+
+/// Fast cosine distance between two pre-normalized centroids.
+#[inline]
+fn unit_cosine_distance(a: &(Vec<f32>, bool), b: &(Vec<f32>, bool)) -> f32 {
+    if !a.1 || !b.1 {
+        return 1.0;
+    }
+    let dot: f32 = a.0.iter().zip(&b.0).map(|(&x, &y)| x * y).sum();
+    (1.0 - dot).max(0.0)
 }
 
 /// Compute cosine distance between two vectors

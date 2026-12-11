@@ -1532,6 +1532,28 @@ fn run_native_with_deadline(
         completed_native_transcript(outcome, stop, &model_label, budget, audio_seconds)?;
 
     let measured_word_timestamps = has_complete_native_word_alignment(&transcript);
+    let load_ms = runtime.load_ms;
+
+    // A long meeting or batch window grows ggml's Metal/host compute scratch to
+    // its high-water mark. Rotating only the lightweight Session (keeping the
+    // loaded Model weights resident) releases that scratch before later short
+    // dictations without paying model-load cost again.
+    const SESSION_ROTATE_AUDIO_SECONDS: f64 = 20.0;
+    if audio_seconds >= SESSION_ROTATE_AUDIO_SECONDS {
+        match runtime._model.session() {
+            Ok(fresh_session) => {
+                runtime.session = fresh_session;
+            }
+            Err(error) => {
+                tracing::debug!(
+                    "Could not rotate transcribe.cpp session after {:.1}s decode: {}",
+                    audio_seconds,
+                    error
+                );
+            }
+        }
+    }
+
     mark_runtime_used();
     Ok(NativeRun {
         text: transcript.text.clone(),
@@ -1539,7 +1561,7 @@ fn run_native_with_deadline(
         token_probabilities: transcript.tokens.iter().map(|token| token.p).collect(),
         timestamp_kind: transcript.timestamp_kind,
         measured_word_timestamps,
-        load_ms: runtime.load_ms,
+        load_ms,
         language: transcript.language.clone(),
     })
 }

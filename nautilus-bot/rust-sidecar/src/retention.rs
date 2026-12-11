@@ -1255,9 +1255,11 @@ pub(crate) async fn apply_meeting_transcript_only_storage_policy(
 }
 
 pub(crate) fn is_meeting_placeholder_title(value: &str) -> bool {
-    Regex::new(r"^Meeting - \d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
-        .expect("valid meeting placeholder title regex")
-        .is_match(value.trim())
+    static MEETING_PLACEHOLDER_TITLE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+        Regex::new(r"^Meeting - \d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
+            .expect("valid meeting placeholder title regex")
+    });
+    MEETING_PLACEHOLDER_TITLE.is_match(value.trim())
 }
 
 pub(crate) fn build_meeting_title_from_summary(summary: &str) -> Option<String> {

@@ -44,6 +44,7 @@
     "release:win": "bun scripts/assert-host-platform.ts win32 && bun run sidecar:build:release && bun run shortcut-helper:build && bun run calendar-helper:build && bun run language-model-helper:build && bun run asr-helper:build && bun run text-helper:build && bun run build:renderer && bun run build:electron && electron-builder --win nsis --publish never",
     "test:rust": "bun scripts/cargo-sidecar.ts test --locked --lib --bins",
     "benchmark:latency": "bun scripts/cargo-sidecar.ts run --release --locked --bin benchmark-latency --",
+    "bench:physical": "bun scripts/bench-physical.ts",
     "eval:asr-wer": "bun scripts/eval-asr-wer.ts",
     "pin:hf-artifact": "bun scripts/pin-hf-artifact.ts",
     "gate:dictation-latency": "bun scripts/verify-dictation-latency.ts --input artifacts/qa/dictation-latency.json",

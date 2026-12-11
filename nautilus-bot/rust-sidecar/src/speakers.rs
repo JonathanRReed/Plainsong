@@ -8,20 +8,31 @@
 //! not rename or re-sign anything.
 
 use super::*;
+use std::sync::LazyLock;
+
+static INTRO_SPEAKER_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:this is|i am|i'm|my name is)\s+([a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+)?)\b")
+        .expect("valid intro regex")
+});
+static NEXT_SPEAKER_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b(?:next is|up next is|here is|here's)\s+([a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+)?)\b",
+    )
+    .expect("valid next regex")
+});
+static SPEAKING_SPEAKER_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b([a-z][a-z'\-]+)\s+(?:speaking|here|talking)\b").expect("valid speaker regex")
+});
+static GENERIC_SPEAKER_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^speaker\s*\d+$").expect("valid speaker regex"));
 
 pub(crate) fn infer_speaker_aliases_from_segments(
     segments: &[models::TranscriptSegment],
 ) -> std::collections::HashMap<String, String> {
     let mut aliases = std::collections::HashMap::new();
-    let intro_pattern =
-        Regex::new(r"\b(?:this is|i am|i'm|my name is)\s+([a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+)?)\b")
-            .expect("valid intro regex");
-    let next_pattern = Regex::new(
-        r"\b(?:next is|up next is|here is|here's)\s+([a-z][a-z'\-]+(?:\s+[a-z][a-z'\-]+)?)\b",
-    )
-    .expect("valid next regex");
-    let speaker_pattern = Regex::new(r"\b([a-z][a-z'\-]+)\s+(?:speaking|here|talking)\b")
-        .expect("valid speaker regex");
+    let intro_pattern = &*INTRO_SPEAKER_PATTERN;
+    let next_pattern = &*NEXT_SPEAKER_PATTERN;
+    let speaker_pattern = &*SPEAKING_SPEAKER_PATTERN;
 
     for (index, segment) in segments.iter().enumerate() {
         let Some(speaker_id) = segment
@@ -766,10 +777,7 @@ pub(crate) fn normalize_person_name(raw: &str) -> Option<String> {
 
 pub(crate) fn is_generic_speaker_name(name: &str) -> bool {
     let trimmed = name.trim().to_lowercase();
-    trimmed == "unknown"
-        || Regex::new(r"^speaker\s*\d+$")
-            .expect("valid speaker regex")
-            .is_match(&trimmed)
+    trimmed == "unknown" || GENERIC_SPEAKER_PATTERN.is_match(&trimmed)
 }
 
 #[cfg(test)]

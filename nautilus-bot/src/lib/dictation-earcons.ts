@@ -7,7 +7,30 @@ type EarconNote = {
   delayMs?: number;
 };
 
+const IDLE_CLOSE_DELAY_MS = 1200;
+
 let sharedContext: AudioContext | null = null;
+let idleCloseTimer: ReturnType<typeof setTimeout> | null = null;
+
+function cancelIdleClose(): void {
+  if (idleCloseTimer !== null) {
+    clearTimeout(idleCloseTimer);
+    idleCloseTimer = null;
+  }
+}
+
+function scheduleIdleClose(context: AudioContext, delayMs: number): void {
+  cancelIdleClose();
+  idleCloseTimer = setTimeout(() => {
+    idleCloseTimer = null;
+    if (sharedContext === context) {
+      sharedContext = null;
+      if (typeof context.close === "function" && context.state !== "closed") {
+        void context.close().catch(() => {});
+      }
+    }
+  }, delayMs);
+}
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === "undefined") {
@@ -22,7 +45,7 @@ function getAudioContext(): AudioContext | null {
     return null;
   }
 
-  if (!sharedContext) {
+  if (!sharedContext || sharedContext.state === "closed") {
     sharedContext = new AudioContextCtor();
   }
 
@@ -56,6 +79,7 @@ export async function playDictationEarcon(type: DictationEarcon): Promise<boolea
   }
 
   try {
+    cancelIdleClose();
     if (context.state === "suspended") {
       await context.resume();
     }
@@ -65,11 +89,14 @@ export async function playDictationEarcon(type: DictationEarcon): Promise<boolea
     masterGain.gain.value = 0.9;
     masterGain.connect(context.destination);
 
+    let maxNoteEndOffsetMs = 0;
     for (const note of notesForEarcon(type)) {
       const oscillator = context.createOscillator();
       const gainNode = context.createGain();
-      const noteStart = startAt + (note.delayMs ?? 0) / 1000;
+      const delayMs = note.delayMs ?? 0;
+      const noteStart = startAt + delayMs / 1000;
       const noteEnd = noteStart + note.durationMs / 1000;
+      maxNoteEndOffsetMs = Math.max(maxNoteEndOffsetMs, delayMs + note.durationMs);
 
       oscillator.type = type === "error" ? "triangle" : "sine";
       oscillator.frequency.setValueAtTime(note.frequency, noteStart);
@@ -84,6 +111,9 @@ export async function playDictationEarcon(type: DictationEarcon): Promise<boolea
       oscillator.stop(noteEnd + 0.02);
     }
 
+    // Release the AudioContext once the earcon settles so Chromium's Audio
+    // Service and macOS coreaudiod do not remain pinned forever while idle.
+    scheduleIdleClose(context, maxNoteEndOffsetMs + IDLE_CLOSE_DELAY_MS);
     return true;
   } catch {
     return false;

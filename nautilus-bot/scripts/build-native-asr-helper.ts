@@ -66,9 +66,13 @@ run("swift", [
   "--scratch-path",
   scratchPath,
   "--force-resolved-versions",
+  "-Xlinker",
+  "-dead_strip",
 ]);
 
 copyFileSync(resolve(scratchPath, "release/PlainsongAsrHelper"), outputPath);
+
+run("/usr/bin/strip", [outputPath]);
 
 // Ad-hoc signature for local builds, with the hardened runtime so a dev run
 // exercises the same runtime policy as the shipped binary. electron-builder

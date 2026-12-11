@@ -34,8 +34,14 @@ llama-cpp-2 = { version = "=0.1.160", default-features = false, features = ["com
 llama-cpp-2 = { version = "=0.1.160", default-features = false, features = ["common", "metal"] }
 
 [profile.release]
-opt-level = 3
+opt-level = "s"
 lto = true
 codegen-units = 1
 panic = "unwind"
 strip = false
+
+[profile.release.package.llama-cpp-sys-2]
+opt-level = 3
+
+[profile.release.package.llama-cpp-2]
+opt-level = 3

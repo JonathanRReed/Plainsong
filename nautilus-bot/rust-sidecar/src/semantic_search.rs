@@ -66,8 +66,8 @@ impl Ord for RankedHit {
 }
 
 pub(crate) struct SemanticRanker {
-    query: Vec<f64>,
-    query_norm: f64,
+    query_unit: Vec<f64>,
+    query_is_zero: bool,
     limit: usize,
     best: BinaryHeap<Reverse<RankedHit>>,
 }
@@ -83,11 +83,24 @@ impl SemanticRanker {
         if limit > 1_000 {
             bail!("Too many semantic search results were requested.");
         }
-        let query: Vec<f64> = query.iter().map(|value| f64::from(*value)).collect();
-        let query_norm = query.iter().map(|value| value * value).sum::<f64>().sqrt();
+        let query_norm = query
+            .iter()
+            .map(|&value| {
+                let v = f64::from(value);
+                v * v
+            })
+            .sum::<f64>()
+            .sqrt();
+        let query_is_zero = query_norm == 0.0;
+        let query_unit: Vec<f64> = if query_is_zero {
+            vec![0.0; query.len()]
+        } else {
+            let inv = 1.0 / query_norm;
+            query.iter().map(|&value| f64::from(value) * inv).collect()
+        };
         Ok(Self {
-            query,
-            query_norm,
+            query_unit,
+            query_is_zero,
             limit,
             best: BinaryHeap::new(),
         })
@@ -95,7 +108,7 @@ impl SemanticRanker {
 
     pub(crate) fn push(&mut self, mut row: RawEmbeddingRow) {
         if self.limit == 0
-            || row.embedding.len() != self.query.len() * 4
+            || row.embedding.len() != self.query_unit.len() * 4
             || !row.hit.start_time.is_finite()
             || !row.hit.end_time.is_finite()
             || row.hit.start_time < 0.0
@@ -103,20 +116,25 @@ impl SemanticRanker {
         {
             return;
         }
-        let mut dot = 0.0;
-        let mut norm = 0.0;
-        for (bytes, query) in row.embedding.chunks_exact(4).zip(&self.query) {
-            let value = f64::from(f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
-            if !value.is_finite() {
-                return;
-            }
+        // Keep the inner dot/norm accumulation branch-free so LLVM can unroll
+        // and vectorize it on NEON/AVX. Any NaN or +/-Inf element makes `norm`
+        // (a sum of non-negative squares) non-finite, so a single post-loop
+        // check rejects every invalid vector identically.
+        let mut dot = 0.0_f64;
+        let mut norm = 0.0_f64;
+        let (chunks, _) = row.embedding.as_chunks::<4>();
+        for (bytes, &query) in chunks.iter().zip(&self.query_unit) {
+            let value = f64::from(f32::from_le_bytes(*bytes));
             dot += value * query;
             norm += value * value;
         }
-        let score = if norm == 0.0 || self.query_norm == 0.0 {
+        if !norm.is_finite() || !dot.is_finite() {
+            return;
+        }
+        let score = if norm == 0.0 || self.query_is_zero {
             0.0
         } else {
-            (dot / (norm.sqrt() * self.query_norm)).clamp(-1.0, 1.0)
+            (dot / norm.sqrt()).clamp(-1.0, 1.0)
         };
         if !score.is_finite() {
             return;

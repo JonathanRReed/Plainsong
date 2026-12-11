@@ -127,6 +127,14 @@ files:
   # `@scope/name`, which can never match anything. The test compares the two
   # sides on that same first segment for the same reason.
   - "!node_modules/!(argparse|builder-util-runtime|debug|electron-updater|fs-extra|graceful-fs|jose|js-yaml|jsonfile|lazy-val|lodash.escaperegexp|lodash.isequal|ms|proper-lockfile|retry|sax|semver|signal-exit|tiny-typed-emitter|universalify)/**"
+  # Strip source maps, TypeScript declarations, and browser/webapi bundles from
+  # the remaining main-process runtime packages inside app.asar.
+  - "!node_modules/**/*.map"
+  - "!node_modules/**/*.d.ts"
+  - "!node_modules/**/*.d.mts"
+  - "!node_modules/js-yaml/dist/**"
+  - "!node_modules/jose/dist/browser/**"
+  - "!node_modules/jose/dist/webapi/**"
 
 extraResources:
   # Keep the project's MIT license and generated dependency attributions beside

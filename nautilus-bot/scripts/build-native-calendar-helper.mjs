@@ -43,6 +43,8 @@ const compile = spawnSync(
   [
     sourcePath,
     "-O",
+    "-Xlinker",
+    "-dead_strip",
     "-target",
     deploymentTarget,
     "-framework",
@@ -77,6 +79,17 @@ if (compile.error) {
 }
 if (compile.status !== 0) {
   process.exit(compile.status ?? 1);
+}
+
+const strip = spawnSync("/usr/bin/strip", [outputPath], {
+  cwd: repoRoot,
+  stdio: "inherit",
+});
+if (strip.error) {
+  throw strip.error;
+}
+if (strip.status !== 0) {
+  process.exit(strip.status ?? 1);
 }
 
 // Ad-hoc signature for local builds. electron-builder re-signs the packaged

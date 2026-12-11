@@ -1131,14 +1131,14 @@ mod focused_application_identity_tests {
     fn paste_request_wait_returns_on_request_or_at_the_deadline() {
         use std::time::{Duration, Instant};
 
-        let requested = Arc::new(AtomicBool::new(false));
+        let requested = Arc::new(PasteRequestSignal::new());
         assert!(!wait_for_paste_request(&requested, Instant::now()));
 
         let started = Instant::now();
         let late = Arc::clone(&requested);
         let requester = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(20));
-            late.store(true, Ordering::SeqCst);
+            late.mark_requested();
         });
         assert!(wait_for_paste_request(
             &requested,
@@ -1146,6 +1146,86 @@ mod focused_application_identity_tests {
         ));
         assert!(started.elapsed() < Duration::from_secs(5));
         requester.join().unwrap();
+    }
+
+    #[test]
+    fn skippable_unfulfilled_pasteboard_types_cover_file_promises_and_dynamic_flavors() {
+        assert!(is_skippable_unfulfilled_pasteboard_type(
+            "com.apple.NSFilePromiseItemMetaData"
+        ));
+        assert!(is_skippable_unfulfilled_pasteboard_type(
+            "com.apple.pasteboard.promised-file-url"
+        ));
+        assert!(is_skippable_unfulfilled_pasteboard_type(
+            "dyn.ah62d4rv4gu8yc6durvwwaznwmuuha2pxsvw0e55bsmwca7d3sbwu"
+        ));
+        assert!(is_skippable_unfulfilled_pasteboard_type(
+            "org.nspasteboard.TransientType"
+        ));
+        assert!(!is_skippable_unfulfilled_pasteboard_type(
+            "public.utf8-plain-text"
+        ));
+        assert!(!is_skippable_unfulfilled_pasteboard_type("public.png"));
+    }
+
+    #[test]
+    fn adaptive_paste_pacing_and_settle_gate_accelerate_local_apps_and_protect_remote_vms() {
+        for local in [
+            "com.apple.Safari",
+            "com.apple.Terminal",
+            "com.microsoft.VSCode",
+            "com.tinyspeck.slackmacgap",
+            "dev.zed.Zed",
+        ] {
+            assert!(!is_remote_control_client(local), "{local}");
+            assert_eq!(
+                shortcut_keystroke_delay_ms(Some(local)),
+                LOCAL_KEYSTROKE_DELAY_MS
+            );
+            assert_eq!(
+                clipboard_restore_delay_ms(Some(local)),
+                DICTATION_PASTE_CLIPBOARD_RESTORE_DELAY_MS
+            );
+        }
+        for remote in [
+            "com.microsoft.rdc.macos",
+            "COM.MICROSOFT.WINDOWSAPP",
+            "com.apple.ScreenSharing",
+            "com.vmware.fusion",
+            "com.parallels.desktop.console",
+            "com.utmapp.UTM",
+            "com.citrix.receiver.icaviewer.mac",
+            "tv.parsec.www",
+        ] {
+            assert!(is_remote_control_client(remote), "{remote}");
+            assert_eq!(
+                shortcut_keystroke_delay_ms(Some(remote)),
+                REMOTE_KEYSTROKE_DELAY_MS
+            );
+            assert_eq!(
+                clipboard_restore_delay_ms(Some(remote)),
+                REMOTE_CLIPBOARD_RESTORE_DELAY_MS
+            );
+        }
+        assert_eq!(shortcut_keystroke_delay_ms(None), REMOTE_KEYSTROKE_DELAY_MS);
+
+        let mut gate = PasteSettleGate::default();
+        let t0 = std::time::Instant::now();
+        assert_eq!(
+            gate.wait_with(t0, |_| panic!("first paste must not wait")),
+            std::time::Duration::ZERO
+        );
+        gate.posted(t0);
+        let mut slept = None;
+        let waited = gate.wait_with(t0 + std::time::Duration::from_millis(30), |d| {
+            slept = Some(d)
+        });
+        assert_eq!(waited, std::time::Duration::from_millis(70));
+        assert_eq!(slept, Some(std::time::Duration::from_millis(70)));
+        assert_eq!(
+            gate.remaining(t0 + PASTE_SETTLE_WINDOW),
+            std::time::Duration::ZERO
+        );
     }
 
     #[test]
@@ -5058,6 +5138,145 @@ pub(crate) fn read_clipboard_text() -> Result<String, String> {
     Err("Clipboard read is not implemented on this platform yet.".to_string())
 }
 
+/// Gap between synthetic key events for local macOS apps: enough for the window
+/// server to stamp each event in order while cutting ~20 ms from every paste.
+#[cfg(any(test, target_os = "macos"))]
+const LOCAL_KEYSTROKE_DELAY_MS: u64 = 3;
+
+/// Wider keystroke gap for remote desktop, screen-sharing, and VM clients that
+/// track modifiers from their own event stream and can drop Cmd if posted too fast.
+#[cfg(any(test, target_os = "macos"))]
+const REMOTE_KEYSTROKE_DELAY_MS: u64 = 15;
+
+/// Extended clipboard-restore delay for remote desktop / VM clients whose
+/// clipboard bridge forwards Cmd+V reads more slowly than local macOS apps.
+#[cfg(any(test, target_os = "macos"))]
+const REMOTE_CLIPBOARD_RESTORE_DELAY_MS: u64 = 900;
+
+/// Minimum settle spacing between back-to-back native pastes.
+#[cfg(any(test, target_os = "macos"))]
+const PASTE_SETTLE_WINDOW: std::time::Duration = std::time::Duration::from_millis(100);
+
+#[cfg(any(test, target_os = "macos"))]
+const REMOTE_CONTROL_CLIENTS: &[&str] = &[
+    "com.microsoft.rdc.macos",
+    "com.microsoft.windowsapp",
+    "com.apple.ScreenSharing",
+    "com.philandro.anydesk",
+    "com.amazon.workspaces",
+];
+
+#[cfg(any(test, target_os = "macos"))]
+const REMOTE_CONTROL_FAMILIES: &[&str] = &[
+    "com.vmware.",
+    "com.omnissa.",
+    "com.parallels.",
+    "com.utmapp.",
+    "org.virtualbox.",
+    "com.citrix.",
+    "com.p5sys.jump.",
+    "com.edovia.screens",
+    "com.realvnc.",
+    "com.teamviewer.",
+    "tv.parsec.",
+    "com.lemonmojo.royaltsx",
+    "com.devolutions.",
+    "com.splashtop.",
+    "com.moonlight-stream.",
+];
+
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) fn is_remote_control_client(bundle_id: &str) -> bool {
+    REMOTE_CONTROL_CLIENTS
+        .iter()
+        .any(|client| client.eq_ignore_ascii_case(bundle_id))
+        || REMOTE_CONTROL_FAMILIES.iter().any(|family| {
+            bundle_id
+                .get(..family.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(family))
+        })
+}
+
+/// Keystroke spacing in ms for the target app. Unnamed targets stay conservative.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) fn shortcut_keystroke_delay_ms(bundle_id: Option<&str>) -> u64 {
+    if bundle_id.is_some_and(|id| !id.trim().is_empty() && !is_remote_control_client(id)) {
+        LOCAL_KEYSTROKE_DELAY_MS
+    } else {
+        REMOTE_KEYSTROKE_DELAY_MS
+    }
+}
+
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) fn clipboard_restore_delay_ms(bundle_id: Option<&str>) -> u64 {
+    if bundle_id.is_some_and(is_remote_control_client) {
+        REMOTE_CLIPBOARD_RESTORE_DELAY_MS
+    } else {
+        DICTATION_PASTE_CLIPBOARD_RESTORE_DELAY_MS
+    }
+}
+
+/// Guards back-to-back native pastes so a second paste waits only for whatever
+/// remains of `PASTE_SETTLE_WINDOW` after the previous paste (zero wait normally).
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Default)]
+struct PasteSettleGate {
+    last_posted: Option<std::time::Instant>,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl PasteSettleGate {
+    fn remaining(&self, now: std::time::Instant) -> std::time::Duration {
+        let Some(last) = self.last_posted else {
+            return std::time::Duration::ZERO;
+        };
+        PASTE_SETTLE_WINDOW.saturating_sub(now.saturating_duration_since(last))
+    }
+
+    fn wait_with(
+        &self,
+        now: std::time::Instant,
+        sleep: impl FnOnce(std::time::Duration),
+    ) -> std::time::Duration {
+        let remaining = self.remaining(now);
+        if !remaining.is_zero() {
+            sleep(remaining);
+        }
+        remaining
+    }
+
+    fn posted(&mut self, at: std::time::Instant) {
+        self.last_posted = Some(at);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn paste_settle_gate() -> &'static std::sync::Mutex<PasteSettleGate> {
+    static GATE: std::sync::OnceLock<std::sync::Mutex<PasteSettleGate>> =
+        std::sync::OnceLock::new();
+    GATE.get_or_init(|| std::sync::Mutex::new(PasteSettleGate::default()))
+}
+
+#[cfg(target_os = "macos")]
+fn wait_for_paste_settle_gate() {
+    paste_settle_gate()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .wait_with(std::time::Instant::now(), std::thread::sleep);
+}
+
+#[cfg(target_os = "macos")]
+fn mark_paste_settle_posted() {
+    paste_settle_gate()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .posted(std::time::Instant::now());
+}
+
+#[cfg(target_os = "macos")]
+static ACTIVE_CLIPBOARD_RESTORE_DELAY_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(DICTATION_PASTE_CLIPBOARD_RESTORE_DELAY_MS);
+
 #[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Default)]
 pub(crate) struct MacosKeyModifiers {
@@ -5068,9 +5287,10 @@ pub(crate) struct MacosKeyModifiers {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn dispatch_macos_keystroke(
+fn dispatch_macos_keystroke_with_delay(
     keycode: u16,
     modifiers: MacosKeyModifiers,
+    keystroke_delay_ms: u64,
 ) -> Result<(), String> {
     use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, CGKeyCode};
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
@@ -5079,10 +5299,6 @@ pub(crate) fn dispatch_macos_keystroke(
     const SHIFT_KEYCODE: CGKeyCode = 56;
     const OPTION_KEYCODE: CGKeyCode = 58;
     const CONTROL_KEYCODE: CGKeyCode = 59;
-    // Gap between synthetic key events. Long enough for target apps to register
-    // the modifier/key sequence, short enough that a Cmd+V costs ~32ms of sleep
-    // rather than ~200ms. (Was 50ms.)
-    const KEYSTROKE_DELAY_MS: u64 = 8;
     const MAX_ATTEMPTS: usize = 2;
 
     let mut last_error: Option<String> = None;
@@ -5178,18 +5394,18 @@ pub(crate) fn dispatch_macos_keystroke(
 
             for modifier_down in modifier_downs {
                 modifier_down.post(CGEventTapLocation::Session);
-                std::thread::sleep(std::time::Duration::from_millis(KEYSTROKE_DELAY_MS));
+                std::thread::sleep(std::time::Duration::from_millis(keystroke_delay_ms));
             }
 
             key_down.post(CGEventTapLocation::Session);
-            std::thread::sleep(std::time::Duration::from_millis(KEYSTROKE_DELAY_MS));
+            std::thread::sleep(std::time::Duration::from_millis(keystroke_delay_ms));
 
             key_up.post(CGEventTapLocation::Session);
-            std::thread::sleep(std::time::Duration::from_millis(KEYSTROKE_DELAY_MS));
+            std::thread::sleep(std::time::Duration::from_millis(keystroke_delay_ms));
 
             for modifier_up in modifier_ups {
                 modifier_up.post(CGEventTapLocation::Session);
-                std::thread::sleep(std::time::Duration::from_millis(KEYSTROKE_DELAY_MS));
+                std::thread::sleep(std::time::Duration::from_millis(keystroke_delay_ms));
             }
 
             Ok(())
@@ -5200,7 +5416,7 @@ pub(crate) fn dispatch_macos_keystroke(
             Err(error) => {
                 last_error = Some(error);
                 if attempt < MAX_ATTEMPTS {
-                    std::thread::sleep(std::time::Duration::from_millis(KEYSTROKE_DELAY_MS));
+                    std::thread::sleep(std::time::Duration::from_millis(keystroke_delay_ms));
                 }
             }
         }
@@ -5318,13 +5534,17 @@ fn current_layout_command_keycode(character: char, ansi_keycode: u16) -> u16 {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn dispatch_command_keystroke(keycode: u16) -> Result<(), String> {
-    dispatch_macos_keystroke(
+fn dispatch_command_keystroke_for_app(
+    keycode: u16,
+    target_app_bundle_id: Option<&str>,
+) -> Result<(), String> {
+    dispatch_macos_keystroke_with_delay(
         keycode,
         MacosKeyModifiers {
             command: true,
             ..MacosKeyModifiers::default()
         },
+        shortcut_keystroke_delay_ms(target_app_bundle_id),
     )
 }
 
@@ -5415,7 +5635,7 @@ fn send_native_paste_key(
             )),
             Err(error) => Err(format!("Failed to invoke osascript for paste: {}", error)),
         },
-        || dispatch_command_keystroke(paste_keycode),
+        || dispatch_command_keystroke_for_app(paste_keycode, expected.bundle_id.as_deref()),
     )
 }
 
@@ -5487,6 +5707,19 @@ const MAX_CLIPBOARD_SNAPSHOT_ITEMS: usize = 1024;
 #[cfg(target_os = "macos")]
 const MAX_CLIPBOARD_SNAPSHOT_TYPES: usize = 4096;
 
+/// Pasteboard flavors that macOS apps frequently advertise lazily or as
+/// transient markers where `dataForType:` legitimately returns `None`.
+#[cfg(any(test, target_os = "macos"))]
+fn is_skippable_unfulfilled_pasteboard_type(type_name: &str) -> bool {
+    type_name.contains("Promise")
+        || type_name.contains("promise")
+        || type_name.starts_with("org.nspasteboard.")
+        || type_name.starts_with("dyn.")
+        || type_name == "com.apple.pasteboard.promised-file-url"
+        || type_name == "com.apple.pasteboard.promised-file-content-type"
+        || type_name == "com.apple.NSFilePromiseItemMetaData"
+}
+
 #[cfg(target_os = "macos")]
 fn snapshot_macos_clipboard() -> Result<ClipboardSnapshot, String> {
     use objc2_app_kit::NSPasteboard;
@@ -5518,12 +5751,18 @@ fn snapshot_macos_clipboard() -> Result<ClipboardSnapshot, String> {
                 );
             }
             let mut entries = Vec::with_capacity(types.count());
+            let mut skipped_unfulfilled = 0usize;
+            let mut skipped_known_optional = 0usize;
             for type_index in 0..types.count() {
                 let data_type = types.objectAtIndex(type_index);
                 let type_name = data_type.to_string();
-                let data = item.dataForType(&data_type).ok_or_else(|| {
-                    "A clipboard item could not provide data for every declared type.".to_string()
-                })?;
+                let Some(data) = item.dataForType(&data_type) else {
+                    skipped_unfulfilled += 1;
+                    if is_skippable_unfulfilled_pasteboard_type(&type_name) {
+                        skipped_known_optional += 1;
+                    }
+                    continue;
+                };
                 let prospective_bytes = total_bytes
                     .checked_add(type_name.len())
                     .and_then(|total| total.checked_add(data.length()))
@@ -5540,7 +5779,21 @@ fn snapshot_macos_clipboard() -> Result<ClipboardSnapshot, String> {
                     MAX_CLIPBOARD_SNAPSHOT_BYTES,
                 )?;
             }
-            snapshot.items.push(entries);
+            // Only abort when an item declared types yet produced zero readable
+            // representations AND had non-promise types fail. Skipping unfulfilled
+            // file promises / dynamic flavors preserves real Finder/Figma/Excel
+            // clipboard payloads instead of aborting dictation paste.
+            if entries.is_empty()
+                && skipped_unfulfilled > 0
+                && skipped_known_optional < skipped_unfulfilled
+            {
+                return Err(
+                    "A clipboard item could not provide data for every declared type.".to_string(),
+                );
+            }
+            if !entries.is_empty() {
+                snapshot.items.push(entries);
+            }
         }
     } else if pasteboard.types().is_some_and(|types| types.count() != 0) {
         return Err("The clipboard advertised data but exposed no preservable items.".to_string());
@@ -5585,13 +5838,20 @@ pub fn run_with_main_run_loop<T: Send + 'static>(
     // below begins is answered once it does.
     let _ = crate::qos::WorkClass::Interactive.apply_to_current_thread();
     MAIN_RUN_LOOP_SERVICED.store(true, Ordering::SeqCst);
+    struct StopMainRunLoopOnDrop;
+    impl Drop for StopMainRunLoopOnDrop {
+        fn drop(&mut self) {
+            CFRunLoop::get_main().stop();
+        }
+    }
+
     let worker = std::thread::Builder::new()
         .name("sidecar-runtime".to_string())
         // The work previously ran on the main thread, which has an 8 MiB stack.
         .stack_size(8 * 1024 * 1024)
         .spawn(move || {
+            let _stop_guard = StopMainRunLoopOnDrop;
             let _ = sender.send(work());
-            CFRunLoop::get_main().stop();
         })
         .inspect_err(|_| MAIN_RUN_LOOP_SERVICED.store(false, Ordering::SeqCst))?;
     // A run loop without sources returns immediately; this timer never fires.
@@ -5615,9 +5875,11 @@ pub fn run_with_main_run_loop<T: Send + 'static>(
                 return Err(std::io::Error::other("The sidecar worker stopped early."));
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => {
+                // `StopMainRunLoopOnDrop` explicitly stops the main run loop when
+                // the worker returns or unwinds, so park without 1 Hz wakeups.
                 CFRunLoop::run_in_mode(
                     unsafe { kCFRunLoopDefaultMode },
-                    std::time::Duration::from_secs(1),
+                    std::time::Duration::from_secs(3600),
                     false,
                 );
             }
@@ -5676,8 +5938,68 @@ fn main_run_loop_responds() -> bool {
     run_on_main_run_loop(|| (), std::time::Duration::from_millis(50)).is_some()
 }
 
+/// One-shot signal set when AppKit asks our promised pasteboard item for its
+/// text, waking `wait_for_paste_request` immediately via `Condvar` instead of
+/// polling with a 10 ms sleep loop.
+#[cfg(any(test, target_os = "macos"))]
+struct PasteRequestSignal {
+    requested: AtomicBool,
+    lock: std::sync::Mutex<bool>,
+    condvar: std::sync::Condvar,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl PasteRequestSignal {
+    fn new() -> Self {
+        Self {
+            requested: AtomicBool::new(false),
+            lock: std::sync::Mutex::new(false),
+            condvar: std::sync::Condvar::new(),
+        }
+    }
+
+    fn mark_requested(&self) {
+        self.requested.store(true, Ordering::SeqCst);
+        let mut guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = true;
+        self.condvar.notify_all();
+    }
+
+    fn wait_until(&self, deadline: std::time::Instant) -> bool {
+        if self.requested.load(Ordering::SeqCst) {
+            return true;
+        }
+        let mut guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        while !*guard {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                return self.requested.load(Ordering::SeqCst);
+            }
+            let (next_guard, wait_result) = self
+                .condvar
+                .wait_timeout(guard, deadline - now)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard = next_guard;
+            if *guard {
+                return true;
+            }
+            if wait_result.timed_out() {
+                return self.requested.load(Ordering::SeqCst);
+            }
+        }
+        true
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod dictation_paste_provider {
+    use super::PasteRequestSignal;
     use objc2::rc::Retained;
     use objc2::runtime::{NSObject, NSObjectProtocol};
     use objc2::{define_class, msg_send, AllocAnyThread, DefinedClass};
@@ -5685,12 +6007,11 @@ mod dictation_paste_provider {
         NSPasteboard, NSPasteboardItem, NSPasteboardItemDataProvider, NSPasteboardType,
     };
     use objc2_foundation::NSString;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
     pub(super) struct Ivars {
         text: String,
-        requested: Arc<AtomicBool>,
+        requested: Arc<PasteRequestSignal>,
     }
 
     define_class!(
@@ -5709,14 +6030,14 @@ mod dictation_paste_provider {
                 item: &NSPasteboardItem,
                 data_type: &NSPasteboardType,
             ) {
-                self.ivars().requested.store(true, Ordering::SeqCst);
+                self.ivars().requested.mark_requested();
                 item.setString_forType(&NSString::from_str(&self.ivars().text), data_type);
             }
         }
     );
 
     impl DictationPasteProvider {
-        pub(super) fn new(text: &str, requested: Arc<AtomicBool>) -> Retained<Self> {
+        pub(super) fn new(text: &str, requested: Arc<PasteRequestSignal>) -> Retained<Self> {
             let this = Self::alloc().set_ivars(Ivars {
                 text: text.to_string(),
                 requested,
@@ -5731,7 +6052,7 @@ mod dictation_paste_provider {
 #[cfg(target_os = "macos")]
 fn staged_dictation_item(
     text: &str,
-    requested: Option<&Arc<AtomicBool>>,
+    requested: Option<&Arc<PasteRequestSignal>>,
 ) -> Option<objc2::rc::Retained<objc2_app_kit::NSPasteboardItem>> {
     use objc2::runtime::ProtocolObject;
     use objc2_app_kit::{NSPasteboardItem, NSPasteboardTypeString};
@@ -5778,8 +6099,8 @@ fn stage_macos_clipboard_text(
     text: &str,
     track_restore: bool,
     writing: Option<std::sync::MutexGuard<'static, ()>>,
-) -> Result<(isize, Option<Arc<AtomicBool>>), String> {
-    let requested = main_run_loop_responds().then(|| Arc::new(AtomicBool::new(false)));
+) -> Result<(isize, Option<Arc<PasteRequestSignal>>), String> {
+    let requested = main_run_loop_responds().then(|| Arc::new(PasteRequestSignal::new()));
     let item = staged_dictation_item(text, requested.as_ref());
     // Held so a pending restore cannot write between this check, our write and
     // our reading of the change count. A paste takes it before its snapshot, so
@@ -6120,6 +6441,7 @@ fn snapshot_macos_clipboard_for_paste() -> Result<ClipboardSnapshot, String> {
 
 #[cfg(target_os = "macos")]
 fn schedule_macos_clipboard_restore(snapshot: ClipboardSnapshot, owned_change_count: isize) {
+    let delay_ms = ACTIVE_CLIPBOARD_RESTORE_DELAY_MS.load(Ordering::Relaxed);
     {
         let mut pending = pending_clipboard_restore();
         // A newer paste that is still in flight keeps its own entry.
@@ -6132,9 +6454,7 @@ fn schedule_macos_clipboard_restore(snapshot: ClipboardSnapshot, owned_change_co
     }
     std::thread::spawn(move || {
         let _ = crate::qos::WorkClass::Interactive.apply_to_current_thread();
-        std::thread::sleep(std::time::Duration::from_millis(
-            DICTATION_PASTE_CLIPBOARD_RESTORE_DELAY_MS,
-        ));
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
         if let Err(error) = restore_macos_clipboard_if_owned(&snapshot, owned_change_count) {
             tracing::warn!("Failed to restore preserved clipboard contents: {}", error);
         }
@@ -6231,8 +6551,11 @@ pub(crate) fn send_native_copy_key(
 ) -> Result<(), String> {
     reactivate_target_application(target_app, target_app_bundle_id)?
         .settle(std::time::Duration::from_millis(50));
-    dispatch_command_keystroke(current_layout_command_keycode('c', ANSI_C_KEYCODE))
-        .map_err(|error| format!("CoreGraphics copy failed: {}", error))
+    dispatch_command_keystroke_for_app(
+        current_layout_command_keycode('c', ANSI_C_KEYCODE),
+        target_app_bundle_id,
+    )
+    .map_err(|error| format!("CoreGraphics copy failed: {}", error))
 }
 
 #[cfg(target_os = "windows")]
@@ -6470,17 +6793,8 @@ fn dispatch_verified_native_paste(
 const NATIVE_PASTE_REQUEST_WINDOW: std::time::Duration = std::time::Duration::from_millis(1_000);
 
 #[cfg(any(test, target_os = "macos"))]
-fn wait_for_paste_request(requested: &AtomicBool, deadline: std::time::Instant) -> bool {
-    loop {
-        if requested.load(Ordering::SeqCst) {
-            return true;
-        }
-        let now = std::time::Instant::now();
-        if now >= deadline {
-            return false;
-        }
-        std::thread::sleep((deadline - now).min(std::time::Duration::from_millis(10)));
-    }
+fn wait_for_paste_request(requested: &PasteRequestSignal, deadline: std::time::Instant) -> bool {
+    requested.wait_until(deadline)
 }
 
 /// `paste_requested` is `None` when the text was written rather than
@@ -6588,13 +6902,21 @@ fn dispatch_paste_from_clipboard_owned(
                     DICTATION_FOCUS_CHANGED_MESSAGE.into(),
                 ));
             }
-            send_native_paste_key(&expected_focus, owned, expected_field, selection)
+            wait_for_paste_settle_gate();
+            let dispatched =
+                send_native_paste_key(&expected_focus, owned, expected_field, selection)?;
+            mark_paste_settle_posted();
+            Ok(dispatched)
         },
         restore_macos_clipboard_if_owned,
     ) {
         Ok((_status, preservation)) => {
             let deadline = std::time::Instant::now() + NATIVE_PASTE_REQUEST_WINDOW;
             let requested_in_time = std::cell::Cell::new(false);
+            ACTIVE_CLIPBOARD_RESTORE_DELAY_MS.store(
+                clipboard_restore_delay_ms(expected_focus.bundle_id.as_deref()),
+                Ordering::Relaxed,
+            );
             let (confirmed, copied) = finish_native_paste_readback(
                 preservation,
                 keep_text_in_clipboard,

@@ -1,7 +1,11 @@
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { VoiceBeam, type VoiceBeamLevel } from "voice-glow";
 import { useDocumentTheme } from "@/hooks/use-document-theme";
 import { DecorativeBoundary } from "@/components/ui/decorative-boundary";
+
+// Keep VoiceBeam mounted briefly after deactivation so its fade-out settles,
+// then unmount its canvas buffers to avoid pinning GPU layers while idle.
+const IDLE_UNMOUNT_MS = 450;
 
 // House gold comes from the theme's hex glow tokens, centre first then outward.
 // The band's defaults carry teal and rose fringes, so it is set in gold too.
@@ -55,11 +59,30 @@ export function GoldVoiceGlow({
 }: GoldVoiceGlowProps) {
   const theme = useDocumentTheme();
   const { colors, bandColors } = useMemo(houseGolds, [theme]);
+  const glowActive = active && !forcedColorsActive();
+  const [beamMounted, setBeamMounted] = useState(glowActive);
+
+  useEffect(() => {
+    if (glowActive) {
+      setBeamMounted(true);
+      return;
+    }
+    if (!beamMounted) {
+      return;
+    }
+    const timer = setTimeout(() => setBeamMounted(false), IDLE_UNMOUNT_MS);
+    return () => clearTimeout(timer);
+  }, [glowActive, beamMounted]);
+
+  if (!beamMounted && !glowActive) {
+    return <div className={className}>{children}</div>;
+  }
+
   return (
     <DecorativeBoundary fallback={<div className={className}>{children}</div>}>
       <VoiceBeam
         className={className}
-        active={active && !forcedColorsActive()}
+        active={glowActive}
         level={level}
         stream={stream}
         processing={processing}

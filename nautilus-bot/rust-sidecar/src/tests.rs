@@ -5351,7 +5351,7 @@ fn macos_paste_restores_clipboard_after_all_successful_dispatches() {
         .find("Command::new(\"/usr/bin/osascript\")")
         .expect("paste must try the observable System Events path");
     let core_graphics = sender
-        .find("dispatch_command_keystroke(paste_keycode)")
+        .find("dispatch_command_keystroke_for_app(paste_keycode,")
         .expect("paste must retain the CoreGraphics fallback");
     assert!(
         system_events < core_graphics,

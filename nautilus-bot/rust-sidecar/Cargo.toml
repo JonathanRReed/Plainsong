@@ -304,7 +304,9 @@ candle-core = { path = "vendor/candle-core-0.10.2" }
 transcribe-cpp-sys = { path = "vendor/transcribe-cpp-sys-0.2.3" }
 
 [profile.release]
-opt-level = 3
+# Optimize cold application/CLI/control-plane crates for size while keeping
+# hot ML, DSP, resampling, and crypto crates at opt-level = 3 below.
+opt-level = "s"
 lto = true
 codegen-units = 1
 # Unwind, not abort.
@@ -334,6 +336,49 @@ panic = "unwind"
 # and left the sidecar unloadable by `dyld_info`. scripts/build-rust-sidecar.ts
 # strips the shipped binaries with the platform's own `strip` instead.
 strip = false
+
+# Keep compute-bound inference, audio DSP, and crypto crates at full -O3.
+[profile.release.package.candle-core]
+opt-level = 3
+
+[profile.release.package.candle-nn]
+opt-level = 3
+
+[profile.release.package.candle-transformers]
+opt-level = 3
+
+[profile.release.package.ort]
+opt-level = 3
+
+[profile.release.package.ndarray]
+opt-level = 3
+
+[profile.release.package.whisper-rs]
+opt-level = 3
+
+[profile.release.package.transcribe-cpp]
+opt-level = 3
+
+[profile.release.package.transcribe-cpp-sys]
+opt-level = 3
+
+[profile.release.package.rustfft]
+opt-level = 3
+
+[profile.release.package.rubato]
+opt-level = 3
+
+[profile.release.package.hound]
+opt-level = 3
+
+[profile.release.package.argon2]
+opt-level = 3
+
+[profile.release.package.aes-gcm]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3
 
 [profile.dev]
 opt-level = 1

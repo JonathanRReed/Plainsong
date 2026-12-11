@@ -4655,6 +4655,32 @@ function runningAppBundlePath(): string | null {
   return match ? match[1] : null;
 }
 
+let recordingOverlayTeardownTimer: ReturnType<typeof setTimeout> | null = null;
+const RECORDING_OVERLAY_IDLE_DESTROY_MS = 15_000;
+
+function cancelRecordingOverlayTeardown(): void {
+  if (recordingOverlayTeardownTimer) {
+    clearTimeout(recordingOverlayTeardownTimer);
+    recordingOverlayTeardownTimer = null;
+  }
+}
+
+function scheduleRecordingOverlayTeardown(): void {
+  cancelRecordingOverlayTeardown();
+  recordingOverlayTeardownTimer = setTimeout(() => {
+    recordingOverlayTeardownTimer = null;
+    if (isQuitting || activeMeetingRecordingId) return;
+    BrowserWindow.getAllWindows()
+      .filter((w) => (w as BrowserWindow & { _label?: string })._label === "recording-overlay")
+      .forEach((w) => {
+        if (!w.isDestroyed() && !w.isVisible()) {
+          w.destroy();
+        }
+      });
+  }, RECORDING_OVERLAY_IDLE_DESTROY_MS);
+  recordingOverlayTeardownTimer.unref();
+}
+
 async function bootstrap() {
   // Mirror this process's own logging into the in-memory tail the support
   // bundle reads. Nothing is written to disk and nothing leaves the Mac;
@@ -5066,6 +5092,7 @@ async function bootstrap() {
         showOverlayWindow(getOrCreateOverlayWindow("dictation"));
       }
     } else if (command === "show-recording-overlay") {
+      cancelRecordingOverlayTeardown();
       if (showRecordingOverlayEnabled) {
         showOverlayWindow(getOrCreateOverlayWindow("recording"));
       }
@@ -5082,6 +5109,7 @@ async function bootstrap() {
       BrowserWindow.getAllWindows()
         .filter((w) => (w as BrowserWindow & { _label?: string })._label === "recording-overlay")
         .forEach((w) => w.hide());
+      scheduleRecordingOverlayTeardown();
     }
   });
 
@@ -5104,24 +5132,32 @@ async function bootstrap() {
 
   ipcBridge.start();
 
-  let startupSettings: AppSettings | undefined;
-  try {
-    startupSettings = (await ipcBridge.invoke("get_settings")) as AppSettings;
-    applyUiSettings(startupSettings);
-  } catch (error) {
-    console.error("[main] Failed to read window ui settings:", error);
-  }
+  // Overlap main window + renderer startup with sidecar initialization and the
+  // first `get_settings` round-trip instead of serializing Chromium creation
+  // behind Rust startup. `applyUiSettings` updates the live window once ready.
+  const startupSettingsPromise = ipcBridge
+    .invoke("get_settings")
+    .then((result) => result as AppSettings)
+    .catch((error) => {
+      console.error("[main] Failed to read window ui settings:", error);
+      return undefined;
+    });
 
   if (!mainWindow || mainWindow.isDestroyed()) {
     mainWindow = createMainWindow();
   }
   loadOverlayPlacements();
+  createTray();
+
+  const startupSettings = await startupSettingsPromise;
+  if (startupSettings) {
+    applyUiSettings(startupSettings);
+  }
   // A hotkey can still create the pill on demand. Warming its hidden renderer
   // waits for the main view, with a fallback if that view fails to load.
   overlayWarmupTimer = setTimeout(prepareOverlayWindows, 3000);
   overlayWarmupTimer.unref();
   await applyElectronGlobalShortcuts("startup", startupSettings);
-  createTray();
   bootstrapComplete = true;
   refreshTray();
   flushPendingDeepLinks();

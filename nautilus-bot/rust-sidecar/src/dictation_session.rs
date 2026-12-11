@@ -1222,6 +1222,7 @@ pub(crate) async fn start_dictation_for_sidecar(
     handle: &crate::sidecar_handle::SidecarHandle,
     mut options: models::DictationStartOptions,
 ) -> Result<(u64, UnfinishedDictationStart), String> {
+    crate::dictation_continuation::snapshot_start_activity();
     #[cfg(target_os = "macos")]
     let selection_policy_revision;
     let mut settings_snapshot = {
@@ -3387,7 +3388,10 @@ pub(crate) async fn stop_dictation_for_sidecar(
                     end.interrupted,
                 ));
             }
-            let aside_clock = state.audio_capture.lock().await.aside_tail_clock();
+            let (aside_clock, level_meter) = {
+                let audio = state.audio_capture.lock().await;
+                (audio.aside_tail_clock(), audio.dictation_level_meter())
+            };
             let tail_incomplete = if let Some((tap, start, tail_frames)) = aside_clock {
                 let deadline = tokio::time::Instant::now() + Duration::from_millis(400);
                 while tap.is_attached()
@@ -3398,10 +3402,39 @@ pub(crate) async fn stop_dictation_for_sidecar(
                 }
                 tap.forwarded_frames().saturating_sub(start) < tail_frames
             } else {
+                // Adaptive release tail: always let Core Audio's active buffer
+                // flush (35 ms floor), then stop early once the speaker is quiet
+                // for two consecutive 15 ms checks (~50–65 ms instead of a fixed
+                // 120 ms), or extend up to 200 ms if the user let go mid-word.
+                let tail_started = tokio::time::Instant::now();
+                let max_deadline = tail_started
+                    + Duration::from_millis(crate::audio::DICTATION_STOP_CAPTURE_TAIL_MAX_MS);
                 tokio::time::sleep(Duration::from_millis(
-                    crate::audio::DICTATION_STOP_CAPTURE_TAIL_MS,
+                    crate::audio::DICTATION_STOP_CAPTURE_TAIL_MIN_MS,
                 ))
                 .await;
+                if level_meter.has_samples() {
+                    let mut quiet_checks = 0u8;
+                    while tokio::time::Instant::now() < max_deadline {
+                        if level_meter.is_tail_voice_active() {
+                            quiet_checks = 0;
+                        } else {
+                            quiet_checks += 1;
+                            if quiet_checks >= 2 {
+                                break;
+                            }
+                        }
+                        let remaining =
+                            max_deadline.saturating_duration_since(tokio::time::Instant::now());
+                        if remaining.is_zero() {
+                            break;
+                        }
+                        tokio::time::sleep(remaining.min(Duration::from_millis(
+                            crate::audio::DICTATION_STOP_CAPTURE_TAIL_POLL_MS,
+                        )))
+                        .await;
+                    }
+                }
                 false
             };
             let mut audio = state.audio_capture.lock().await;
@@ -5531,7 +5564,16 @@ pub(crate) async fn stop_dictation_for_sidecar(
                                         );
                                     crate::text::cursor_fit::fit_to_cursor(&named, &before, &after)
                                 }
-                                None => insert_text,
+                                None => {
+                                    if match_surrounding_text {
+                                        crate::dictation_continuation::fit_continuation(
+                                            &insert_text,
+                                            insert_app_bundle_id.as_deref(),
+                                        )
+                                    } else {
+                                        insert_text
+                                    }
+                                }
                             };
                             #[cfg(not(target_os = "macos"))]
                             let _ = match_surrounding_text;
@@ -5546,6 +5588,14 @@ pub(crate) async fn stop_dictation_for_sidecar(
                                 #[cfg(target_os = "macos")]
                                 insert_selection,
                             );
+                            if outcome.outcome.pasted {
+                                crate::dictation_continuation::record_paste(
+                                    insert_app_bundle_id.as_deref(),
+                                    insert_text.as_str(),
+                                );
+                            } else {
+                                crate::dictation_continuation::clear();
+                            }
                             steps.lap("write");
                             tracing::info!("dictation delivery steps: {}", steps.summary());
                             (outcome.outcome, insert_text, outcome.undo)

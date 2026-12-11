@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   dictationProgressFraction,
   DICTATION_PROGRESS_CEILING,
@@ -48,6 +48,7 @@ export function DictationFinishBar({
   stageStartedAt?: number;
   className?: string;
 }) {
+  const fillRef = useRef<HTMLDivElement | null>(null);
   const [fraction, setFraction] = useState(() =>
     complete
       ? 1
@@ -61,25 +62,44 @@ export function DictationFinishBar({
   useEffect(() => {
     if (complete) {
       setFraction(1);
+      if (fillRef.current) {
+        fillRef.current.style.transform = "scaleX(1)";
+      }
       return;
     }
     if (stage === "delivering") {
       setFraction(DICTATION_PROGRESS_CEILING);
+      if (fillRef.current) {
+        fillRef.current.style.transform = `scaleX(${DICTATION_PROGRESS_CEILING})`;
+      }
       return;
     }
     const startedAt = stageStartedAt ?? performance.now();
     const currentPlan = { expectedTranscribeMs, expectedPolishMs };
-    const tick = () =>
-      setFraction(
-        dictationProgressFraction(stage, performance.now() - startedAt, currentPlan),
-      );
-    tick();
+    const computeNext = () =>
+      dictationProgressFraction(stage, performance.now() - startedAt, currentPlan);
+    const initial = computeNext();
+    setFraction(initial);
+    if (fillRef.current) {
+      fillRef.current.style.transform = `scaleX(${initial})`;
+    }
     if (reducedMotion) {
-      const interval = setInterval(tick, 500);
+      const interval = setInterval(() => {
+        const next = computeNext();
+        setFraction(next);
+        if (fillRef.current) {
+          fillRef.current.style.transform = `scaleX(${next})`;
+        }
+      }, 500);
       return () => clearInterval(interval);
     }
+    // Mutate the bar transform directly inside rAF so the progress animation
+    // runs at display refresh rate with zero React re-renders per frame.
     let frame = requestAnimationFrame(function loop() {
-      tick();
+      const next = computeNext();
+      if (fillRef.current) {
+        fillRef.current.style.transform = `scaleX(${next})`;
+      }
       frame = requestAnimationFrame(loop);
     });
     return () => cancelAnimationFrame(frame);
@@ -96,6 +116,7 @@ export function DictationFinishBar({
       className={cn("h-1 w-full overflow-hidden rounded-full bg-foreground/8", className)}
     >
       <div
+        ref={fillRef}
         className="h-full w-full origin-left rounded-full bg-gold-ambient"
         style={{
           transform: `scaleX(${fraction})`,

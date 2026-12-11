@@ -205,15 +205,26 @@ async fn release_loop(
     changed: &Notify,
     mut release: impl FnMut(MemoryPressure),
 ) {
-    let mut ticks = tokio::time::interval(INTERVAL);
     loop {
         // Drop the watch borrow before touching a model.
         let current = *pressure.borrow_and_update();
         release(current);
-        tokio::select! {
-            _ = ticks.tick() => {},
-            event = pressure.changed() => { if event.is_err() { return; } },
-            _ = changed.notified() => {},
+        if current == MemoryPressure::Normal {
+            // Normal memory pressure never releases idle models, so sleep with
+            // zero periodic timer wakeups until pressure changes or a model
+            // explicitly wakes the loop.
+            tokio::select! {
+                event = pressure.changed() => { if event.is_err() { return; } },
+                _ = changed.notified() => {},
+            }
+        } else {
+            // Under Warning/Critical pressure, retry after INTERVAL so a model
+            // that was mid-request during the first pass is released once idle.
+            tokio::select! {
+                _ = tokio::time::sleep(INTERVAL) => {},
+                event = pressure.changed() => { if event.is_err() { return; } },
+                _ = changed.notified() => {},
+            }
         }
     }
 }
@@ -365,6 +376,33 @@ mod tests {
         source.send(MemoryPressure::Critical).unwrap();
         tokio::task::yield_now().await;
         assert!(caches[0].lock().unwrap().is_none());
+        task.abort();
+        let _ = task.await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn normal_pressure_does_not_wake_on_interval_ticks() {
+        let (_source, pressure) = watch::channel(MemoryPressure::Normal);
+        let changed = Arc::new(Notify::new());
+        let signal = changed.clone();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = calls.clone();
+        let task = tokio::spawn(async move {
+            release_loop(pressure, &signal, |_| {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            })
+            .await;
+        });
+        tokio::task::yield_now().await;
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        tokio::time::advance(INTERVAL * 10).await;
+        tokio::task::yield_now().await;
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "normal memory pressure must not wake on 2-second interval ticks"
+        );
         task.abort();
         let _ = task.await;
     }
