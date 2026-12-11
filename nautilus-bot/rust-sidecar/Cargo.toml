@@ -142,7 +142,7 @@ walkdir = "2.5"
 # `ort 2.0.0-rc.13` and `ndarray 0.17` as this crate, so no second ONNX
 # Runtime is linked. `default-features = false` drops parakeet-rs's own `ort`
 # defaults so ours decide how ONNX Runtime is fetched and linked.
-parakeet-rs = { version = "0.3.8", optional = true, default-features = false, features = ["sortformer"] }
+parakeet-rs = { version = "0.4.4", optional = true, default-features = false, features = ["sortformer"] }
 
 # Optional progress bars
 indicatif = { version = "0.18", optional = true }
