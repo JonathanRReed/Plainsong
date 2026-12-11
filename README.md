@@ -10,31 +10,33 @@ The app is free and MIT-licensed, with no trial, paid tiers, or required account
 
 ## Download
 
-The current release is `0.9.0-beta.7`, published November 1, 2026. The
-measurements in its release notes, with datasets and limits, are listed in
-[beta.7 evidence](nautilus-bot/docs/evals/beta7-evidence.md).
+The current release is `0.9.0-beta.8`, published December 9, 2026. It was
+published without the hands-on qualification beta.7 had; what was and was not
+checked is in [LAUNCH.md](LAUNCH.md). The recorded-audio measurements in
+[beta.7 evidence](nautilus-bot/docs/evals/beta7-evidence.md) describe beta.7
+and were not repeated for beta.8.
 
-`0.9.0-beta.7` requires macOS 13+ on Apple Silicon. Windows and Linux are planned, not supported release targets.
+`0.9.0-beta.8` requires macOS 13+ on Apple Silicon. Windows and Linux are planned, not supported release targets.
 
-Download [Plainsong-0.9.0-beta.7-arm64.dmg](https://github.com/JonathanRReed/Plainsong/releases/download/v0.9.0-beta.7/Plainsong-0.9.0-beta.7-arm64.dmg), then verify it:
+Download [Plainsong-0.9.0-beta.8-arm64.dmg](https://github.com/JonathanRReed/Plainsong/releases/download/v0.9.0-beta.8/Plainsong-0.9.0-beta.8-arm64.dmg), then verify it:
 
 ```bash
-shasum -a 256 Plainsong-0.9.0-beta.7-arm64.dmg
+shasum -a 256 Plainsong-0.9.0-beta.8-arm64.dmg
 ```
 
 Expected SHA-256:
 
 ```text
-58294e3bcd5f53956fc55f8c1e5c3915b8e7febafb02e53ab63e18f6ace82f88
+0735f0bae10aca99ff70f4a7338c83618275d1e2177ceb179d4b5958695eb1b5
 ```
 
-The file is 147,558,420 bytes, Developer ID signed, notarized, and stapled. Drag `Plainsong.app` into `/Applications` and open it there. No macOS security bypass is required.
+The file is 148,048,916 bytes, Developer ID signed, notarized, and stapled. Drag `Plainsong.app` into `/Applications` and open it there. No macOS security bypass is required.
 
 Grant Microphone access for recording and Accessibility access for text insertion. The ONNX Parakeet TDT 0.6B v3 download is about 670 MB. Whisper `base.en` is about 148 MB. New beta.7 installs on Apple Silicon use a separate Parakeet build for dictation and meetings: on macOS 14 or later its Neural Engine files, about 735 MB (567 MB when the transcription language is English); on earlier versions a 739 MB file.
 
 ### Known limits
 
-Read transcripts before relying on them and keep your own backups. In the beta.5 maker tests, toggle and hold-to-talk passed but hands-free did not activate, and no meeting longer than 45 seconds was soak-tested. The beta.7 measurements use recorded audio. They do not cover live capture or insertion.
+Read transcripts before relying on them and keep your own backups. In the beta.5 maker tests, toggle and hold-to-talk passed but hands-free did not activate, and no meeting longer than 45 seconds was soak-tested. The beta.7 measurements use recorded audio. They do not cover live capture or insertion. Beta.8 had no three-hour meeting soak, no measured insertion into other apps and no measured update from an installed beta.7.
 
 As of the September 5, 2026 release, the real-hardware dictation matrix, long meeting tests, and updater journey remain unfinished. There is no 1.0 or Homebrew cask yet.
 

@@ -1569,6 +1569,15 @@ mod tests {
             );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        // The session reads idle before the stop publishes its outcome and
+        // resolves the checkpoint, and no request is left to await here.
+        while !harness.checkpoint_files().is_empty() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the restored dictation never resolved its checkpoint"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         let text = harness.inserted().first().cloned().expect("delivered");
         assert_delivered_once(&harness, &text).await;
     }

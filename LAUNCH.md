@@ -25,8 +25,61 @@ and it does not turn an unrun check into a proved one.
 
 Signing, notarization, stapling, Gatekeeper, update metadata, licenses, size
 and source gates still have to pass on the delivered bytes. The pre-audit is
-still run and its result recorded as it stands. Everything below this section
-describes beta.7 or earlier candidates.
+still run and its result recorded as it stands.
+
+### Beta.8 as published
+
+Published December 9, 2026 as `v0.9.0-beta.8` on commit `f5561591` (candidate
+b30, built on the maintainer's MacBook with `bun run release:mac`). A first
+candidate, b29 from `bd399873`, was built and discarded before publication
+because the source gate found Rust dependency advisories; PR #254 cleared 15 of
+16.
+
+Checked on the delivered bytes:
+
+- Both Apple submissions accepted. On a second Mac, the downloaded DMG and app
+  are stapled and Gatekeeper reports "Notarized Developer ID". `SHA256SUMS`
+  matches, and the manifest hash matches the ZIP.
+- Artifact gates pass: release dependencies, TCC usage strings, packaged
+  native executables, updater metadata, size (339.57 MB), licenses, macOS
+  trust.
+- After publication the anonymous DMG download and the ZIP served by the
+  update feed match their hashes, the beta feed serves `0.9.0-beta.8`, and the
+  stable manifest returns 404.
+- CI on `f5561591` passes, including "Package and verify (macOS)".
+
+Pre-audit result: `BLOCKED`. 13 requirements proved, 3 contradicted, 8 not run.
+
+- Contradicted, `source-gates`: one advisory remains, RUSTSEC-2026-0459 in
+  libsqlite3-sys 0.28.0. Its fix needs a rusqlite major upgrade. The audit
+  script has no allowlist, so the gate fails on it.
+- Contradicted, `retention`: a harness gap. The committed capture never sets
+  `meetingRetentionConfirmed`, which retention cleanup has required since
+  beta.7. The published beta.7 build fails the same capture the same way;
+  beta.8 passes all three scenarios with the setting true in the disposable
+  profile. The beta.7 receipt of November 1 came from a modified copy of the
+  script that set it.
+- Contradicted, `memory-footprint` (8 GB): no valid run. Both attempts ended
+  early on a host at load average 37 and above. The 16 GB capture passes.
+- Not run: host-matrix, meeting-system-audio, meeting-lifecycle, meeting-soak,
+  rendered-first-run, release-code-review, clean-install, signed-updater.
+
+Open after publication:
+
+- Memory after dictation on the 8 GB tier. In controlled runs on a host at
+  load average 75 to 300, the level after dictation settled at 278 to 310 MiB
+  on beta.7 and at 297, 370 and 373 MiB on beta.8, with the difference in the
+  sidecar. Three runs under that load do not separate a regression from noise.
+  The 620 MiB figure in the first b30 receipt is an artifact: the script runs
+  its system-audio test while the state is still labelled
+  `idle-after-dictation`. Repeat on a quiet host before beta.9.
+- Cold start. The 2500 ms gate failed for beta.7 and beta.8 alike on the
+  loaded build host. On a quiet Mac, alternating the two notarized builds, an
+  interactive window took 311 to 405 ms on beta.7 and 334 to 374 ms on beta.8.
+- The default meeting recognizer dropped 2 of 11 lines of a clear synthetic
+  62 second recording. Beta.7 code drops the same lines, so this is not new.
+
+Everything below this section describes beta.7 or earlier candidates.
 
 ## Beta.7 evidence boundary
 
