@@ -1146,13 +1146,7 @@ fn normalize_centroid(sum: &[f32]) -> (Vec<f32>, bool) {
 /// Update an existing normalized centroid buffer in place from `sum`.
 fn update_centroid_in_place(sum: &[f32], target: &mut (Vec<f32>, bool)) {
     let norm = sum.iter().map(|x| x * x).sum::<f32>().sqrt();
-    if norm > 1e-6 {
-        let inv = 1.0 / norm;
-        for (dst, &val) in target.0.iter_mut().zip(sum) {
-            *dst = val * inv;
-        }
-        target.1 = true;
-    } else if norm > 0.0 {
+    if norm > 0.0 {
         let inv = 1.0 / norm;
         for (dst, &val) in target.0.iter_mut().zip(sum) {
             *dst = val * inv;

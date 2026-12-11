@@ -5140,24 +5140,24 @@ pub(crate) fn read_clipboard_text() -> Result<String, String> {
 
 /// Gap between synthetic key events for local macOS apps: enough for the window
 /// server to stamp each event in order while cutting ~20 ms from every paste.
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 const LOCAL_KEYSTROKE_DELAY_MS: u64 = 3;
 
 /// Wider keystroke gap for remote desktop, screen-sharing, and VM clients that
 /// track modifiers from their own event stream and can drop Cmd if posted too fast.
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 const REMOTE_KEYSTROKE_DELAY_MS: u64 = 15;
 
 /// Extended clipboard-restore delay for remote desktop / VM clients whose
 /// clipboard bridge forwards Cmd+V reads more slowly than local macOS apps.
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 const REMOTE_CLIPBOARD_RESTORE_DELAY_MS: u64 = 900;
 
 /// Minimum settle spacing between back-to-back native pastes.
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 const PASTE_SETTLE_WINDOW: std::time::Duration = std::time::Duration::from_millis(100);
 
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 const REMOTE_CONTROL_CLIENTS: &[&str] = &[
     "com.microsoft.rdc.macos",
     "com.microsoft.windowsapp",
@@ -5166,7 +5166,7 @@ const REMOTE_CONTROL_CLIENTS: &[&str] = &[
     "com.amazon.workspaces",
 ];
 
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 const REMOTE_CONTROL_FAMILIES: &[&str] = &[
     "com.vmware.",
     "com.omnissa.",
@@ -5185,7 +5185,7 @@ const REMOTE_CONTROL_FAMILIES: &[&str] = &[
     "com.moonlight-stream.",
 ];
 
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) fn is_remote_control_client(bundle_id: &str) -> bool {
     REMOTE_CONTROL_CLIENTS
         .iter()
@@ -5198,7 +5198,7 @@ pub(crate) fn is_remote_control_client(bundle_id: &str) -> bool {
 }
 
 /// Keystroke spacing in ms for the target app. Unnamed targets stay conservative.
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) fn shortcut_keystroke_delay_ms(bundle_id: Option<&str>) -> u64 {
     if bundle_id.is_some_and(|id| !id.trim().is_empty() && !is_remote_control_client(id)) {
         LOCAL_KEYSTROKE_DELAY_MS
@@ -5207,7 +5207,7 @@ pub(crate) fn shortcut_keystroke_delay_ms(bundle_id: Option<&str>) -> u64 {
     }
 }
 
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(crate) fn clipboard_restore_delay_ms(bundle_id: Option<&str>) -> u64 {
     if bundle_id.is_some_and(is_remote_control_client) {
         REMOTE_CLIPBOARD_RESTORE_DELAY_MS
@@ -5218,13 +5218,13 @@ pub(crate) fn clipboard_restore_delay_ms(bundle_id: Option<&str>) -> u64 {
 
 /// Guards back-to-back native pastes so a second paste waits only for whatever
 /// remains of `PASTE_SETTLE_WINDOW` after the previous paste (zero wait normally).
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 #[derive(Default)]
 struct PasteSettleGate {
     last_posted: Option<std::time::Instant>,
 }
 
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 impl PasteSettleGate {
     fn remaining(&self, now: std::time::Instant) -> std::time::Duration {
         let Some(last) = self.last_posted else {
@@ -5709,7 +5709,7 @@ const MAX_CLIPBOARD_SNAPSHOT_TYPES: usize = 4096;
 
 /// Pasteboard flavors that macOS apps frequently advertise lazily or as
 /// transient markers where `dataForType:` legitimately returns `None`.
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 fn is_skippable_unfulfilled_pasteboard_type(type_name: &str) -> bool {
     type_name.contains("Promise")
         || type_name.contains("promise")
@@ -5941,14 +5941,14 @@ fn main_run_loop_responds() -> bool {
 /// One-shot signal set when AppKit asks our promised pasteboard item for its
 /// text, waking `wait_for_paste_request` immediately via `Condvar` instead of
 /// polling with a 10 ms sleep loop.
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 struct PasteRequestSignal {
     requested: AtomicBool,
     lock: std::sync::Mutex<bool>,
     condvar: std::sync::Condvar,
 }
 
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 impl PasteRequestSignal {
     fn new() -> Self {
         Self {
@@ -6792,7 +6792,7 @@ fn dispatch_verified_native_paste(
 #[cfg(target_os = "macos")]
 const NATIVE_PASTE_REQUEST_WINDOW: std::time::Duration = std::time::Duration::from_millis(1_000);
 
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 fn wait_for_paste_request(requested: &PasteRequestSignal, deadline: std::time::Instant) -> bool {
     requested.wait_until(deadline)
 }

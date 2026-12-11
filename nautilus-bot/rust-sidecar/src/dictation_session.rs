@@ -5576,7 +5576,14 @@ pub(crate) async fn stop_dictation_for_sidecar(
                                 }
                             };
                             #[cfg(not(target_os = "macos"))]
-                            let _ = match_surrounding_text;
+                            let insert_text = if match_surrounding_text {
+                                crate::dictation_continuation::fit_continuation(
+                                    &insert_text,
+                                    insert_app_bundle_id.as_deref(),
+                                )
+                            } else {
+                                insert_text
+                            };
                             steps.lap("cursor_fit");
                             let outcome = crate::text_insert::paste_original_dictation(
                                 &accessibility_trust_observed,
