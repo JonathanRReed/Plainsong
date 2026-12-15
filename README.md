@@ -10,33 +10,27 @@ The app is free and MIT-licensed, with no trial, paid tiers, or required account
 
 ## Download
 
-The current release is `0.9.0-beta.7`, published November 1, 2026. The
-measurements in its release notes, with datasets and limits, are listed in
-[beta.7 evidence](nautilus-bot/docs/evals/beta7-evidence.md).
+[Plainsong 0.9.0 beta 8](https://github.com/JonathanRReed/Plainsong/releases/tag/v0.9.0-beta.8) is the current prerelease. It requires macOS 13 or later on Apple Silicon. Back up important recordings before updating.
 
-`0.9.0-beta.7` requires macOS 13+ on Apple Silicon. Windows and Linux are planned, not supported release targets.
-
-Download [Plainsong-0.9.0-beta.7-arm64.dmg](https://github.com/JonathanRReed/Plainsong/releases/download/v0.9.0-beta.7/Plainsong-0.9.0-beta.7-arm64.dmg), then verify it:
+Download [Plainsong-0.9.0-beta.8-arm64.dmg](https://github.com/JonathanRReed/Plainsong/releases/download/v0.9.0-beta.8/Plainsong-0.9.0-beta.8-arm64.dmg) and verify the disk image in the download folder.
 
 ```bash
-shasum -a 256 Plainsong-0.9.0-beta.7-arm64.dmg
+shasum -a 256 Plainsong-0.9.0-beta.8-arm64.dmg
 ```
 
-Expected SHA-256:
+The SHA-256 should match the one in the release notes.
 
 ```text
-58294e3bcd5f53956fc55f8c1e5c3915b8e7febafb02e53ab63e18f6ace82f88
+0735f0bae10aca99ff70f4a7338c83618275d1e2177ceb179d4b5958695eb1b5
 ```
 
-The file is 147,558,420 bytes, Developer ID signed, notarized, and stapled. Drag `Plainsong.app` into `/Applications` and open it there. No macOS security bypass is required.
-
-Grant Microphone access for recording and Accessibility access for text insertion. The ONNX Parakeet TDT 0.6B v3 download is about 670 MB. Whisper `base.en` is about 148 MB. New beta.7 installs on Apple Silicon use a separate Parakeet build for dictation and meetings: on macOS 14 or later its Neural Engine files, about 735 MB (567 MB when the transcription language is English); on earlier versions a 739 MB file.
+The signed and notarized disk image is 148,048,916 bytes. Drag `Plainsong.app` into `/Applications` and open it there. Grant Microphone access for recording and Accessibility access for text insertion.
 
 ### Known limits
 
-Read transcripts before relying on them and keep your own backups. In the beta.5 maker tests, toggle and hold-to-talk passed but hands-free did not activate, and no meeting longer than 45 seconds was soak-tested. The beta.7 measurements use recorded audio. They do not cover live capture or insertion.
+Read transcripts before relying on them. The [beta 8 release notes](https://github.com/JonathanRReed/Plainsong/releases/tag/v0.9.0-beta.8) describe the tests still outstanding, including a three-hour meeting, dictation into other apps, updating an installed beta 7 and memory use on 8 GB Macs. They also list an open SQLite advisory.
 
-As of the September 5, 2026 release, the real-hardware dictation matrix, long meeting tests, and updater journey remain unfinished. There is no 1.0 or Homebrew cask yet.
+The [beta 7 measurements](nautilus-bot/docs/evals/beta7-evidence.md) used recorded audio. They do not measure live capture or text insertion in beta 8. [Beta 7](https://github.com/JonathanRReed/Plainsong/releases/tag/v0.9.0-beta.7) is still available if you need to roll back.
 
 The app's update target is `https://updates.plainsong.jonathanrreed.com/beta/`, backed by [infra/updates-worker](infra/updates-worker/). Its configuration is not proof of a qualified end-to-end update path. [Homebrew plan](nautilus-bot/docs/homebrew.md).
 
