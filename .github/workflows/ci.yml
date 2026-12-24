@@ -205,9 +205,7 @@ jobs:
 
   verify-package:
     name: Package and verify (macOS)
-    # Macs are scarce, so a run uses two at a time: this one starts when the
-    # short Rust job is done, beside the Rust tests.
-    needs: verify-rust-lint
+    needs: [verify-web, verify-build, verify-rust-lint, verify-rust]
     # Build the ZIP target so electron-builder emits the same app-update.yml,
     # beta-mac.yml, ZIP, and blockmap used by the updater. Runs on main
     # pushes, a weekly cron, and manual runs (not on PRs) to keep macOS runner
