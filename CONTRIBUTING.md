@@ -41,9 +41,9 @@ Jonathan deferred `main` branch protection until after launch on October 30,
 source CI as release procedure even while GitHub does not enforce it.
 
 - [ ] After launch, add and enable a ruleset for `main` that requires pull
-  requests, requires the `verify-web`, `verify-build`, and `verify-rust` checks,
-  and blocks force pushes and branch deletion. Until then, CI is advisory in
-  repository settings.
+  requests, requires the `verify-web`, `verify-build`, `verify-rust-lint`,
+  `verify-rust`, and `verify-rust-features` checks, and blocks force pushes and
+  branch deletion. Until then, CI is advisory in repository settings.
 
 ## Guidelines
 
