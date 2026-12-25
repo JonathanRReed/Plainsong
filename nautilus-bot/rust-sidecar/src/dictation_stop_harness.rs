@@ -454,18 +454,33 @@ pub(crate) fn kill_child_when_ready(name: &str, discard: bool) -> crate::test_fs
     if discard {
         command.env("PLAINSONG_STOP_HARNESS_DISCARD", "1");
     }
+    // A file, because a full pipe would block the child. `--nocapture`, because
+    // the child's test harness otherwise holds its output back until the test
+    // ends, and a child that hangs never gets there.
+    let output_path = root.path().join("child-output.txt");
+    let output = std::fs::File::create(&output_path).expect("child output file");
     let mut child = command
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .arg("--nocapture")
+        .stdout(output.try_clone().expect("child output file"))
+        .stderr(output)
         .spawn()
         .expect("start the child");
     let ready = root.path().join("ready");
     let deadline = std::time::Instant::now() + Duration::from_secs(120);
     while !ready.exists() {
-        if std::time::Instant::now() > deadline || child.try_wait().ok().flatten().is_some() {
+        let exited = child.try_wait().ok().flatten();
+        if std::time::Instant::now() > deadline || exited.is_some() {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("{name} never reached its crash point");
+            let reason = match exited {
+                Some(status) => format!("it ended first: {status}"),
+                None => "it was still running at the time limit".to_string(),
+            };
+            let output = std::fs::read(&output_path).unwrap_or_default();
+            panic!(
+                "{name} never reached its crash point, {reason}. Its output:\n{}",
+                String::from_utf8_lossy(&output)
+            );
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -492,6 +507,26 @@ pub(crate) fn run_child(name: &str) -> crate::test_fs::TempDir {
 
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "child process for the stop harness"]
+    fn child_fails_before_its_crash_point() {
+        if std::env::var_os(ROOT_ENV).is_some() {
+            panic!("the reason the child failed");
+        }
+    }
+
+    #[test]
+    fn a_child_that_misses_its_crash_point_shows_its_output() {
+        let failure = std::panic::catch_unwind(|| {
+            kill_child_when_ready("child_fails_before_its_crash_point", false)
+        })
+        .err()
+        .expect("the child never gets ready");
+        let message = failure.downcast_ref::<String>().expect("panic message");
+        assert!(message.contains("it ended first"), "{message}");
+        assert!(message.contains("the reason the child failed"), "{message}");
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "child process for the stop harness"]
@@ -1400,6 +1435,7 @@ mod tests {
         undo_first: bool,
         fail_next: bool,
     ) -> tokio::task::JoinHandle<Result<String, String>> {
+        // The steps are printed so that a child that hangs shows how far it got.
         let first = harness.begin_session().await;
         harness.hold_transcription();
         let state = Arc::clone(&harness.state);
@@ -1408,6 +1444,7 @@ mod tests {
             stop_dictation_for_sidecar(&state, &handle, "manual", Some(first), None).await
         });
         harness.transcription_entered().await;
+        eprintln!("step: the first session is held in the recognizer");
         if fail_next {
             harness.fail_next_transcription(HEADROOM_REFUSAL);
         }
@@ -1435,7 +1472,9 @@ mod tests {
                 stop_dictation_for_sidecar(&state, &handle, "manual", Some(next), None).await
             })
         };
+        eprintln!("step: the first session was ended and the next one started to stop");
         harness.transcription_entered().await;
+        eprintln!("step: the next session is held in the recognizer");
         assert_eq!(
             harness.checkpoint_files().len(),
             1,
@@ -1444,6 +1483,7 @@ mod tests {
         // The first session was waiting longest, so it finishes first.
         harness.release_one_transcription();
         assert_eq!(first_stop.await.unwrap(), Ok(String::new()));
+        eprintln!("step: the late first stop finished");
         assert_eq!(
             harness.checkpoint_files().len(),
             1,
