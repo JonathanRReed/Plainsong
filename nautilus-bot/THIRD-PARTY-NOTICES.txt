@@ -24930,7 +24930,7 @@ scheduler 0.28.0
   Repository: https://github.com/react/react
   License material: NPM-LICENSE-029
 
-semver 7.7.4
+semver 7.8.6
   License: ISC
   Repository: https://github.com/npm/node-semver
   License material: NPM-LICENSE-015
@@ -25540,7 +25540,7 @@ SOFTWARE.
 --------------------------------------------------------------------------------
 NPM-LICENSE-015
 File name(s): LICENSE
-Applies to: semver@7.7.4
+Applies to: semver@7.8.6
 SHA-256: 4ec3d4c66cd87f5c8d8ad911b10f99bf27cb00cdfcff82621956e379186b016b
 --------------------------------------------------------------------------------
 The ISC License
