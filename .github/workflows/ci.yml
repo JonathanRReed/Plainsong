@@ -78,7 +78,6 @@ jobs:
 
   verify-build:
     name: Production build
-    needs: verify-web
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -104,12 +103,11 @@ jobs:
       - name: Compile Electron main
         run: bun run electron:compile
 
-  verify-rust:
-    name: Rust format, clippy, and tests
-    needs: verify-web
+  verify-rust-lint:
+    name: Rust format, clippy, feature combinations, and macOS JavaScript tests
     runs-on: macos-latest
-    # A cold Rust cache needs about 45 minutes before the feature-combination checks.
-    timeout-minutes: 90
+    # A first build without a cache is slow, and a run that times out saves none.
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash
@@ -140,10 +138,13 @@ jobs:
           src/__tests__/release-credentials-preflight.test.ts
           src/__tests__/packaged-update-metadata-script.test.ts
 
+      # Only main writes the cache. Pull requests read it. When every branch
+      # saved its own copy, they passed GitHub's 10 GB limit and pushed main's out.
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: nautilus-bot/rust-sidecar
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Rust format
         run: cargo fmt --manifest-path rust-sidecar/Cargo.toml --check
@@ -156,10 +157,7 @@ jobs:
       - name: Rust clippy
         run: bun scripts/cargo-sidecar.ts clippy --locked --all-targets -- -D warnings
 
-      - name: Rust tests
-        run: bun scripts/cargo-sidecar.ts test --locked --lib --bins
-
-      # The steps above only ever build the shipped configuration, which turns
+      # The other Rust steps only ever build the shipped configuration, which turns
       # every optional dependency on -- so a module that reaches for one
       # without gating it compiles there and nowhere else. `src/diarization/`
       # used `ndarray` unconditionally while `ndarray` is only pulled in by
@@ -169,9 +167,45 @@ jobs:
       - name: Rust feature combinations
         run: bun scripts/gate-rust-features.ts
 
+  verify-rust:
+    name: Rust tests
+    runs-on: macos-latest
+    # A first build without a cache is slow, and a run that times out saves none.
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+        working-directory: nautilus-bot
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@d0befba8b9ddf874327619e84c39b094edd58b66 # 1.93.0
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # Only main writes the cache. Pull requests read it. When every branch
+      # saved its own copy, they passed GitHub's 10 GB limit and pushed main's out.
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: nautilus-bot/rust-sidecar
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Rust tests
+        run: bun scripts/cargo-sidecar.ts test --locked --lib --bins
+
   verify-package:
     name: Package and verify (macOS)
-    needs: [verify-build, verify-rust]
+    needs: [verify-web, verify-build, verify-rust-lint, verify-rust]
     # Build the ZIP target so electron-builder emits the same app-update.yml,
     # beta-mac.yml, ZIP, and blockmap used by the updater. Runs on main
     # pushes, a weekly cron, and manual runs (not on PRs) to keep macOS runner
@@ -206,6 +240,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: nautilus-bot/rust-sidecar
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
