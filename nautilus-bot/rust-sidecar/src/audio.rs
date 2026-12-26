@@ -775,9 +775,9 @@ pub(crate) struct DictationPartialBuffer {
 pub(crate) struct DictationLevelMeter {
     current: AtomicU32,
     previous: AtomicU32,
-    quiet_frames: AtomicU32,
+    quiet_samples: AtomicU64,
     noise_floor: AtomicU32,
-    last_recorded_us: AtomicU64,
+    processed_samples: AtomicU64,
     window_started_us: AtomicU64,
 }
 
@@ -785,6 +785,8 @@ impl DictationLevelMeter {
     const WINDOW_US: u64 = 120_000;
     const TAIL_VOICE_RATIO: f32 = 2.5;
     const TAIL_VOICE_FLOOR: f32 = 0.012;
+    const TAIL_VOICE_CEILING: f32 = 0.025;
+    const TAIL_QUIET_MS: u64 = 100;
 
     fn encode_unit(value: f32) -> u32 {
         (value.clamp(0.0, 1.0) * u32::MAX as f32) as u32
@@ -794,7 +796,10 @@ impl DictationLevelMeter {
         encoded as f32 / u32::MAX as f32
     }
 
-    pub(crate) fn record(&self, rms: f32, now_us: u64) {
+    fn record(&self, rms: f32, now_us: u64, samples: usize) {
+        if samples == 0 {
+            return;
+        }
         let clamped = rms.clamp(0.0, 1.0);
         let level = Self::encode_unit(clamped);
         let rotate = now_us
@@ -810,7 +815,7 @@ impl DictationLevelMeter {
 
         // Update instant RMS and dual-speed ambient noise floor: drop quickly
         // toward quiet room tone, climb very slowly so speech does not raise it.
-        let had_samples = self.last_recorded_us.swap(now_us.max(1), Ordering::Relaxed) != 0;
+        let had_samples = self.processed_samples.load(Ordering::Relaxed) != 0;
         let next_floor = if !had_samples {
             clamped.min(0.05)
         } else {
@@ -826,13 +831,17 @@ impl DictationLevelMeter {
 
         // Sustained speech can raise the estimated floor. Don't let the
         // threshold rise far enough to classify that same speech as quiet.
-        let threshold = (next_floor.min(Self::TAIL_VOICE_FLOOR) * Self::TAIL_VOICE_RATIO)
-            .max(Self::TAIL_VOICE_FLOOR);
+        let threshold = (next_floor * Self::TAIL_VOICE_RATIO)
+            .clamp(Self::TAIL_VOICE_FLOOR, Self::TAIL_VOICE_CEILING);
         if clamped <= threshold {
-            self.quiet_frames.fetch_add(1, Ordering::Relaxed);
+            self.quiet_samples
+                .fetch_add(samples as u64, Ordering::Relaxed);
         } else {
-            self.quiet_frames.store(0, Ordering::Relaxed);
+            self.quiet_samples.store(0, Ordering::Relaxed);
         }
+        // Publish this drain only after its quiet run has been updated.
+        self.processed_samples
+            .fetch_add(samples as u64, Ordering::Release);
     }
 
     pub(crate) fn read(&self) -> f32 {
@@ -843,17 +852,32 @@ impl DictationLevelMeter {
         Self::decode_unit(level)
     }
 
-    /// Count audio blocks in the capture worker, never reads by the stop task.
-    pub(crate) fn quiet_frames(&self) -> u32 {
-        self.quiet_frames.load(Ordering::Relaxed)
+    /// Drains can span several callbacks. Count mono samples, including
+    /// quiet already heard before release, but require fresh audio after it.
+    pub(crate) async fn wait_for_release_tail(&self, sample_rate: u32) {
+        let at_release = self.processed_samples.load(Ordering::Acquire);
+        let quiet_needed = (u64::from(sample_rate) * Self::TAIL_QUIET_MS).div_ceil(1000);
+        let start = tokio::time::Instant::now();
+        let deadline = start + Duration::from_millis(DICTATION_STOP_CAPTURE_TAIL_MAX_MS);
+        let mut check = start + Duration::from_millis(DICTATION_STOP_CAPTURE_TAIL_MIN_MS);
+        loop {
+            tokio::time::sleep_until(check).await;
+            if check >= deadline
+                || (self.processed_samples.load(Ordering::Acquire) > at_release
+                    && self.quiet_samples.load(Ordering::Relaxed) >= quiet_needed)
+            {
+                break;
+            }
+            check = (check + Duration::from_millis(10)).min(deadline);
+        }
     }
 
     pub(crate) fn reset(&self) {
         self.current.store(0, Ordering::Relaxed);
         self.previous.store(0, Ordering::Relaxed);
-        self.quiet_frames.store(0, Ordering::Relaxed);
+        self.quiet_samples.store(0, Ordering::Relaxed);
         self.noise_floor.store(0, Ordering::Relaxed);
-        self.last_recorded_us.store(0, Ordering::Relaxed);
+        self.processed_samples.store(0, Ordering::Relaxed);
         self.window_started_us.store(0, Ordering::Relaxed);
     }
 }
@@ -1043,7 +1067,7 @@ impl DictationCaptureSink {
         }
 
         let rms = (sum_sq / mono_len.max(1) as f64).sqrt() as f32;
-        self.audio_level.record(rms, now_us);
+        self.audio_level.record(rms, now_us, mono_len);
 
         if vad_active {
             drive_dictation_auto_stop_gate(
@@ -7116,26 +7140,59 @@ mod meeting_aside_capture_tests {
         assert!(event.contains("\"sessionId\":42"), "{event}");
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn release_tail_uses_audio_duration_and_requires_new_samples() {
+        // One 4096-sample callback at 48 kHz is enough after a quiet release.
+        // Repeated polls of the pre-release reading alone never qualify.
+        for (prior, fresh, expected_ms) in [
+            (12_000, 4096, 90),
+            (704, 4096, 90),
+            (703, 4096, 200),
+            (12_000, 0, 200),
+            (0, 0, 200),
+        ] {
+            let meter = DictationLevelMeter::default();
+            meter.record(0.0, 1, prior);
+            let start = tokio::time::Instant::now();
+            let ((), ()) = tokio::join!(meter.wait_for_release_tail(48_000), async {
+                tokio::time::sleep(Duration::from_millis(85)).await;
+                meter.record(0.0, 85_001, fresh);
+            });
+            let elapsed = start.elapsed().as_millis();
+            assert!(
+                (expected_ms..=expected_ms + 1).contains(&elapsed),
+                "{elapsed}"
+            );
+        }
+    }
+
     #[test]
     fn dictation_level_meter_tracks_adaptive_noise_floor_and_tail_voice() {
         let meter = super::DictationLevelMeter::default();
-        assert_eq!(meter.quiet_frames(), 0);
+        assert_eq!(meter.quiet_samples.load(Ordering::Relaxed), 0);
 
         // Establish a quiet room floor (~0.005 RMS).
         for step in 0..8 {
-            meter.record(0.005, (step + 1) * 20_000);
+            meter.record(0.005, (step + 1) * 20_000, 320);
         }
-        assert_eq!(meter.quiet_frames(), 8);
+        assert_eq!(meter.quiet_samples.load(Ordering::Relaxed), 8 * 320);
 
         // Mid-word speech spikes well above the floor.
-        meter.record(0.14, 200_000);
-        assert_eq!(meter.quiet_frames(), 0);
+        meter.record(0.14, 200_000, 320);
+        assert_eq!(meter.quiet_samples.load(Ordering::Relaxed), 0);
 
         // Once speech trails back down to room tone, tail voice clears immediately.
-        meter.record(0.006, 220_000);
-        assert_eq!(meter.quiet_frames(), 1);
+        meter.record(0.006, 220_000, 320);
+        assert_eq!(meter.quiet_samples.load(Ordering::Relaxed), 320);
+
+        // A raised floor must not swallow a quiet syllable in room noise.
+        for step in 1..=100 {
+            meter.record(0.028, 220_000 + step * 10_000, 160);
+        }
+        assert_eq!(meter.quiet_samples.load(Ordering::Relaxed), 0);
 
         meter.reset();
-        assert_eq!(meter.quiet_frames(), 0);
+        assert_eq!(meter.processed_samples.load(Ordering::Relaxed), 0);
+        assert_eq!(meter.quiet_samples.load(Ordering::Relaxed), 0);
     }
 }

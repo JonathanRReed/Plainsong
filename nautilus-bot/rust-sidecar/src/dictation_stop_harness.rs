@@ -519,6 +519,9 @@ mod tests {
         for (end, level, room, stalled) in [
             (750, 0.1, 0.0, false),
             (990, 0.1, 0.0, false),
+            (970, 0.1, 0.0, false),
+            (940, 0.1, 0.0, false),
+            (880, 0.1, 0.0, false),
             (1100, 0.1, 0.0, false),
             (0, 0.1, 0.005, false),
             (1100, 0.005, 0.0, false),
@@ -549,8 +552,8 @@ mod tests {
             let release = tokio::time::Instant::now();
             let (result, ()) = tokio::join!(harness.stop(id), async {
                 for ms in (10..=210).step_by(10) {
-                    // Only one fresh reading before the first two polls.
-                    if stalled && (20..=70).contains(&ms) {
+                    // No fresh reading until 80 ms after release.
+                    if stalled && ms < 80 {
                         continue;
                     }
                     tokio::time::sleep_until(release + Duration::from_millis(ms - 2)).await;
@@ -567,8 +570,7 @@ mod tests {
             let wav = hound::WavReader::open(path).unwrap();
             tails.push(wav.duration() / 16 - 1000);
         }
-        assert_eq!(&tails[..5], &[50, 200, 200, 50, 200], "{tails:?}");
-        assert!(tails[5] > 10, "a repeated meter reading ended capture");
+        assert_eq!(tails, [50, 90, 70, 50, 50, 200, 50, 100, 10]);
     }
 
     #[test]

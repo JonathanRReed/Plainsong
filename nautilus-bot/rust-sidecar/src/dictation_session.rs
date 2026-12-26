@@ -3388,9 +3388,13 @@ pub(crate) async fn stop_dictation_for_sidecar(
                     end.interrupted,
                 ));
             }
-            let (aside_clock, level_meter) = {
+            let (aside_clock, level_meter, sample_rate) = {
                 let audio = state.audio_capture.lock().await;
-                (audio.aside_tail_clock(), audio.dictation_level_meter())
+                (
+                    audio.aside_tail_clock(),
+                    audio.dictation_level_meter(),
+                    audio.dictation_sample_rate(),
+                )
             };
             let tail_incomplete = if let Some((tap, start, tail_frames)) = aside_clock {
                 let deadline = tokio::time::Instant::now() + Duration::from_millis(400);
@@ -3402,20 +3406,7 @@ pub(crate) async fn stop_dictation_for_sidecar(
                 }
                 tap.forwarded_frames().saturating_sub(start) < tail_frames
             } else {
-                // Only shorten a tail that was already quiet at release and
-                // has received at least two more quiet blocks since then.
-                let quiet_at_release = level_meter.quiet_frames();
-                let deadline = tokio::time::Instant::now()
-                    + Duration::from_millis(crate::audio::DICTATION_STOP_CAPTURE_TAIL_MAX_MS);
-                if quiet_at_release >= 2 {
-                    tokio::time::sleep(Duration::from_millis(
-                        crate::audio::DICTATION_STOP_CAPTURE_TAIL_MIN_MS,
-                    ))
-                    .await;
-                }
-                if quiet_at_release < 2 || level_meter.quiet_frames() < quiet_at_release + 2 {
-                    tokio::time::sleep_until(deadline).await;
-                }
+                level_meter.wait_for_release_tail(sample_rate).await;
                 false
             };
             let mut audio = state.audio_capture.lock().await;
