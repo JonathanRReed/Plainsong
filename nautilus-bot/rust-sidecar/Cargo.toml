@@ -100,7 +100,7 @@ tokenizers = { version = "0.23", optional = true }
 # targets and documents `metal` as a no-op elsewhere, so naming it here does not
 # make this dependency macOS-only. A CPU measurement needs no rebuild either
 # way: PLAINSONG_TRANSCRIBE_CPP_BACKEND=cpu pins the device at runtime.
-transcribe-cpp = { version = "0.2.3", default-features = false, features = ["metal"], optional = true }
+transcribe-cpp = { version = "0.6.0", default-features = false, features = ["metal"], optional = true }
 
 # Audio preprocessing. Not optional: the mixed ("Me + Them") capture path
 # resamples whichever of the mic/loopback devices is running at the lower rate
