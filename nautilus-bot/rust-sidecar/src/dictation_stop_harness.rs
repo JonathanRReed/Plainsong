@@ -1771,7 +1771,9 @@ mod tests {
                 && b.to_lowercase().contains("second")
                 && c.to_lowercase().contains("third")
         );
-        assert_eq!(h.inserted(), [a, b, c]);
+        // The stop reply is the transcript. Insertion fits each continuation
+        // to the same field by adding one space before the next sentence.
+        assert_eq!(h.inserted(), [a, format!(" {b}"), format!(" {c}")]);
         assert_eq!(h.history().await.len(), 3);
         assert!(h.checkpoint_files().is_empty());
     }
@@ -1872,8 +1874,9 @@ mod tests {
             with_fake(|f| f.transcript = "last sentence".into());
             h.release_transcription();
             assert_eq!(waiting.await.unwrap().unwrap(), "");
-            let delivered = [first.await.unwrap().unwrap(), last.await.unwrap().unwrap()];
-            assert_eq!(h.inserted(), delivered);
+            let a = first.await.unwrap().unwrap();
+            let c = last.await.unwrap().unwrap();
+            assert_eq!(h.inserted(), [a, format!(" {c}")]);
             return;
         }
         assert!(h
@@ -1899,10 +1902,8 @@ mod tests {
         let a = first.await.unwrap();
         if scenario == "discard" {
             let b = undo(&h, second).await.unwrap();
-            assert_eq!(
-                h.inserted(),
-                [a.unwrap(), b["text"].as_str().unwrap().to_string()]
-            );
+            let restored = b["text"].as_str().unwrap();
+            assert_eq!(h.inserted(), [a.unwrap(), format!(" {restored}")]);
             assert!(undo(&h, second).await.is_err());
             return;
         }
@@ -1932,7 +1933,7 @@ mod tests {
                 assert!(h.clipboard().is_empty(), "newer user copy must survive");
                 assert_eq!(recent_text(&h, id), Some(a.unwrap()));
             }
-            _ => assert_eq!(h.inserted(), [a.unwrap(), b]),
+            _ => assert_eq!(h.inserted(), [a.unwrap(), format!(" {b}")]),
         }
     }
 
