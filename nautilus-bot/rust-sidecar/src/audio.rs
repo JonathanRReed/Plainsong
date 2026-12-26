@@ -741,7 +741,7 @@ pub struct AudioCapture {
     /// callback. A healthy device calls back every few milliseconds, so a
     /// long silence here means the microphone went away mid-session.
     dictation_last_callback_us: Arc<AtomicU64>,
-    /// Set by the stream's error callback (disconnect, format change).
+    /// Latched for this session on a device error, callback gap or lost samples.
     dictation_stream_failed: Arc<AtomicBool>,
     dictation_capture_started_at: Option<std::time::Instant>,
     /// The meeting tap the current dictation takes its frames from, when it
@@ -921,9 +921,16 @@ impl DictationCaptureSink {
             );
         }
 
+        // Remember a gap even if callbacks resume before stop. Zero marks a
+        // cold open. On macOS Instant measures uptime, excluding system sleep.
+        let now_us = (self.capture_started_at.elapsed().as_micros() as u64).max(1);
+        let previous_us = self.last_callback_us.swap(now_us, Ordering::Relaxed);
+        if previous_us != 0
+            && Duration::from_micros(now_us.saturating_sub(previous_us)) > CAPTURE_STALL
+        {
+            self.stream_failed.store(true, Ordering::SeqCst);
+        }
         self.callback_count.fetch_add(1, Ordering::Relaxed);
-        let now_us = self.capture_started_at.elapsed().as_micros() as u64;
-        self.last_callback_us.store(now_us, Ordering::Relaxed);
         if self.realtime.push(data, num_channels) > 0 {
             self.stream_failed.store(true, Ordering::SeqCst);
         }
@@ -2959,6 +2966,26 @@ impl AudioCapture {
         self.dictation_stream_failed.store(true, Ordering::SeqCst);
     }
 
+    #[cfg(test)]
+    pub(crate) fn resume_test_microphone_after_gap(&mut self) {
+        let start = Instant::now() - Duration::from_secs(5);
+        self.dictation_capture_started_at = Some(start);
+        self.dictation_last_callback_us.store(1, Ordering::SeqCst);
+        let running = Arc::new(AtomicBool::new(true));
+        let sink = self.dictation_capture_sink(
+            self.dictation_capture_session_id.unwrap(),
+            600,
+            self.dictation_sample_rate,
+            &running,
+            start,
+            None,
+        );
+        for _ in 0..2 {
+            sink.ingest(&[0.1_f32; 160], 1);
+            sink.process_pending();
+        }
+    }
+
     /// The test capture ran into the maximum length.
     #[cfg(test)]
     pub(crate) fn hit_test_dictation_max_duration(&mut self, seconds: u64) {
@@ -4840,6 +4867,36 @@ fn capture_interrupted(
 #[cfg(test)]
 mod capture_interruption_tests {
     use super::*;
+
+    #[test]
+    fn microphone_gap_excludes_startup_silent_callbacks_jitter_and_new_sessions() {
+        let mut audio = AudioCapture::new();
+        let config = DictationAutoStopConfig {
+            enabled: false,
+            silence_timeout_seconds: 0.0,
+            vad_backend: VadBackendKind::EnergyThreshold,
+            silero_model_path: None,
+        };
+        for id in 1..=2 {
+            let (_, mut sink) =
+                audio.begin_dictation_capture_session(id, 600, 16_000, &config, false, None);
+            // A slow open, then a pause in speech with irregular silent callbacks.
+            // The capture clock measures uptime, excluding system sleep on macOS.
+            for ms in [5000, 5010, 5055, 5500, 6500, 7000] {
+                let start = Instant::now() - Duration::from_millis(ms);
+                Arc::get_mut(&mut sink).unwrap().capture_started_at = start;
+                audio.dictation_capture_started_at = Some(start);
+                sink.ingest(&[0.0_f32; 160], 1);
+                assert!(!audio.dictation_capture_interrupted());
+            }
+            audio.abort_dictation();
+            // The old stream cannot report a gap after capture stops for a restart.
+            Arc::get_mut(&mut sink).unwrap().capture_started_at =
+                Instant::now() - Duration::from_secs(30);
+            sink.ingest(&[0.1_f32; 160], 1);
+            assert!(!audio.dictation_capture_interrupted());
+        }
+    }
 
     #[test]
     fn a_device_that_errors_or_goes_quiet_is_reported() {
