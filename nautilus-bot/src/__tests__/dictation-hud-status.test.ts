@@ -52,8 +52,12 @@ describe("dictation pill status", () => {
   });
 
   it("turns an error message into a short cause", () => {
+    expect(shortErrorLabel("No microphone available. Please connect a microphone and grant permission.")).toBe("No mic");
+    expect(shortErrorLabel("No microphone input device available")).toBe("No mic");
+    expect(shortErrorLabel("No microphone found")).toBe("No mic");
+    expect(shortErrorLabel("No microphone samples were received.")).toBe("Mic error");
     expect(shortErrorLabel("Microphone access is off. Turn it on in System Settings.")).toBe("Mic blocked");
-    expect(shortErrorLabel("Plainsong needs Accessibility access to insert text.")).toBe("Needs access");
+    expect(shortErrorLabel("Plainsong needs Accessibility access to insert text.")).toBe("Accessibility");
     expect(shortErrorLabel("No OpenAI API key is set.")).toBe("Needs API key");
     expect(shortErrorLabel("Parakeet is not downloaded yet.")).toBe("Model missing");
     expect(shortErrorLabel("Cannot start dictation while a meeting recording is active")).toBe("Meeting recording");

@@ -15075,6 +15075,46 @@ mod tests {
         assert_eq!(stored, (None, None, None));
     }
 
+    #[test]
+    fn synthetic_resave_proof() {
+        for outside in [false, true] {
+            let mut db = in_memory_db();
+            db.create_recording(&sample_recording("r1", "inbox")).unwrap();
+            let mut t = sample_multi_segment_transcript("r1");
+            t.segments.truncate(2);
+            t.segments[0].end_time = 1.2;
+            t.segments[1].start_time = 1.4;
+            t.segments[1].end_time = 2.6;
+            t.full_text = "first segment second segment".into();
+            db.save_transcript(&t).unwrap();
+            let mut expected: Vec<_> = t.segments.iter().map(deletion_expectation).collect();
+            db.edit_transcript_speaker_turn("r1", &["s1".into(),"s2".into()], "First correction.", &expected).unwrap();
+            let saved = db.get_transcript_with_revision("r1").unwrap().unwrap().0;
+            assert_eq!(saved.segments.len(),1);
+            assert_eq!(saved.segments[0].end_time,2.6);
+            expected.truncate(1);
+            expected[0].text = "First correction.".into();
+            if outside {
+                db.update_transcript_segment("r1", "s1", "Outside edit.").unwrap();
+            } else {
+                let error = db.edit_transcript_speaker_turn("r1", &["s1".into()], "Newer correction.", &expected).unwrap_err();
+                eprintln!("saved end 2.6, stale second end 1.2: {error}");
+                assert!(error.to_string().contains("Transcript changed"));
+            }
+            expected[0].end_time = 2.6;
+            let result = db.edit_transcript_speaker_turn("r1", &["s1".into()], "Newer correction.", &expected);
+            let actual = db.get_transcript_with_revision("r1").unwrap().unwrap().0;
+            eprintln!("second end 2.6, outside edit {outside}, stored {:?}, error {:?}", actual.segments[0].text, result.as_ref().err());
+            if outside {
+                assert!(result.unwrap_err().to_string().contains("Transcript changed"));
+                assert_eq!(actual.segments[0].text, "Outside edit.");
+            } else {
+                result.unwrap();
+                assert_eq!(actual.segments[0].text, "Newer correction.");
+            }
+        }
+    }
+
     fn speaker_turn_expectations(ids: &[&str]) -> Vec<TranscriptSegmentExpectation> {
         sample_multi_segment_transcript("r1")
             .segments

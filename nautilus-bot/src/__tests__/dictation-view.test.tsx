@@ -5747,6 +5747,22 @@ describe("DictationView modes", () => {
     expect(screen.getByText("Needs attention")).toBeInTheDocument();
   });
 
+  it("asks for another shortcut press after the download finishes", async () => {
+    backendMocks.transcriptionOverrides.defaultProvider = "moonshine";
+    backendMocks.transcriptionOverrides.selectedModelId = "moonshine-base";
+    backendMocks.asrProviders = backendMocks.buildAsrProviders();
+    backendMocks.asrProviders[0].downloadStatus = "Downloading";
+    backendMocks.asrProviders[0].runtimeStatus = "missing_model";
+
+    render(<DictationView />);
+    await screen.findByText("Model downloading");
+    fireEvent.keyDown(window, { key: " ", code: "Space", ctrlKey: true, shiftKey: true });
+    expect(toast).toHaveBeenCalledWith(
+      "Moonshine Base (English) is still downloading. Press the shortcut again when it finishes.",
+      "error",
+    );
+  });
+
   it("names the missing model instead of letting the hotkey fail silently", async () => {
     // A brand-new install ships no weights, and start_dictation errors out
     // before it emits any dictation state -- so without this banner the user

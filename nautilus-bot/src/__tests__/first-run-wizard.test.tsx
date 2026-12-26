@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import {
   dictationShortcutConflictMessage,
@@ -2786,6 +2786,54 @@ describe("FirstRunWizard", () => {
       "true",
     );
   });
+
+  it.each(["missing mic", "blocked shortcut", "different mic", "available"] as const)(
+    "checks dictation on Ready with a downloaded model and %s",
+    async (state) => {
+      const backend = await import("@/lib/backend/settings");
+      vi.mocked(backend.getPermissionDiagnostics).mockResolvedValueOnce({
+        microphoneReady: state !== "missing mic", microphonePermissionReady: true,
+        accessibilityReady: true, postEventReady: true, automationReady: true,
+        notes: [], runningFromDiskImage: false,
+      });
+      vi.mocked(backend.getDictationShortcutCapabilityStatus).mockResolvedValueOnce({
+        nativeShortcutAvailable: true,
+        bindingIssues: state === "blocked shortcut"
+          ? [{ bindingId: "primary", code: "refused_by_system", message: "Unavailable" }]
+          : [],
+      });
+      if (state === "different mic") {
+        const mic = await import("@/components/onboarding/microphone-step");
+        const step = vi.spyOn(mic, "MicrophoneStep").mockImplementation(({ onHeardChange }) => (
+          <button onClick={() => onHeardChange({ deviceName: "Built-in mic", dictationDeviceName: "Podcast Mic" })}>
+            Test fallback
+          </button>
+        ));
+        onTestFinished(() => step.mockRestore());
+      }
+      useAppleSpeechDictation();
+      render(<FirstRunWizard onComplete={vi.fn()} />);
+      await clickPrimary(/^continue$/i);
+      if (state === "different mic") fireEvent.click(await screen.findByText("Test fallback"));
+      await passMicrophoneStep();
+      await clickPrimary(/^continue$/i);
+      await clickPrimary(/^set up meetings$/i);
+      await clickPrimary(/^skip meetings$/i);
+      await screen.findByRole("heading", { name: /^ready$/i });
+
+      if (state === "different mic") {
+        expect(screen.getByText("Tested Built-in mic. Dictation uses Podcast Mic.")).toBeInTheDocument();
+      } else if (state === "available") {
+        expect(screen.getByText(/put the cursor/i)).toBeInTheDocument();
+      } else {
+        expect(screen.queryByText(/press/i)).not.toBeInTheDocument();
+        expect(screen.getByText(state === "missing mic"
+          ? "Check your microphone before dictating."
+          : "Check your shortcut in Settings > Shortcuts.")).toBeInTheDocument();
+      }
+      expect(screen.getByText("Accessibility is on. Insertion is enabled.")).toBeInTheDocument();
+    },
+  );
 
   it("shows the shortcut and what was set up on the final step", async () => {
     render(<FirstRunWizard onComplete={vi.fn()} />);

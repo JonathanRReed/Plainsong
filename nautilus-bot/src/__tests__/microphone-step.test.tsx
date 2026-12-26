@@ -267,7 +267,7 @@ describe("MicrophoneStep", () => {
       await screen.findByText(/Podcast Mic can't be checked here, so this is the system default/),
     ).toBeInTheDocument();
     await waitFor(() =>
-      expect(onHeardChange).toHaveBeenLastCalledWith({ deviceName: "MacBook Pro Microphone" }),
+      expect(onHeardChange).toHaveBeenLastCalledWith({ deviceName: "MacBook Pro Microphone", dictationDeviceName: "Podcast Mic" }),
     );
     expect(onHeardChange).not.toHaveBeenCalledWith({ deviceName: "Podcast Mic" });
   });

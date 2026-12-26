@@ -89,9 +89,9 @@ describe("sanitizeUserFacingDictationMessage", () => {
     "ANE quantization failed",
     "Failed to load GGUF tensor metadata",
     "Unexpected response\n    at decode (/Users/test/model.ts:12:4)",
-  ])("replaces diagnostic errors with recovery advice: %s", (message) => {
+  ])("does not assume diagnostic errors have recoverable audio: %s", (message) => {
     expect(sanitizeUserFacingDictationMessage(message, { phase: "error" })).toBe(
-      "Transcription failed. Try again or switch to another model.",
+      "Transcription failed. Couldn't confirm whether audio was saved.",
     );
   });
 
@@ -164,13 +164,26 @@ describe("sanitizeUserFacingDictationMessage", () => {
     }
   });
 
+  it.each([
+    ["", "Audio wasn't saved."],
+    [" Captured audio could not be saved for retry: /private/path", "Audio wasn't saved."],
+    [" Captured audio was saved in History so you can process it again.", "Audio saved in History. Use Process again."],
+    [" Your audio was kept for 24 hours. Use Recover last dictation in Plainsong to retry.", "Audio kept for 24 hours. Use Recover last dictation."],
+    [" Your audio was kept for 24 hours. Use Recover last dictation in Plainsong to retry. Captured audio could not be saved for retry: /private/path", "Audio kept for 24 hours. Use Recover last dictation."],
+    [" Captured audio was saved in History so you can process it again. The saved audio is not in the vault yet: /private/path", "Audio saved in History, outside the vault. Use Process again."],
+  ])("keeps the recovery outcome when hiding engine errors: %s", (notice, detail) => {
+    const message = "Couldn't transcribe with Whisper. Core ML failed." + notice;
+    expect(sanitizeUserFacingDictationMessage(message, { phase: "error" }))
+      .toBe("Transcription failed. " + detail);
+  });
+
   it("replaces raw STT runtime dumps with a plain error message", () => {
     expect(
       sanitizeUserFacingDictationMessage(
         "STTOutput(text='', segments=[{'text': '', 'start': 0.0, 'end': 0.0}], prompt_tps=10.7, generation_tps=0.0)",
         { phase: "error" },
       ),
-    ).toBe("Transcription failed. Try again or switch to another model.");
+    ).toBe("Transcription failed. Couldn't confirm whether audio was saved.");
   });
 
   it("keeps speech-engine internals out of fallback and error copy", () => {
@@ -182,7 +195,7 @@ describe("sanitizeUserFacingDictationMessage", () => {
     ).toBeNull();
     expect(
       sanitizeUserFacingDictationMessage("Core ML model failed to compile", { phase: "error" }),
-    ).toBe("Transcription failed. Try again or switch to another model.");
+    ).toBe("Transcription failed. Couldn't confirm whether audio was saved.");
     expect(
       sanitizeUserFacingDictationMessage("FluidAudio refused the request", { phase: "transcribing" }),
     ).toBe("Finishing transcription.");

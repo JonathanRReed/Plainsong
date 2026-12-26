@@ -1,0 +1,63 @@
+name: Transcript regression checks
+on:
+  push:
+    branches: [measure/repairs1]
+permissions:
+  contents: read
+jobs:
+  database:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: nautilus-bot
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d0befba8b9ddf874327619e84c39b094edd58b66
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: nautilus-bot/rust-sidecar
+          save-if: false
+      - run: |
+          bun scripts/cargo-sidecar.ts test --locked --lib -- synthetic_resave_proof --nocapture 2>&1 | tee database.log
+          grep '1 passed' database.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: database
+          path: nautilus-bot/database.log
+          retention-days: 3
+  reproduce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: nautilus-bot
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: |
+          bun run test src/__tests__/format-time.test.ts > timestamp.log 2>&1 && exit 1
+          bun run test src/__tests__/transcript-viewer.test.tsx -t 'keeps newer typing' > resave.log 2>&1 && exit 1
+          bun run test src/__tests__/{dictation-hud-status.test.ts,dictation-ui-message.test.ts,dictation-view.test.tsx,first-run-wizard.test.tsx,microphone-step.test.tsx} -t 'checks dictation on Ready|names the default, not|asks for another shortcut|turns an error message|keeps the recovery outcome|does not assume diagnostic' > status.log 2>&1 || tail -10 status.log
+          grep '0:01.19' timestamp.log
+          grep 'endTime' resave.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: regression
+          path: nautilus-bot/*.log
+          retention-days: 3

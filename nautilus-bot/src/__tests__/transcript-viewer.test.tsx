@@ -872,7 +872,11 @@ describe("transcript edit save ownership", () => {
         2,
         ["seg-1"],
         "Newer correction.",
-        [{ ...GROUPED_TURN_DELETE_EXPECTATIONS[0], text: "First correction." }]
+        [{
+          ...GROUPED_TURN_DELETE_EXPECTATIONS[0],
+          text: "First correction.",
+          endTime: GROUPED_TURN_SEGMENTS[1].endTime,
+        }]
       );
     });
   });
