@@ -508,6 +508,76 @@ pub(crate) fn run_child(name: &str) -> crate::test_fs::TempDir {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    #[ignore = "child process for the stop harness"]
+    async fn child_release_tail() {
+        let Some(harness) = Harness::start("last sound").await else {
+            return;
+        };
+        let mut tails = Vec::new();
+        // 10 ms blocks at 16 kHz. The key goes up at 1000 ms.
+        for (end, level, room, stalled) in [
+            (750, 0.1, 0.0, false),
+            (990, 0.1, 0.0, false),
+            (970, 0.1, 0.0, false),
+            (940, 0.1, 0.0, false),
+            (880, 0.1, 0.0, false),
+            (1100, 0.1, 0.0, false),
+            (0, 0.1, 0.005, false),
+            (1100, 0.005, 0.0, false),
+            (750, 0.1, 0.0, true),
+        ] {
+            let id = harness.begin_session_without_audio().await;
+            let feed = harness
+                .state
+                .audio_capture
+                .lock()
+                .await
+                .start_test_microphone(id);
+            let block = |ms| {
+                let rms = if ms <= 200 || ms > end {
+                    room
+                } else if ms > 1000 {
+                    level
+                } else {
+                    0.1
+                };
+                std::array::from_fn::<_, 160, _>(|i| if i % 2 == 0 { rms } else { -rms })
+            };
+            for ms in (10..=1000).step_by(10) {
+                feed(&block(ms));
+            }
+            let before = harness.kept_audio();
+            tokio::time::pause();
+            let release = tokio::time::Instant::now();
+            let (result, ()) = tokio::join!(harness.stop(id), async {
+                for ms in (10..=210).step_by(10) {
+                    // No fresh reading until 80 ms after release.
+                    if stalled && ms < 80 {
+                        continue;
+                    }
+                    tokio::time::sleep_until(release + Duration::from_millis(ms - 2)).await;
+                    feed(&block(1000 + ms));
+                }
+            });
+            tokio::time::resume();
+            result.unwrap();
+            let path = harness
+                .kept_audio()
+                .into_iter()
+                .find(|path| !before.contains(path))
+                .unwrap();
+            let wav = hound::WavReader::open(path).unwrap();
+            tails.push(wav.duration() / 16 - 1000);
+        }
+        assert_eq!(tails, [50, 90, 70, 50, 50, 200, 50, 100, 10]);
+    }
+
+    #[test]
+    fn release_tail_keeps_normal_and_soft_endings_and_requires_fresh_quiet() {
+        run_child("child_release_tail");
+    }
+
     #[test]
     #[ignore = "child process for the stop harness"]
     fn child_fails_before_its_crash_point() {
