@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { invoke, listen } from "@/lib/electron";
+import { parseSidecarRuntimeEvent, SIDECAR_RUNTIME_EVENT } from "@/lib/sidecar-runtime";
 import { formatDateTime } from "@/lib/format-locale";
 
 /** Mirrors `PendingDictationRecovery` in `rust-sidecar/src/dictation_checkpoint.rs`. */
@@ -64,12 +65,18 @@ export function DictationRecoveryBanner() {
 
   useEffect(() => {
     mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  useEffect(() => {
+    // Copy and Discard check for the next recovery once review is complete.
+    if (recovered) return;
+    let active = true;
     const refresh = () => {
       void readPendingRecovery()
         .then((value) => {
-          if (mountedRef.current && value) {
+          if (active && value) {
             setPending(value);
-            setRecovered(null);
             setCopied(false);
             setError(null);
           }
@@ -77,12 +84,16 @@ export function DictationRecoveryBanner() {
         .catch(() => undefined);
     };
     const subscription = listen("dictation-recovery-available", refresh);
+    const runtime = listen(SIDECAR_RUNTIME_EVENT, ({ payload }) => {
+      if (parseSidecarRuntimeEvent(payload)?.ready) refresh();
+    });
     void subscription.then(refresh);
     return () => {
-      mountedRef.current = false;
+      active = false;
       void subscription.then((unlisten) => unlisten());
+      void runtime.then((unlisten) => unlisten());
     };
-  }, []);
+  }, [recovered]);
 
   const recover = useCallback(async () => {
     setBusy("recover");

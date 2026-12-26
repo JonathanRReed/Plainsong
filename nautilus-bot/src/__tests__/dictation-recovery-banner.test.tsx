@@ -31,6 +31,33 @@ describe("Recover last dictation", () => {
     expect(screen.getByText(/could not finish a dictation/)).toHaveTextContent("not inserted anywhere");
   });
 
+  it("offers recovery when the replacement engine is ready in the open view", async () => {
+    mocks.invoke.mockResolvedValue(null);
+    await act(async () => { render(<DictationRecoveryBanner />); });
+    const runtime = mocks.listen.mock.calls.find(([name]) => name === "sidecar-runtime-changed")?.[1];
+    await act(async () => { runtime?.({ payload: { ready: false, reason: "killed" } }); });
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+    mocks.invoke.mockResolvedValue(pending);
+    await act(async () => { runtime?.({ payload: { ready: true } }); });
+    expect(screen.getByRole("button", { name: "Recover last dictation" })).toBeEnabled();
+  });
+
+  it("keeps words under review when the engine restarts with another recovery", async () => {
+    mocks.invoke.mockResolvedValueOnce(pending).mockResolvedValueOnce({ ...pending, text: "Keep these words." });
+    render(<DictationRecoveryBanner />);
+    fireEvent.click(await screen.findByRole("button", { name: "Recover last dictation" }));
+    await screen.findByLabelText("Recovered words");
+    mocks.invoke.mockResolvedValue({ ...pending, savedAtMs: pending.savedAtMs + 1 });
+    await act(async () => {
+      for (const [, listener] of mocks.listen.mock.calls) listener({ payload: { ready: true } });
+    });
+    expect(screen.getByLabelText("Recovered words")).toHaveTextContent("Keep these words.");
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("discard_pending_dictation_recovery", {
+      savedAtMs: pending.savedAtMs,
+    }));
+  });
+
   it("re-transcribes on request and offers Copy and Discard, never inserting", async () => {
     let saved = true;
     mocks.invoke.mockImplementation(async (command: string) => {
