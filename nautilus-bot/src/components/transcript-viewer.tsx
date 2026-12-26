@@ -1041,8 +1041,14 @@ export const TranscriptViewer = memo(function TranscriptViewer({
     try {
       await onEditSegment(owner.segmentIds, owner.text, owner.expectedSegments.map((segment) => ({ ...segment })));
       if (!editMountedRef.current || editOwnerRef.current.id !== owner.id) return;
-      // The atomic edit keeps the first segment and removes the rest.
-      editOwnerRef.current = { ...editOwnerRef.current, segmentIds: [owner.id], expectedSegments: [{ ...owner.expectedSegments[0], text: owner.text }] };
+      // The database keeps the first ID but spans the whole submitted turn.
+      // A refresh during the save may already include someone else's edit.
+      const saved = { ...owner.expectedSegments[0], text: owner.text };
+      for (const segment of owner.expectedSegments) {
+        saved.startTime = Math.min(saved.startTime, segment.startTime);
+        saved.endTime = Math.max(saved.endTime, segment.endTime);
+      }
+      editOwnerRef.current = { ...editOwnerRef.current, segmentIds: [owner.id], expectedSegments: [saved] };
       if (editOwnerRef.current.revision === owner.revision) {
         editOwnerRef.current = { ...editOwnerRef.current, id: null };
         setEditingSegmentId(null);

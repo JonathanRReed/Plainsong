@@ -833,14 +833,16 @@ describe("transcript edit save ownership", () => {
     },
   ];
 
-  it("keeps newer typing after an earlier save resolves and resaves the exact newer text", async () => {
+  it.each([false, true])("keeps newer typing and checks the saved turn on resave (outside edit: %s)", async (outsideEdit) => {
     const firstSave = deferred<void>();
     const onEditSegment = vi
       .fn()
       .mockImplementationOnce(() => firstSave.promise)
-      .mockResolvedValueOnce(undefined);
+      .mockImplementationOnce(async () => {
+        if (outsideEdit) throw new Error("Transcript changed");
+      });
 
-    render(
+    const { rerender } = render(
       <TranscriptViewer
         segments={GROUPED_TURN_SEGMENTS}
         onEditSegment={onEditSegment}
@@ -865,6 +867,14 @@ describe("transcript edit save ownership", () => {
       )
     ).toBeInTheDocument();
 
+    if (outsideEdit) {
+      rerender(
+        <TranscriptViewer
+          segments={[{ ...GROUPED_TURN_SEGMENTS[0], text: "Outside edit.", endTime: 3 }]}
+          onEditSegment={onEditSegment}
+        />
+      );
+    }
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -872,9 +882,19 @@ describe("transcript edit save ownership", () => {
         2,
         ["seg-1"],
         "Newer correction.",
-        [{ ...GROUPED_TURN_DELETE_EXPECTATIONS[0], text: "First correction." }]
+        [{
+          ...GROUPED_TURN_DELETE_EXPECTATIONS[0],
+          text: "First correction.",
+          endTime: GROUPED_TURN_SEGMENTS[1].endTime,
+        }]
       );
     });
+    if (outsideEdit) {
+      await screen.findByText(/Transcript changed. Your correction is still here/);
+      expect(screen.getByRole("textbox")).toHaveValue("Newer correction.");
+    } else {
+      await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
+    }
   });
 
   it("keeps the typing selection when an unsaved correction moves out of its source turn", () => {
