@@ -25,6 +25,7 @@ struct FakePlatform {
     hold_transcription: bool,
     /// The next recognizer call fails with this error.
     fail_next_transcription: Option<String>,
+    hold_insertion: bool,
     hold_checkpoint_staging: bool,
     checkpoint_staging_entered: bool,
     transcriptions: usize,
@@ -72,6 +73,7 @@ pub(crate) fn fake_focused_field() -> Option<Option<DeliveryFieldFingerprint>> {
 }
 
 pub(crate) fn fake_paste(text: &str) -> Option<crate::text_insert::PasteOutcome> {
+    wait_at_stage(true);
     with_fake(|fake| {
         fake.inserted.push(text.to_string());
         crate::text_insert::PasteOutcome {
@@ -90,24 +92,35 @@ pub(crate) fn fake_paste(text: &str) -> Option<crate::text_insert::PasteOutcome>
 /// Called once the checkpoint's temporary file is written, before it is
 /// published. Blocks while the harness holds staging.
 pub(crate) fn checkpoint_staged() {
+    wait_at_stage(false);
+}
+
+fn wait_at_stage(insertion: bool) {
     let hold = with_fake(|fake| {
-        if fake.hold_checkpoint_staging {
+        let held = if insertion {
+            fake.hold_insertion
+        } else {
+            fake.hold_checkpoint_staging
+        };
+        if held {
             fake.checkpoint_staging_entered = true;
         }
-        fake.hold_checkpoint_staging
+        held
     });
     if hold != Some(true) {
         return;
     }
     let (released, signal) = &CHECKPOINT_STAGING_RELEASED;
-    let mut released = released
+    let released = released
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    while !*released {
-        released = signal
-            .wait(released)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-    }
+    let (_released, timeout) = signal
+        .wait_timeout_while(released, Duration::from_secs(30), |released| !*released)
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(
+        !timeout.timed_out(),
+        "the test never released the held stage"
+    );
 }
 
 pub(crate) async fn fake_transcription() -> Option<anyhow::Result<asr::TranscriptionResult>> {
@@ -218,26 +231,33 @@ impl Harness {
     /// leaves it: claimed, recording, and owning the overlay.
     pub(crate) async fn begin_session(&self) -> u64 {
         let session_id = self.begin_session_without_audio().await;
-        self.state
+        let state = self.state.foreground();
+        let overlap = {
+            let tracker = state.dictation_session_tracker.lock().await;
+            tracker.order.overlaps().then_some(tracker.checkpoint_id)
+        };
+        state
             .audio_capture
             .lock()
             .await
-            .begin_test_dictation_capture(session_id, &speech_samples(), 16_000);
+            .begin_test_dictation_capture(session_id, &speech_samples(), 16_000, overlap);
         session_id
     }
 
     /// A claimed session whose microphone has not opened yet.
     pub(crate) async fn begin_session_without_audio(&self) -> u64 {
+        let state = self.state.for_start(None).await.expect("capture available");
+        let target = fake_focused_field().flatten().unwrap_or_else(|| field(7));
         let options = models::DictationStartOptions {
-            context_app_name: Some("Notes".to_string()),
-            context_app_bundle_id: Some("com.example.notes".to_string()),
-            focused_field_fingerprint: Some(field(7)),
+            context_app_name: target.app_name.clone(),
+            context_app_bundle_id: target.app_bundle_id.clone(),
+            focused_field_fingerprint: Some(target),
             ..models::DictationStartOptions::default()
         };
         let session_id = claim_dictation_start_session(
-            &self.state.dictation_runtime_state,
-            &self.state.dictation_session_tracker,
-            &self.state.dictation_start_options,
+            &state.dictation_runtime_state,
+            &state.dictation_session_tracker,
+            &state.dictation_start_options,
             &options,
             chrono::Utc::now().timestamp_millis(),
             DictationInsertionMode::Auto,
@@ -245,8 +265,13 @@ impl Harness {
         )
         .await
         .expect("claim a session");
-        *self.state.dictation_runtime_state.lock().await = DictationSessionState::Recording;
-        if let Ok(mut overlay) = self.state.dictation_overlay_state.lock() {
+        state
+            .dictation_session_tracker
+            .lock()
+            .await
+            .clipboard_at_start = fake_clipboard_change_count();
+        *state.dictation_runtime_state.lock().await = DictationSessionState::Recording;
+        if let Ok(mut overlay) = state.dictation_overlay_state.lock() {
             *overlay = DictationOverlayState {
                 phase: "recording".to_string(),
                 session_id: Some(session_id),
@@ -262,8 +287,14 @@ impl Harness {
     }
 
     pub(crate) async fn stop(&self, session_id: u64) -> Result<String, String> {
-        stop_dictation_for_sidecar(&self.state, &self.handle, "manual", Some(session_id), None)
-            .await
+        Box::pin(stop_dictation_for_sidecar(
+            self.state.foreground(),
+            &self.handle,
+            "manual",
+            Some(session_id),
+            None,
+        ))
+        .await
     }
 
     pub(crate) async fn command(
@@ -271,7 +302,15 @@ impl Harness {
         method: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
-        crate::dispatch_command(&self.state, &self.handle, method, params).await
+        // Overlap tests hold several operations across awaits. Keep the
+        // dispatcher's large future off the test thread's stack.
+        Box::pin(crate::dispatch_command(
+            &self.state,
+            &self.handle,
+            method,
+            params,
+        ))
+        .await
     }
 
     /// Hold the recognizer inside its call until [`Self::release_transcription`].
@@ -440,6 +479,9 @@ fn child_command(name: &str, root: &Path) -> std::process::Command {
     command
         .args([test.as_str(), "--exact", "--ignored", "--test-threads=1"])
         .env(ROOT_ENV, root)
+        .env("HOME", root)
+        .env("PLAINSONG_QA_MODE", "1")
+        .env("PLAINSONG_QA_EPHEMERAL_SECRETS", "1")
         .env("PLAINSONG_DATA_DIR", root.join("data"))
         .env("PLAINSONG_CONFIG_DIR", root.join("config"))
         .env("TMPDIR", root.join("tmp"));
@@ -1658,5 +1700,360 @@ mod tests {
     fn a_discard_while_the_checkpoint_is_written_publishes_nothing_and_undo_still_works() {
         let root = run_child("child_discard_while_checkpoint_staging");
         assert!(next_launch_recovery(root.path()).is_none());
+    }
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_overlap_timing() {
+        let Some(h) = Harness::start("timing sample").await else {
+            return;
+        };
+        let mut times = String::new();
+        for _ in 0..30 {
+            let start = std::time::Instant::now();
+            let id = h.begin_session().await;
+            let capture = start.elapsed();
+            let stop = std::time::Instant::now();
+            h.stop(id).await.unwrap();
+            times.push_str(&format!(
+                "{} {}\n",
+                capture.as_micros(),
+                stop.elapsed().as_micros()
+            ));
+        }
+        std::fs::write(h.root.join("timing"), times).unwrap();
+    }
+
+    #[test]
+    #[ignore = "local synthetic timing probe"]
+    fn overlap_timing() {
+        let root = run_child("child_overlap_timing");
+        println!(
+            "{}",
+            std::fs::read_to_string(root.path().join("timing")).unwrap()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_overlap_order() {
+        let Some(h) = Harness::start("first sentence").await else {
+            return;
+        };
+        let first = h.begin_session().await;
+        h.hold_transcription();
+        let stop = spawn_stop(&h, first);
+        h.transcription_entered().await;
+        let second = h.begin_session().await;
+        assert!(h
+            .command("discard_dictation", serde_json::json!({"sessionId": first}))
+            .await
+            .is_err());
+        let next = spawn_stop(&h, second);
+        wait_for_files(&h, 2).await;
+        let third = h.begin_session().await;
+        let last = spawn_stop(&h, third);
+        wait_for_files(&h, 3).await;
+        assert!(
+            h.state.for_start(None).await.is_err(),
+            "fourth capture refused"
+        );
+        assert_eq!(h.transcriptions(), 1);
+        with_fake(|f| f.transcript = "second sentence".into());
+        h.release_one_transcription();
+        let a = stop.await.unwrap().unwrap();
+        h.transcription_entered().await;
+        with_fake(|f| f.transcript = "third sentence".into());
+        h.release_transcription();
+        let b = next.await.unwrap().unwrap();
+        let c = last.await.unwrap().unwrap();
+        assert!(
+            a.to_lowercase().contains("first")
+                && b.to_lowercase().contains("second")
+                && c.to_lowercase().contains("third")
+        );
+        // The stop reply is the transcript. Insertion fits each continuation
+        // to the same field by adding one space before the next sentence.
+        assert_eq!(h.inserted(), [a, format!(" {b}"), format!(" {c}")]);
+        assert_eq!(h.history().await.len(), 3);
+        assert!(h.checkpoint_files().is_empty());
+    }
+
+    fn spawn_stop(h: &Harness, id: u64) -> tokio::task::JoinHandle<Result<String, String>> {
+        let state = h.state.clone();
+        let handle = h.handle.clone();
+        tokio::spawn(async move {
+            Box::pin(crate::dispatch_command(
+                &state,
+                &handle,
+                "stop_dictation",
+                serde_json::json!({"sessionId":id}),
+            ))
+            .await
+            .map(|v| v["text"].as_str().unwrap().to_owned())
+        })
+    }
+
+    async fn wait_for_files(h: &Harness, count: usize) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while h
+                .checkpoint_files()
+                .iter()
+                .filter(|f| f.starts_with("in-flight."))
+                .count()
+                != count
+            {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .expect("each released session has a checkpoint");
+    }
+
+    #[test]
+    fn overlap_order() {
+        run_child("child_overlap_order");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_overlap_interleavings() {
+        let Some(h) = Harness::start("original words").await else {
+            return;
+        };
+        let scenario = std::env::var("OVERLAP_CASE").unwrap();
+        let id = h.begin_session().await;
+        match scenario.as_str() {
+            "stop" => h.hold_checkpoint_staging(),
+            "insert" => {
+                with_fake(|f| f.hold_insertion = true);
+            }
+            "failure" => {
+                h.fail_next_transcription("model fault");
+                h.hold_transcription();
+            }
+            _ => h.hold_transcription(),
+        }
+        let first = spawn_stop(&h, id);
+        if matches!(scenario.as_str(), "stop" | "insert") {
+            h.checkpoint_staging_entered().await;
+        } else {
+            h.transcription_entered().await;
+        }
+        if scenario == "cancel_first" {
+            h.command("force_stop_dictation", serde_json::json!({"sessionId":id}))
+                .await
+                .unwrap();
+        }
+        if scenario == "focus" {
+            with_fake(|f| {
+                f.focused_field = Some(DeliveryFieldFingerprint {
+                    app_name: Some("Editor".into()),
+                    app_bundle_id: Some("com.example.editor".into()),
+                    pid: Some(5050),
+                    ..field(8)
+                });
+                f.clipboard_count += 1;
+            });
+        }
+        let second = h.begin_session().await;
+        assert!(second > id);
+        if scenario == "cancel_queued" {
+            let waiting = spawn_stop(&h, second);
+            wait_for_files(&h, 2).await;
+            h.command(
+                "force_stop_dictation",
+                serde_json::json!({"sessionId":second}),
+            )
+            .await
+            .unwrap();
+            assert_eq!(h.checkpoint_files().len(), 1);
+            let third = h.begin_session().await;
+            let last = spawn_stop(&h, third);
+            wait_for_files(&h, 2).await;
+            assert_eq!(h.transcriptions(), 1);
+            with_fake(|f| f.transcript = "last sentence".into());
+            h.release_transcription();
+            assert_eq!(waiting.await.unwrap().unwrap(), "");
+            let a = first.await.unwrap().unwrap();
+            let c = last.await.unwrap().unwrap();
+            assert_eq!(h.inserted(), [a, format!(" {c}")]);
+            return;
+        }
+        assert!(h
+            .state
+            .foreground()
+            .audio_capture
+            .lock()
+            .await
+            .is_dictating());
+        if scenario == "stop" {
+            h.release_checkpoint_staging();
+        } else if scenario == "insert" {
+            with_fake(|f| f.hold_insertion = false);
+            h.release_checkpoint_staging();
+        } else {
+            if scenario == "discard" {
+                assert_eq!(discard(&h, second).await["undoAvailable"], true);
+                assert_eq!(h.checkpoint_files().len(), 1);
+            }
+            with_fake(|f| f.transcript = "another sentence".into());
+            h.release_transcription();
+        }
+        let a = first.await.unwrap();
+        if scenario == "discard" {
+            let b = undo(&h, second).await.unwrap();
+            let restored = b["text"].as_str().unwrap();
+            assert_eq!(h.inserted(), [a.unwrap(), format!(" {restored}")]);
+            assert!(undo(&h, second).await.is_err());
+            return;
+        }
+        assert!(h
+            .state
+            .foreground()
+            .audio_capture
+            .lock()
+            .await
+            .is_dictating());
+        let overlay = h.state.dictation_overlay_state.lock().unwrap().clone();
+        assert_eq!(overlay.session_id, Some(second));
+        assert_eq!(overlay.phase, "recording");
+        with_fake(|f| f.transcript = "another sentence".into());
+        let b = h.stop(second).await.unwrap();
+        match scenario.as_str() {
+            "failure" => {
+                assert!(a.is_err());
+                assert_eq!(h.inserted(), [b]);
+            }
+            "cancel_first" => {
+                assert_eq!(a.unwrap(), "");
+                assert_eq!(h.inserted(), [b]);
+            }
+            "focus" => {
+                assert_eq!(h.inserted(), [b]);
+                assert!(h.clipboard().is_empty(), "newer user copy must survive");
+                assert_eq!(recent_text(&h, id), Some(a.unwrap()));
+            }
+            _ => assert_eq!(h.inserted(), [a.unwrap(), format!(" {b}")]),
+        }
+    }
+
+    #[test]
+    fn overlap_interleavings() {
+        for scenario in [
+            "stop",
+            "insert",
+            "failure",
+            "cancel_first",
+            "cancel_queued",
+            "focus",
+            "discard",
+        ] {
+            let root = crate::test_fs::TempDir::new("stop-overlap");
+            let output = child_command("child_overlap_interleavings", root.path())
+                .env("OVERLAP_CASE", scenario)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                "{scenario} failed: {} {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_overlap_crash() {
+        crash_during_overlap(true).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_overlap_live_crash() {
+        crash_during_overlap(false).await;
+    }
+
+    async fn crash_during_overlap(released: bool) {
+        let Some(h) = Harness::start("unfinished words").await else {
+            return;
+        };
+        h.hold_transcription();
+        let _first = spawn_stop(&h, h.begin_session().await);
+        h.transcription_entered().await;
+        let second = h.begin_session().await;
+        if released {
+            let _second = spawn_stop(&h, second);
+            wait_for_files(&h, 2).await;
+        }
+        h.ready();
+        std::future::pending::<()>().await;
+    }
+
+    #[test]
+    fn overlap_crash() {
+        for name in ["child_overlap_crash", "child_overlap_live_crash"] {
+            let root = kill_child_when_ready(name, false);
+            let first = next_launch_recovery(root.path()).unwrap();
+            std::fs::remove_file(&first.path).unwrap();
+            let second = next_launch_recovery(root.path()).unwrap();
+            assert_ne!(first.path, second.path);
+            assert!(first.bytes > 0 && second.bytes > 0);
+            std::fs::remove_file(&second.path).unwrap();
+            assert!(next_launch_recovery(root.path()).is_none());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_overlap_release() {
+        let Some(h) = Harness::start("previous sentence").await else {
+            return;
+        };
+        let id = h.begin_session().await;
+        let running = Arc::new(AtomicBool::new(true));
+        h.state
+            .dictation_session_tracker
+            .lock()
+            .await
+            .capture_running = Some(running.clone());
+        assert!(
+            h.state.for_start(None).await.is_err(),
+            "duplicate press during capture"
+        );
+        let admission = h.state.for_start(Some(id));
+        tokio::pin!(admission);
+        tokio::select! {
+            biased;
+            _ = &mut admission => panic!("cannot take the still live session"),
+            _ = tokio::task::yield_now() => {}
+        }
+        h.hold_transcription();
+        let stop = spawn_stop(&h, id);
+        let new = admission.await.unwrap();
+        assert!(
+            !running.load(Ordering::Acquire),
+            "the new press cuts the old release tail"
+        );
+        assert!(!Arc::ptr_eq(&h.state.audio_capture, &new.audio_capture));
+        let second = h.begin_session().await;
+        h.transcription_entered().await;
+        h.release_transcription();
+        let first = stop.await.unwrap().unwrap();
+        assert!(new.audio_capture.lock().await.is_dictating());
+        h.command(
+            "force_stop_dictation",
+            serde_json::json!({"sessionId":second}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(h.inserted(), [first]);
+        assert!(h.checkpoint_files().is_empty());
+    }
+
+    #[test]
+    fn overlap_release() {
+        run_child("child_overlap_release");
     }
 }

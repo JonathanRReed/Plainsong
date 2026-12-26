@@ -211,7 +211,10 @@ pub(crate) async fn discard_dictation_for_sidecar(
         }
         // Inside the claim, so the stop path cannot write a checkpoint after it.
         if let Ok(dir) = crate::dictation_checkpoint::dictation_checkpoint_directory() {
-            crate::dictation_checkpoint::discard_in_flight_checkpoint(&dir);
+            crate::dictation_checkpoint::discard_in_flight_checkpoint(
+                &dir,
+                &tracker.checkpoint_id.simple().to_string(),
+            );
         }
         let finishing_audio = tracker
             .finishing_audio

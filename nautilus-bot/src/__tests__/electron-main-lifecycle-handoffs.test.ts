@@ -55,6 +55,22 @@ describe("main-process lifecycle handoffs", () => {
     });
   });
 
+  it.each(["stopping", "transcribing", "delivering"])("shows a refused start without replacing %s", (dictationPhase) => {
+    const broadcastRendererEvent = vi.fn();
+    const surfaceFailure = evaluate(functionSource("surfaceDictationShortcutFailure"), "surfaceDictationShortcutFailure", {
+      dictationPhase, dictationSessionCanCancel,
+      console: { error: vi.fn() },
+      dictationShortcutFailureMessage: () => "Dictation is running. Finish it, then try again.",
+      dictationOverlayIsVisible: () => true,
+      DICTATION_SHORTCUT_FAILURE_VISIBLE_MS: 2000,
+      broadcastRendererEvent,
+    });
+    surfaceFailure("dictation shortcut", new Error("busy"));
+    expect(broadcastRendererEvent).toHaveBeenCalledExactlyOnceWith("dictation-source-notice", {
+      message: "Dictation is running. Finish it, then try again.", durationMs: 2000,
+    });
+  });
+
   it("preserves live dictation controls after a shortcut request fails", () => {
     const applyDictationPhase = vi.fn();
     const scheduleDictationErrorReset = vi.fn();
