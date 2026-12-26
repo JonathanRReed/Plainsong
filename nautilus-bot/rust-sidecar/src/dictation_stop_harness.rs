@@ -792,6 +792,38 @@ mod tests {
         assert!(next_launch_recovery(root.path()).is_none());
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "child process for the stop harness"]
+    async fn child_resumed_microphone_gap() {
+        let Some(mut harness) = Harness::start("keep both parts").await else {
+            return;
+        };
+        let id = harness.begin_session().await;
+        harness
+            .state
+            .audio_capture
+            .lock()
+            .await
+            .resume_test_microphone_after_gap();
+        harness.stop(id).await.unwrap();
+        let warnings = done_warnings(&mut harness, id);
+        assert!(
+            warnings.contains("The microphone stopped sending audio"),
+            "{warnings}"
+        );
+        assert!(harness
+            .state
+            .audio_capture
+            .lock()
+            .await
+            .dictation_capture_interrupted());
+    }
+
+    #[test]
+    fn a_resumed_microphone_gap_still_warns_at_stop() {
+        run_child("child_resumed_microphone_gap");
+    }
+
     fn done_warnings(harness: &mut Harness, session_id: u64) -> String {
         let states = harness.states(session_id);
         let done = states.last().expect("a terminal state");
