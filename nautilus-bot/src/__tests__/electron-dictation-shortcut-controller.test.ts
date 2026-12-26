@@ -112,7 +112,7 @@ describe("resolveDictationShortcutDecision", () => {
     });
   });
 
-  it("ignores presses while transcribing in press-only fallback", () => {
+  it("starts while transcribing in press-only fallback", () => {
     expect(
       resolveDictationShortcutDecision({
         phase: "transcribing",
@@ -121,7 +121,7 @@ describe("resolveDictationShortcutDecision", () => {
         signal: "pressed",
       }),
     ).toMatchObject({
-      action: "ignore",
+      action: "start",
     });
   });
 
@@ -335,7 +335,7 @@ describe("createDictationShortcutSignalRuntime", () => {
       await first;
       expect(harness.invocations).toEqual([
         { command: "start_dictation", args: {} },
-        { command: "stop_dictation", args: { stopReason: binding.stopReason, stopGestureEpochMs: 1_125 } },
+        { command: "stop_dictation", args: { sessionId: 41, stopReason: binding.stopReason, stopGestureEpochMs: 1_125 } },
       ]);
       harness.runtime.dispose();
     });
@@ -349,7 +349,7 @@ describe("createDictationShortcutSignalRuntime", () => {
       const second = harness.runtime.handleSignal({ ...binding, signal: "pressed" });
       expect(harness.invocations.map((entry) => entry.command)).toEqual(["start_dictation", "stop_dictation"]);
       await second;
-      expect(harness.invocations[1]?.args).toEqual({ stopReason: binding.stopReason, stopGestureEpochMs: 2_125 });
+      expect(harness.invocations[1]?.args).toEqual({ sessionId: 41, stopReason: binding.stopReason, stopGestureEpochMs: 2_125 });
       harness.runtime.dispose();
     });
 
@@ -438,6 +438,7 @@ describe("createDictationShortcutSignalRuntime", () => {
       "stop_dictation",
     ]);
     expect(harness.invocations[1]?.args).toEqual({
+      sessionId: 41,
       stopReason: "release",
       stopGestureEpochMs: 1_125,
     });
@@ -467,9 +468,10 @@ describe("createDictationShortcutSignalRuntime", () => {
     harness.finishStartBeforePhaseEvent();
     await firstPress;
     harness.setPhase("stopping");
-    await harness.runtime.handleSignal({ ...handsFree, signal: "pressed" });
-
-    expect(harness.invocations.map((entry) => entry.command)).toEqual(["start_dictation"]);
+    const next = harness.runtime.handleSignal({ ...handsFree, signal: "pressed" });
+    harness.finishStart();
+    await next;
+    expect(harness.invocations.map((entry) => entry.command)).toEqual(["start_dictation", "start_dictation"]);
   });
 
   it.each([
@@ -512,6 +514,7 @@ describe("createDictationShortcutSignalRuntime", () => {
       {
         command: "stop_dictation",
         args: {
+          sessionId: 41,
           stopReason: "hands_free_toggle",
           stopGestureEpochMs: expect.any(Number),
         },
@@ -537,6 +540,7 @@ describe("createDictationShortcutSignalRuntime", () => {
       "stop_dictation",
     ]);
     expect(harness.invocations[1]?.args).toEqual({
+      sessionId: 41,
       stopReason: "release",
       stopGestureEpochMs: expect.any(Number),
     });
@@ -572,6 +576,7 @@ describe("createDictationShortcutSignalRuntime", () => {
         "stop_dictation",
       ]);
       expect(harness.invocations[1]?.args).toEqual({
+        sessionId: 41,
         stopReason: "tap_lock_toggle",
         stopGestureEpochMs: 14_000,
       });
@@ -667,6 +672,7 @@ describe("createDictationShortcutSignalRuntime", () => {
       "stop_dictation",
     ]);
     expect(harness.invocations[1]?.args).toEqual({
+      sessionId: 41,
       stopReason: "release",
       stopGestureEpochMs: expect.any(Number),
     });
@@ -688,6 +694,7 @@ describe("createDictationShortcutSignalRuntime", () => {
       "stop_dictation",
     ]);
     expect(harness.invocations[1]?.args).toEqual({
+      sessionId: 41,
       stopReason: "watchdog_timeout",
       stopGestureEpochMs: expect.any(Number),
     });
@@ -720,6 +727,7 @@ describe("createDictationShortcutSignalRuntime", () => {
       "stop_dictation",
     ]);
     expect(harness.invocations[1]?.args).toEqual({
+      sessionId: 41,
       stopReason: "release",
       stopGestureEpochMs: expect.any(Number),
     });
@@ -739,6 +747,7 @@ describe("createDictationShortcutSignalRuntime", () => {
       "stop_dictation",
     ]);
     expect(harness.invocations[1]?.args).toEqual({
+      sessionId: 41,
       stopReason: "watchdog_timeout",
       stopGestureEpochMs: expect.any(Number),
     });
@@ -982,7 +991,7 @@ it.each([299, 301])("uses physical time for a second modifier press at %s ms des
   await runtime.handleSignal({ ...input, signal: "pressed", pressEpochMs: 1000 + physicalPress });
   await runtime.handleSignal({ ...input, signal: "released" });
   await vi.advanceTimersByTimeAsync(500);
-  expect(invoke.mock.calls.map(([command]) => command)).toEqual(physicalPress === 299 ? ["start_dictation"] : ["start_dictation", "stop_dictation"]);
+  expect(invoke.mock.calls.map(([command]) => command)).toEqual(physicalPress === 299 ? ["start_dictation"] : ["start_dictation", "stop_dictation", "start_dictation", "stop_dictation"]);
   runtime.dispose();
   vi.useRealTimers();
 });
@@ -1036,78 +1045,45 @@ describe("native gesture occurrence and ownership", () => {
     runtime.dispose();
   });
 
-  it.each(["held", "released", "cancelled", "manual"])("sequences an outside-window hold through terminal phase, %s", async (ending) => {
+  it.each(["release", "escape", "ack-first", "terminal-first"])("starts outside the lock window before the first stop settles, %s", async (ending) => {
     vi.useFakeTimers();
     vi.setSystemTime(1000);
     let phase: "idle" | "recording" | "stopping" | "done" = "idle";
     let sessionId = 10;
     let finishStop!: () => void;
-    const invoke = vi.fn((command: string) => command === "stop_dictation"
-      ? new Promise<void>((resolve) => { finishStop = resolve; }) : Promise.resolve());
+    let finishStart!: () => void;
+    const invoke = vi.fn((command: string, args: Record<string, unknown>) => {
+      if (command === "stop_dictation" && args.sessionId === 10) {
+        return new Promise<void>((resolve) => { finishStop = resolve; });
+      }
+      if (command === "start_dictation" && !finishStart) {
+        return new Promise<void>((resolve) => { finishStart = resolve; });
+      }
+      return Promise.resolve();
+    });
     const runtime = createDictationShortcutSignalRuntime({ getPhase: () => phase, getSessionId: () => sessionId, invoke });
-    await runtime.handleSignal({ ...input, signal: "pressed", occurrenceEpochMs: 900 });
+    const first = runtime.handleSignal({ ...input, signal: "pressed", occurrenceEpochMs: 900 });
     phase = "recording"; runtime.onPhase(phase);
+    if (ending !== "ack-first") { finishStart(); await first; }
     await runtime.handleSignal({ ...input, signal: "released", occurrenceEpochMs: 1000 });
     vi.setSystemTime(1400);
     const second = runtime.handleSignal({ ...input, signal: "pressed", occurrenceEpochMs: 1301 });
-    expect(invoke.mock.calls.map(([command]) => command)).toEqual(["start_dictation", "stop_dictation"]);
-    phase = "stopping"; runtime.onPhase(phase);
-    if (ending === "released" || ending === "cancelled") {
-      await runtime.handleSignal({ ...input, signal: ending, occurrenceEpochMs: 1500 });
+    if (ending === "ack-first") { finishStart(); await Promise.resolve(); }
+    expect(invoke.mock.calls.map(([command]) => command)).toEqual(["start_dictation", "stop_dictation", "start_dictation"]);
+    expect(invoke).toHaveBeenLastCalledWith("start_dictation", { releasingSessionId: 10 });
+    phase = ending === "terminal-first" ? "done" : "stopping"; runtime.onPhase(phase);
+    sessionId = 11; phase = "recording"; runtime.onPhase(phase);
+    await Promise.resolve();
+    if (ending === "escape") {
+      await runtime.handleSignal({ ...input, bindingId: undefined, signal: "cancelled" });
+      expect(invoke).toHaveBeenLastCalledWith("discard_dictation", { sessionId: 11 });
+    } else {
+      await runtime.handleSignal({ ...input, signal: "released", occurrenceEpochMs: 1800 });
+      expect(invoke).toHaveBeenLastCalledWith("stop_dictation", { sessionId: 11, stopReason: "release", stopGestureEpochMs: 1800 });
     }
-    if (ending === "manual") { sessionId = 11; phase = "recording"; runtime.onPhase(phase); }
-    finishStop(); await second;
-    if (ending !== "manual") { phase = "done"; runtime.onPhase(phase); }
-    await Promise.resolve(); await Promise.resolve();
-    expect(invoke.mock.calls.map(([command]) => command)).toEqual(ending === "held"
-      ? ["start_dictation", "stop_dictation", "start_dictation"] : ["start_dictation", "stop_dictation"]);
-    if (ending === "held") {
-      sessionId = 12; phase = "recording"; runtime.onPhase(phase);
-      const release = runtime.handleSignal({ ...input, signal: "released", occurrenceEpochMs: 1800 });
-      finishStop(); await release;
-      expect(invoke).toHaveBeenLastCalledWith("stop_dictation", { stopReason: "release", stopGestureEpochMs: 1800 });
-    }
+    finishStop(); await Promise.all([first, second]);
     runtime.dispose();
   });
-});
-
-it.each(["ack-first", "terminal-first", "release", "escape"])("waits for the buffered stop and terminal event before a separate hold, %s", async (order) => {
-  vi.useFakeTimers();
-  vi.setSystemTime(1000);
-  let phase: "idle" | "recording" | "stopping" | "done" = "idle";
-  let sessionId = 10;
-  let finishStart!: () => void;
-  let finishStop!: () => void;
-  const invoke = vi.fn((command: string) => command === "start_dictation"
-    ? new Promise<void>((resolve) => { finishStart = resolve; })
-    : command === "stop_dictation" ? new Promise<void>((resolve) => { finishStop = resolve; }) : Promise.resolve());
-  const runtime = createDictationShortcutSignalRuntime({ getPhase: () => phase, getSessionId: () => sessionId, invoke });
-  const input = { behavior: "hold_to_talk", capability: "press_and_release", holdDoubleTapLocks: true, bindingId: "right", modifierArmDelayMs: 150 } as const;
-  const starting = runtime.handleSignal({ ...input, signal: "pressed", occurrenceEpochMs: 900 });
-  await runtime.handleSignal({ ...input, signal: "released", occurrenceEpochMs: 1000 });
-  vi.setSystemTime(1400);
-  await runtime.handleSignal({ ...input, signal: "pressed", occurrenceEpochMs: 1301 });
-  sessionId = 11; phase = "recording"; runtime.onPhase(phase);
-  finishStart(); await Promise.resolve(); await Promise.resolve();
-  expect(invoke.mock.calls.map(([command]) => command)).toEqual(["start_dictation", "stop_dictation"]);
-  phase = "stopping"; runtime.onPhase(phase);
-  if (order === "release") await runtime.handleSignal({ ...input, signal: "released", occurrenceEpochMs: 1500 });
-  if (order === "escape") await runtime.handleSignal({ ...input, signal: "cancelled", bindingId: undefined });
-  if (order === "ack-first") {
-    finishStop(); await starting;
-    expect(invoke).toHaveBeenCalledTimes(2);
-    phase = "done"; runtime.onPhase(phase);
-  } else {
-    phase = "done"; runtime.onPhase(phase);
-    expect(invoke).toHaveBeenCalledTimes(order === "escape" ? 3 : 2);
-    finishStop(); await starting;
-  }
-  await Promise.resolve();
-  expect(invoke.mock.calls.map(([command]) => command)).toEqual(order === "escape"
-    ? ["start_dictation", "stop_dictation", "discard_dictation"]
-    : order === "release" ? ["start_dictation", "stop_dictation"] : ["start_dictation", "stop_dictation", "start_dictation"]);
-  if (order !== "release" && order !== "escape") finishStart();
-  runtime.dispose(); vi.useRealTimers();
 });
 
 it("rejects a physical gap over 300 ms even when the first release arrives late", async () => {
@@ -1119,7 +1095,7 @@ it("rejects a physical gap over 300 ms even when the first release arrives late"
   await runtime.handleSignal({ ...input, signal: "released", occurrenceEpochMs: 1100 });
   vi.setSystemTime(2050);
   await runtime.handleSignal({ ...input, signal: "pressed", occurrenceEpochMs: 1401 });
-  expect(invoke).toHaveBeenLastCalledWith("stop_dictation", { stopReason: "release", stopGestureEpochMs: 1100 });
+  expect(invoke).toHaveBeenNthCalledWith(2, "stop_dictation", { stopReason: "release", stopGestureEpochMs: 1100 });
   runtime.onPhase("done");
   await Promise.resolve();
   expect(invoke.mock.calls.map(([command]) => command)).toEqual(["start_dictation", "stop_dictation", "start_dictation"]);
@@ -1181,4 +1157,88 @@ it.each([50, 350])("publishes the lock state after a %i ms chord", async (durati
   expect(runtime.getActivationState()).toEqual({ shortcutLocked: duration < 300, shortcutBindingId: "chord" });
   expect(states.includes(true)).toBe(duration < 300);
   runtime.dispose();
+});
+
+describe("overlapping shortcuts", () => {
+  const hold = { behavior: "hold_to_talk", capability: "press_and_release", bindingId: "primary" } as const;
+  it.each(["stopping", "transcribing", "delivering"] as const)("records and releases during %s before the previous stop settles", async (phase) => {
+    let id = 1;
+    const invoke = vi.fn(async (command: string, _args: Record<string, unknown>) =>
+      command === "start_dictation" ? { sessionId: ++id } : {});
+    const runtime = createDictationShortcutSignalRuntime({ getPhase: () => phase, getSessionId: () => 1, invoke });
+    try {
+      for (const sessionId of [2, 3]) {
+        await runtime.handleSignal({ ...hold, signal: "pressed" });
+        await runtime.handleSignal({ ...hold, signal: "released" });
+        expect(invoke).toHaveBeenLastCalledWith("stop_dictation", expect.objectContaining({ sessionId }));
+      }
+      expect(invoke.mock.calls.map(([name]) => name)).toEqual([
+        "start_dictation", "stop_dictation", "start_dictation", "stop_dictation",
+      ]);
+    } finally { runtime.dispose(); }
+  });
+
+  it("keeps the new release if the previous stop fails during startup", async () => {
+    let resolve!: (value: { sessionId: number }) => void;
+    const invoke = vi.fn((command: string, _args: Record<string, unknown>) => command === "start_dictation"
+      ? new Promise<{ sessionId: number }>((done) => { resolve = done; }) : Promise.resolve());
+    const runtime = createDictationShortcutSignalRuntime({ getPhase: () => "transcribing", getSessionId: () => 1, invoke });
+    const start = runtime.handleSignal({ ...hold, signal: "pressed" });
+    runtime.onPhase("error");
+    await runtime.handleSignal({ ...hold, signal: "released" });
+    resolve({ sessionId: 2 });
+    await start;
+    expect(invoke).toHaveBeenLastCalledWith("stop_dictation", expect.objectContaining({ sessionId: 2 }));
+    runtime.dispose();
+  });
+
+  it("starts even before the stopping event, and Escape names the new capture", async () => {
+    let finish!: () => void;
+    const invoke = vi.fn((command: string, _args: Record<string, unknown>) => command === "stop_dictation"
+      ? new Promise<void>((done) => { finish = done; }) : Promise.resolve({ sessionId: 2 }));
+    const runtime = createDictationShortcutSignalRuntime({ getPhase: () => "recording", getSessionId: () => 1, invoke });
+    const stop = runtime.handleSignal({ ...hold, bindingId: undefined, signal: "released" });
+    await runtime.handleSignal({ ...hold, signal: "pressed" });
+    await runtime.handleSignal({ ...hold, bindingId: undefined, signal: "cancelled" });
+    expect(invoke).toHaveBeenLastCalledWith("discard_dictation", { sessionId: 2 });
+    finish(); await stop;
+    runtime.dispose();
+  });
+
+  it.each(["toggle", "hands_free"] as const)("starts and stops %s with an earlier delivery still pending", async (behavior) => {
+    const invoke = vi.fn(async () => ({ sessionId: 18 }));
+    const runtime = createDictationShortcutSignalRuntime({ getPhase: () => "delivering", getSessionId: () => 17, invoke });
+    const press = { behavior, capability: "press_only", signal: "pressed" } as const;
+    await runtime.handleSignal(press);
+    await runtime.handleSignal(press);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke).toHaveBeenLastCalledWith("stop_dictation", expect.objectContaining({ sessionId: 18 }));
+    runtime.dispose();
+  });
+
+  it("keeps a double-tap lock through an old completion and accepts reused IDs after a restart", async () => {
+    let id: number | null = 17;
+    const invoke = vi.fn().mockResolvedValueOnce({ sessionId: 18 }).mockResolvedValue({ sessionId: 1 });
+    const runtime = createDictationShortcutSignalRuntime({ getPhase: () => id === null ? "idle" : "transcribing", getSessionId: () => id, invoke });
+    const tap = { ...hold, holdDoubleTapLocks: true };
+    const now = Date.now();
+    await runtime.handleSignal({ ...tap, signal: "pressed", occurrenceEpochMs: now });
+    await runtime.handleSignal({ ...tap, signal: "released", occurrenceEpochMs: now + 20 });
+    runtime.onPhase("done");
+    await runtime.handleSignal({ ...tap, signal: "pressed", occurrenceEpochMs: now + 80 });
+    await runtime.handleSignal({ ...tap, signal: "released", occurrenceEpochMs: now + 100 });
+    expect(runtime.getActivationState().shortcutLocked).toBe(true);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    id = null;
+    runtime.onPhase("idle");
+    expect(runtime.getActivationState().shortcutLocked).toBe(false);
+    await runtime.handleSignal({ ...hold, signal: "pressed" });
+    id = 1;
+    runtime.onPhase("recording");
+    await runtime.handleSignal({ ...hold, signal: "released" });
+    expect(invoke).toHaveBeenLastCalledWith("stop_dictation", expect.objectContaining({ sessionId: 1 }));
+    runtime.onPhase("stopping");
+    expect(runtime.getActivationState().shortcutBindingId).toBeNull();
+    runtime.dispose();
+  });
 });

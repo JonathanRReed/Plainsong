@@ -517,8 +517,22 @@ pub async fn dispatch_command(
                 .try_acquire(operation_coordinator::OperationKind::Command)?,
         )
     };
+    let root = state;
+    let state = root.foreground();
     match method {
         "start_dictation" => {
+            let _starting = root
+                .dictations
+                .starting
+                .try_lock()
+                .map_err(|_| "Dictation is already active".to_string())?;
+            let state = root
+                .for_start(
+                    params
+                        .get("releasingSessionId")
+                        .and_then(|value| value.as_u64()),
+                )
+                .await?;
             let options: models::DictationStartOptions = serde_json::from_value(
                 params
                     .get("options")
@@ -645,12 +659,16 @@ pub async fn dispatch_command(
             if let Ok(mut results) = state.recent_dictation_results.lock() {
                 cancel_recent_dictation_result(&mut results, active_session_id);
             }
+            let checkpoint_id = tracker.checkpoint_id;
             drop(tracker);
             // Cancelled is a recorded outcome: the stop path, if it is running,
             // deletes its checkpoint when it notices; this covers a quit that
             // ends the process first.
             if let Ok(dir) = crate::dictation_checkpoint::dictation_checkpoint_directory() {
-                crate::dictation_checkpoint::discard_in_flight_checkpoint(&dir);
+                crate::dictation_checkpoint::discard_in_flight_checkpoint(
+                    &dir,
+                    &checkpoint_id.simple().to_string(),
+                );
             }
             #[cfg(target_os = "macos")]
             release_session_selection_owner(state.as_ref(), active_session_id).await;

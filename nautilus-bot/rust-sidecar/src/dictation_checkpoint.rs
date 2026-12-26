@@ -9,9 +9,9 @@
 //! dictation": the audio is transcribed again and shown with Copy and Discard.
 //! Nothing is ever pasted from it automatically.
 //!
-//! Meeting asides also checkpoint their own mono capture before stop. This
+//! Overlapping recordings and meeting asides checkpoint mono capture before stop. This
 //! includes paused meetings and a dictation microphone different from the
-//! meeting microphone. Standalone capture is still memory-only until stop.
+//! meeting microphone. The first standalone capture stays in memory until stop.
 //!
 //! Layout, under the app's data folder (`Plainsong/dictation-checkpoint`, mode
 //! 0700, outside `recordings`, so backups and support bundles never see it):
@@ -25,8 +25,7 @@
 //! - `recover.<stage>.wav`: a leftover from an earlier process, renamed at
 //!   startup so it can never be confused with the session now running.
 //!
-//! Publishing a checkpoint removes any other in-flight file, so there is one
-//! at a time. Recoverable files also carry a unique suffix, so another failure
+//! Each unfinished session owns a separate file. Recoverable files also carry a unique suffix, so another failure
 //! cannot replace unrecovered audio. Files are mode
 //! 0600 and any older than 24 hours are deleted.
 
@@ -156,8 +155,17 @@ pub(crate) struct CaptureCheckpoint {
 
 impl CaptureCheckpoint {
     pub(crate) fn begin(dir: &Path, session_id: u64, rate: u32) -> Result<Self, String> {
+        Self::begin_with_id(dir, session_id, rate, uuid::Uuid::new_v4())
+    }
+
+    pub(crate) fn begin_with_id(
+        dir: &Path,
+        session_id: u64,
+        rate: u32,
+        id: uuid::Uuid,
+    ) -> Result<Self, String> {
         ensure_private_directory(dir)?;
-        let path = dir.join(format!("capture.{}.wav", uuid::Uuid::new_v4()));
+        let path = dir.join(format!("capture.{id}.wav"));
         let file = recording_audio::create_new_file(&path).map_err(|e| e.to_string())?;
         let writer = hound::WavWriter::new(
             std::io::BufWriter::new(file),
@@ -241,10 +249,20 @@ fn promote_capture_checkpoints(dir: &Path, now: SystemTime) {
         else {
             continue;
         };
-        if uuid::Uuid::parse_str(id).is_err() {
+        let Ok(capture_id) = uuid::Uuid::parse_str(id) else {
+            continue;
+        };
+        let path = entry.path();
+        // A kill between publishing the final WAV and retiring its live
+        // capture leaves two files for the same words. Prefer the final WAV.
+        let completed = capture_id.simple().to_string();
+        if DictationCheckpointStage::ALL
+            .iter()
+            .any(|stage| dir.join(stage.in_flight_file_name(&completed)).is_file())
+        {
+            remove_quietly(&path);
             continue;
         }
-        let path = entry.path();
         let modified = std::fs::symlink_metadata(&path)
             .ok()
             .filter(|metadata| metadata.is_file())
@@ -316,14 +334,11 @@ impl StagedDictationCheckpoint {
         })
     }
 
-    /// Make it the in-flight checkpoint, replacing any earlier one. Called
+    /// Publish only this session's checkpoint. Called
     /// under the session claim, so a discard or cancel cannot miss it.
-    pub(crate) fn publish(self) -> Result<DictationCheckpoint, String> {
+    fn publish(self, id: uuid::Uuid) -> Result<DictationCheckpoint, String> {
         let Self { dir, file } = self;
-        for (path, _) in checkpoint_files(&dir, IN_FLIGHT_PREFIX) {
-            remove_quietly(&path);
-        }
-        let id = uuid::Uuid::new_v4().simple().to_string();
+        let id = id.simple().to_string();
         let stage = DictationCheckpointStage::Stopped;
         std::fs::rename(file.path(), dir.join(stage.in_flight_file_name(&id)))
             .map_err(|error| format!("Could not publish the dictation checkpoint: {error}"))?;
@@ -338,10 +353,10 @@ impl StagedDictationCheckpoint {
 }
 
 impl DictationCheckpoint {
-    /// Write `audio` as the in-flight checkpoint, replacing any earlier one.
+    /// Write a new in-flight checkpoint.
     #[cfg(test)]
     pub(crate) fn write(dir: &Path, audio: &[u8]) -> Result<Self, String> {
-        StagedDictationCheckpoint::write(dir, audio)?.publish()
+        StagedDictationCheckpoint::write(dir, audio)?.publish(uuid::Uuid::new_v4())
     }
 
     fn path(&self) -> PathBuf {
@@ -441,8 +456,9 @@ pub(crate) async fn stage_dictation_checkpoint(
 /// Publish a staged checkpoint. Call it under the session claim.
 pub(crate) fn publish_dictation_checkpoint(
     staged: StagedDictationCheckpoint,
+    id: uuid::Uuid,
 ) -> Option<DictationCheckpoint> {
-    match staged.publish() {
+    match staged.publish(id) {
         Ok(checkpoint) => Some(checkpoint),
         Err(error) => {
             tracing::warn!("Dictation checkpoint was not written: {}", error);
@@ -493,24 +509,18 @@ pub(crate) fn promote_leftover_dictation_checkpoint(dir: &Path, now: SystemTime)
             remove_quietly(&entry.path());
         }
     }
-    let mut leftovers = checkpoint_files(dir, IN_FLIGHT_PREFIX);
-    leftovers.sort_by_key(|(path, _)| modified_at(path));
-    if let Some((newest, stage)) = leftovers.pop() {
-        for (path, _) in leftovers {
-            remove_quietly(&path);
-        }
-        if modified_at(&newest).is_some_and(|modified| !is_expired(modified, now)) {
+    for (path, stage) in checkpoint_files(dir, IN_FLIGHT_PREFIX) {
+        if modified_at(&path).is_some_and(|modified| !is_expired(modified, now)) {
             let target = dir.join(format!(
                 "{RECOVER_PREFIX}{}.{}{CHECKPOINT_EXTENSION}",
                 stage.as_str(),
                 uuid::Uuid::new_v4().simple()
             ));
-            if let Err(error) = std::fs::rename(&newest, target) {
-                tracing::warn!("Could not keep the last dictation for recovery: {}", error);
-                remove_quietly(&newest);
+            if let Err(error) = std::fs::rename(&path, target) {
+                tracing::warn!("Could not keep a dictation for recovery: {}", error);
             }
         } else {
-            remove_quietly(&newest);
+            remove_quietly(&path);
         }
     }
     let _ = pending_dictation_recovery(dir, now);
@@ -600,9 +610,9 @@ pub(crate) fn spawn_dictation_recovery_expiry() {
 
 /// Delete the in-flight checkpoint: the session was cancelled or discarded,
 /// which is an outcome, even if the process ends before the stop path sees it.
-pub(crate) fn discard_in_flight_checkpoint(dir: &Path) {
-    for (path, _) in checkpoint_files(dir, IN_FLIGHT_PREFIX) {
-        remove_quietly(&path);
+pub(crate) fn discard_in_flight_checkpoint(dir: &Path, id: &str) {
+    for stage in DictationCheckpointStage::ALL {
+        remove_quietly(&dir.join(stage.in_flight_file_name(id)));
     }
 }
 
@@ -740,16 +750,39 @@ mod tests {
     }
 
     #[test]
-    fn the_checkpoint_is_private_and_holds_one_entry() {
+    fn a_crash_at_checkpoint_handoff_offers_the_words_once() {
+        let root = TempDir::new("checkpoint-handoff");
+        let dir = root.path();
+        let id = uuid::Uuid::new_v4();
+        let mut live = CaptureCheckpoint::begin_with_id(dir, 1, 16_000, id).unwrap();
+        live.append(&[0.5; 1024]).unwrap();
+        drop(live);
+        std::mem::forget(
+            StagedDictationCheckpoint::write(dir, AUDIO)
+                .unwrap()
+                .publish(id)
+                .unwrap(),
+        );
+        promote_leftover_dictation_checkpoint(dir, SystemTime::now());
+        assert_eq!(only_file(dir).len(), 1);
+        let saved = pending_dictation_recovery(dir, SystemTime::now()).unwrap();
+        assert_eq!(std::fs::read(saved.path).unwrap(), AUDIO);
+    }
+
+    #[test]
+    fn each_unfinished_session_has_a_private_checkpoint() {
         let root = TempDir::new("checkpoint-private");
         let dir = root.path().join(CHECKPOINT_DIRECTORY);
         let first = DictationCheckpoint::write(&dir, b"first").unwrap();
-        std::mem::forget(first);
         let second = DictationCheckpoint::write(&dir, AUDIO).unwrap();
         let files = only_file(&dir);
-        assert_eq!(files.len(), 1, "{files:?}");
-        assert!(files[0].starts_with("in-flight.stopped."), "{files:?}");
-        assert_eq!(dir.join(&files[0]), second.path());
+        assert_eq!(files.len(), 2, "{files:?}");
+        assert!(files
+            .iter()
+            .all(|file| file.starts_with("in-flight.stopped.")));
+        assert_eq!(std::fs::read(first.path()).unwrap(), b"first");
+        discard_in_flight_checkpoint(&dir, &first.id);
+        assert!(!first.path().exists());
         assert_eq!(std::fs::read(second.path()).unwrap(), AUDIO);
         #[cfg(unix)]
         {
@@ -957,7 +990,7 @@ mod tests {
         let root = TempDir::new("checkpoint-cancel");
         let dir = root.path().join(CHECKPOINT_DIRECTORY);
         let checkpoint = DictationCheckpoint::write(&dir, AUDIO).unwrap();
-        discard_in_flight_checkpoint(&dir);
+        discard_in_flight_checkpoint(&dir, &checkpoint.id);
         // The process ends before the stop path drops its handle.
         std::mem::forget(checkpoint);
         promote_leftover_dictation_checkpoint(&dir, SystemTime::now());
@@ -969,7 +1002,7 @@ mod tests {
         let root = TempDir::new("checkpoint-late");
         let dir = root.path().join(CHECKPOINT_DIRECTORY);
         let mut late = DictationCheckpoint::write(&dir, b"discarded").unwrap();
-        discard_in_flight_checkpoint(&dir);
+        discard_in_flight_checkpoint(&dir, &late.id);
         let next = DictationCheckpoint::write(&dir, AUDIO).unwrap();
         late.advance(DictationCheckpointStage::Recognized);
         drop(late);
@@ -990,9 +1023,9 @@ mod tests {
         assert_eq!(pending.stage, DictationCheckpointStage::Recognized);
         assert_eq!(std::fs::read(&pending.path).unwrap(), AUDIO);
 
-        // A cancel still deletes one.
-        std::fs::write(dir.join("in-flight.stopped.wav"), AUDIO).unwrap();
-        discard_in_flight_checkpoint(&dir);
+        // A new session's cancel leaves a prior release's recovery alone.
+        let live = DictationCheckpoint::write(&dir, AUDIO).unwrap();
+        discard_in_flight_checkpoint(&dir, &live.id);
         assert_eq!(checkpoint_files(&dir, IN_FLIGHT_PREFIX).len(), 0);
     }
 

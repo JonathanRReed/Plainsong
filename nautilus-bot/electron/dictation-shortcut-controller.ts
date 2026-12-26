@@ -31,8 +31,9 @@ type DictationShortcutDecision = {
   effectiveBehavior: DictationShortcutBehavior;
 };
 
-function isIdleLikePhase(phase: DictationShortcutPhase): boolean {
-  return phase === "idle" || phase === "done" || phase === "error";
+function canStartCapture(phase: DictationShortcutPhase): boolean {
+  return phase === "idle" || phase === "done" || phase === "error" ||
+    phase === "stopping" || phase === "transcribing" || phase === "delivering";
 }
 
 export function dictationShortcutFailureMessage(error: unknown): string {
@@ -144,7 +145,7 @@ export function resolveDictationShortcutDecision(input: {
       };
     }
 
-    if (isIdleLikePhase(phase)) {
+    if (canStartCapture(phase)) {
       return {
         action: "start",
         stopReason: null,
@@ -171,7 +172,7 @@ export function resolveDictationShortcutDecision(input: {
   }
 
   if (behavior === "hold_to_talk") {
-    if (signal === "pressed" && isIdleLikePhase(phase)) {
+    if (signal === "pressed" && canStartCapture(phase)) {
       return {
         action: "start",
         stopReason: null,
@@ -195,7 +196,7 @@ export function resolveDictationShortcutDecision(input: {
     };
   }
 
-  if (signal === "pressed" && isIdleLikePhase(phase)) {
+  if (signal === "pressed" && canStartCapture(phase)) {
     return {
       action: "start",
       stopReason: null,
@@ -358,22 +359,10 @@ export function createDictationShortcutSignalRuntime(deps: {
   let pendingBindingCancel = false;
   let doubleTapTimer: ReturnType<typeof setTimeout> | null = null;
   let secondTap = false;
-  let pendingRestart: {
-    input: DictationShortcutSignalInput;
-    sessionId: number | null;
-    generation: number;
-    stopSettled: boolean;
-    terminalSeen: boolean;
-  } | null = null;
-  const restartIfReady = (): void => {
-    const pending = pendingRestart;
-    if (!pending || !pending.stopSettled || !pending.terminalSeen) return;
-    pendingRestart = null;
-    if (!isIdleLikePhase(deps.getPhase()) || startGeneration !== pending.generation ||
-        (deps.getSessionId !== undefined && pending.sessionId === null) ||
-        (pending.sessionId !== null && deps.getSessionId?.() !== pending.sessionId)) return;
-    void handleSignal(pending.input).catch((error) => deps.log?.("separate hold start failed", error));
-  };
+  let pendingRestart: DictationShortcutSignalInput | null = null;
+  // A response may arrive before its phase events. Never let the previous
+  // session's stopping/done events retire the new generation or its watchdog.
+  let supersededThrough = 0;
   let firstTapReleaseEpochMs: number | null = null;
   const clearDoubleTap = (): void => {
     if (doubleTapTimer !== null) clearTimeout(doubleTapTimer);
@@ -389,13 +378,18 @@ export function createDictationShortcutSignalRuntime(deps: {
   let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingStop: { generation: number; sessionId: number | null; work: Promise<unknown> } | null = null;
   const stop = (args: Record<string, unknown>): Promise<unknown> => {
-    const sessionId = deps.getSessionId?.() ?? null;
+    const sessionId = ownerSessionId ?? deps.getSessionId?.() ?? null;
     if (pendingStop?.generation === startGeneration && pendingStop.sessionId === sessionId) return pendingStop.work;
-    const work = deps.invoke("stop_dictation", args);
+    const work = deps.invoke("stop_dictation", sessionId === null ? args : { ...args, sessionId });
     const request = { generation: startGeneration, sessionId, work };
     pendingStop = request;
     const clear = () => { if (pendingStop === request) pendingStop = null; };
-    void work.then(clear, clear);
+    void work.then(() => {
+      if (ownerSessionId === sessionId && startGeneration === request.generation) {
+        ownerSessionId = null;
+      }
+      clear();
+    }, clear);
     return work;
   };
 
@@ -418,25 +412,35 @@ export function createDictationShortcutSignalRuntime(deps: {
 
   const handleSignal = async (input: DictationShortcutSignalInput): Promise<void> => {
     const stopGestureEpochMs = input.occurrenceEpochMs ?? Date.now();
-    const phase = deps.getPhase();
+    const observed = deps.getSessionId?.() ?? null;
+    const releasing = pendingStop?.generation === startGeneration ? pendingStop : null;
+    const phase = releasing?.sessionId != null && (observed === null || observed <= releasing.sessionId)
+      && input.signal === "pressed" ? "stopping"
+      : ownerSessionId !== null && observed !== null && observed < ownerSessionId ? "recording"
+      : deps.getPhase();
     if (cancelledSession !== null && cancelledSession.id === deps.getSessionId?.()) return;
     if (pendingRestart && (input.signal === "cancelled" || input.signal === "emergency_stop") &&
-        (input.bindingId === undefined || input.bindingId === pendingRestart.input.bindingId)) {
+        (input.bindingId === undefined || input.bindingId === pendingRestart.bindingId)) {
       pendingRestart = null;
     }
-    if (pendingRestart && input.bindingId === pendingRestart.input.bindingId) {
+    if (pendingRestart && input.bindingId === pendingRestart.bindingId) {
       if (input.signal === "released" || input.signal === "cancelled") {
         pendingRestart = null;
         return;
       }
       if (input.signal === "pressed") return;
     }
-    if (input.bindingId && input.bindingId !== ownerBindingId &&
+    if (!(releasing && input.signal === "pressed") && input.bindingId && input.bindingId !== ownerBindingId &&
         (input.signal !== "pressed" || ownerBindingId !== undefined && input.behavior === "hold_to_talk")) return;
-    if (input.bindingId && ownerSessionId !== null && deps.getSessionId?.() !== ownerSessionId) {
+    if (input.bindingId && ownerSessionId !== null && observed !== null && observed > ownerSessionId) {
       clearDoubleTap();
       clearWatchdog();
       ownerBindingId = undefined;
+      return;
+    }
+    if (input.signal === "pressed" && activeStartGeneration !== null &&
+        pendingHoldReleaseGeneration === activeStartGeneration) {
+      pendingRestart = input;
       return;
     }
     if (input.signal === "cancelled") {
@@ -504,25 +508,14 @@ export function createDictationShortcutSignalRuntime(deps: {
         const firstReleaseEpochMs = firstTapReleaseEpochMs;
         clearDoubleTap();
         if (!withinWindow) {
-          const pending = {
-            input,
-            sessionId: ownerSessionId,
-            generation: startGeneration,
-            stopSettled: false,
-            terminalSeen: false,
-          };
-          const startInFlight = activeStartGeneration !== null;
-          try {
-            const stopping = handleSignal({ ...input, occurrenceEpochMs: firstReleaseEpochMs ?? stopGestureEpochMs,
-              signal: "released", holdDoubleTapLocks: false, holdTapLocks: false });
-            pendingRestart = pending;
-            await stopping;
-            if (!startInFlight) pending.stopSettled = true;
-            restartIfReady();
-          } catch (error) {
-            if (pendingRestart === pending) pendingRestart = null;
-            throw error;
+          const starting = activeStartGeneration !== null;
+          const stopping = handleSignal({ ...input, occurrenceEpochMs: firstReleaseEpochMs ?? stopGestureEpochMs,
+            signal: "released", holdDoubleTapLocks: false, holdTapLocks: false });
+          if (starting) {
+            pendingRestart = input;
+            return stopping;
           }
+          await Promise.all([stopping, handleSignal(input)]);
           return;
         }
         secondTap = true;
@@ -594,7 +587,7 @@ export function createDictationShortcutSignalRuntime(deps: {
     if (holdToTalkWithRelease && input.signal === "pressed" &&
         (activeStartGeneration !== null || watchdogTimer !== null)) return;
 
-    if (decision.action === "ignore") {
+    if (decision.action === "ignore" || (activeStartGeneration !== null && input.signal === "released")) {
       if (input.signal === "released" && holdToTalkWithRelease) {
         if (activeStartGeneration !== null) {
           // Rapid tap: the release arrived while start_dictation was still in
@@ -633,6 +626,10 @@ export function createDictationShortcutSignalRuntime(deps: {
       });
       if (activeStartGeneration !== null) return;
       clearDoubleTap();
+      const releasingSessionId = releasing?.sessionId;
+      if (releasingSessionId != null || phase === "stopping" || phase === "transcribing" || phase === "delivering") {
+        supersededThrough = Math.max(supersededThrough, releasingSessionId ?? observed ?? 0);
+      }
       ownerBindingId = input.bindingId;
       ownerSessionId = null;
       pendingBindingCancel = false;
@@ -659,10 +656,14 @@ export function createDictationShortcutSignalRuntime(deps: {
       }
       let started = false;
       try {
-        await deps.invoke(
-          "start_dictation",
-          input.startOptions ? { options: input.startOptions } : {},
-        );
+        const reply = await deps.invoke("start_dictation", {
+          ...(input.startOptions && { options: input.startOptions }),
+          ...(releasingSessionId != null && { releasingSessionId }),
+        });
+        if (activeStartGeneration === generation && reply && typeof reply === "object" &&
+            "sessionId" in reply && typeof reply.sessionId === "number") {
+          ownerSessionId = reply.sessionId;
+        }
         started = true;
       } finally {
         // A newer start may have superseded this one while we awaited; in that
@@ -671,6 +672,8 @@ export function createDictationShortcutSignalRuntime(deps: {
           activeStartGeneration = null;
         }
         if (!started && startGeneration === generation) {
+          pendingRestart = null;
+          supersededThrough = 0;
           clearDoubleTap();
           ownerBindingId = undefined;
           ownerSessionId = null;
@@ -724,14 +727,13 @@ export function createDictationShortcutSignalRuntime(deps: {
           capability: input.capability,
           stopReason: "release",
         });
-        await stop({
+        const stopping = stop({
           stopReason: "release",
           stopGestureEpochMs: bufferedStopGestureEpochMs,
         });
-        if (pendingRestart) {
-          pendingRestart.stopSettled = true;
-          restartIfReady();
-        }
+        const restart = pendingRestart;
+        pendingRestart = null;
+        await Promise.all([stopping, restart && handleSignal(restart)]);
         return;
       }
       if (holdToTalkWithRelease && !tapLocked) {
@@ -767,7 +769,7 @@ export function createDictationShortcutSignalRuntime(deps: {
         capability: input.capability,
         stopReason: decision.stopReason ?? "cancelled",
       });
-      const sessionId = deps.getSessionId?.() ?? null;
+      const sessionId = ownerSessionId ?? deps.getSessionId?.() ?? null;
       // Escape and a cancel binding discard with Undo; the immediate cancel
       // stays for a session the sidecar has not named yet.
       await cancelSession(sessionId === null ? "force_stop_dictation" : "discard_dictation", sessionId);
@@ -787,16 +789,12 @@ export function createDictationShortcutSignalRuntime(deps: {
 
   const onPhase = (phase: string): void => {
     if (phase === "idle" || phase === "done" || phase === "error") cancelledSession = null;
-    if (pendingRestart) {
-      if (pendingRestart.sessionId === null && ownerBindingId === pendingRestart.input.bindingId &&
-          (phase === "primed" || phase === "recording")) {
-        pendingRestart.sessionId = deps.getSessionId?.() ?? null;
-      }
-      if (pendingRestart.sessionId !== null && deps.getSessionId?.() !== pendingRestart.sessionId) {
-        pendingRestart = null;
-      } else if (phase === "idle" || phase === "done" || phase === "error") {
-        pendingRestart.terminalSeen = true;
-      }
+    const observed = deps.getSessionId?.() ?? null;
+    if (observed !== null && observed <= supersededThrough) return;
+    if (observed === null && phase === "idle") {
+      supersededThrough = 0;
+      pendingStop = null;
+      pendingRestart = null;
     }
     if ((phase === "preparing" || phase === "primed" || phase === "recording") && ownerBindingId !== undefined && ownerSessionId === null) {
       ownerSessionId = deps.getSessionId?.() ?? null;
@@ -809,9 +807,7 @@ export function createDictationShortcutSignalRuntime(deps: {
     // live phases ("primed"/"recording") — VAD auto-stop, overlay stop,
     // Escape force-stop, an error, or a sidecar restart — that session is
     // over, so drop the timer before it can stop a later unrelated session.
-    // Events reach us in emission order, so a phase seen while the watchdog
-    // is armed always belongs to the guarded session (a press is only
-    // accepted after the previous session's terminal phase was processed).
+
     if (
       watchdogTimer !== null &&
       phase !== "preparing" &&
@@ -841,13 +837,13 @@ export function createDictationShortcutSignalRuntime(deps: {
         activeStartGeneration = null;
       }
     }
-    restartIfReady();
+
   };
 
   return {
     getActivationState: () => ({ shortcutLocked: tapLocked, shortcutBindingId: ownerBindingId ?? null }),
     handleSignal,
-    cancelOwned: (bindingId = pendingRestart?.input.bindingId ?? ownerBindingId, occurrenceEpochMs) => bindingId === undefined ? Promise.resolve() : handleSignal({
+    cancelOwned: (bindingId = pendingRestart?.bindingId ?? ownerBindingId, occurrenceEpochMs) => bindingId === undefined ? Promise.resolve() : handleSignal({
       behavior: "hold_to_talk", capability: "press_and_release", signal: "cancelled", bindingId, occurrenceEpochMs,
     }),
     startHandsFree: (startOptions) =>
@@ -859,6 +855,8 @@ export function createDictationShortcutSignalRuntime(deps: {
       }),
     onPhase,
     dispose: () => {
+      supersededThrough = 0;
+      pendingStop = null;
       cancelledSession = null;
       pendingRestart = null;
       clearWatchdog();

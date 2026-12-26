@@ -82,6 +82,7 @@ mod dictation_live_preview;
 pub mod dictation_parity;
 pub mod dictation_pipeline;
 mod dictation_progress;
+mod dictation_queue;
 mod dictation_reprocess;
 mod dictation_screen_context;
 pub mod dictation_secure_field;
@@ -260,7 +261,9 @@ pub(crate) use streaming_partials::*;
 pub use text_insert::run_with_main_run_loop;
 pub(crate) use text_insert::*;
 
+#[derive(Clone)]
 pub struct AppState {
+    dictations: dictation_queue::DictationQueue,
     db: Arc<Mutex<db::Database>>,
     audio_capture: Arc<Mutex<audio::AudioCapture>>,
     asr_manager: Arc<asr::AsrManager>,
@@ -280,9 +283,10 @@ pub struct AppState {
     dictation_model_release: Arc<DictationModelReleaseCoordinator>,
     dictation_start_options: Arc<Mutex<models::DictationStartOptions>>,
     #[cfg(target_os = "macos")]
-    dictation_selection_owner: Mutex<Option<(u64, Arc<dictation_session::SessionSelectionOwner>)>>,
+    dictation_selection_owners:
+        Arc<Mutex<HashMap<u64, Arc<dictation_session::SessionSelectionOwner>>>>,
     #[cfg(target_os = "macos")]
-    dictation_selection_policy_revision: std::sync::atomic::AtomicU64,
+    dictation_selection_policy_revision: Arc<std::sync::atomic::AtomicU64>,
     pending_dictation_target: Arc<StdMutex<Option<PendingDictationTarget>>>,
     last_external_target: Arc<StdMutex<Option<PendingDictationTarget>>>,
     dictation_overlay_state: Arc<StdMutex<DictationOverlayState>>,
@@ -340,7 +344,7 @@ pub struct AppState {
     /// name; everything else stays here so a chip can still be offered without
     /// keeping a record of every voice in the room. Cleared by quitting.
     session_cluster_voices: Arc<StdMutex<diarization::voiceprints::SessionClusterVoices>>,
-    _storage_guard: restore_journal::ProfileGuard,
+    _storage_guard: Arc<restore_journal::ProfileGuard>,
 }
 
 struct MeetingAudioPostprocessingGuard {
@@ -949,6 +953,10 @@ use crate::dictation_parity::apply_contextual_phrase_replacement;
 
 #[derive(Debug, Clone, Default)]
 struct DictationSessionTracker {
+    order: dictation_queue::SessionOrder,
+    capture_running: Option<Arc<AtomicBool>>,
+    checkpoint_id: uuid::Uuid,
+    clipboard_at_start: Option<isize>,
     next_session_id: u64,
     active_session_id: Option<u64>,
     started_at: Option<std::time::Instant>,
@@ -3959,6 +3967,7 @@ pub async fn build_app_state_with_credential_access(
     )));
 
     let state = AppState {
+        dictations: Default::default(),
         db: Arc::new(Mutex::new(database)),
         audio_capture: Arc::new(Mutex::new(audio::AudioCapture::new())),
         asr_manager,
@@ -3978,9 +3987,9 @@ pub async fn build_app_state_with_credential_access(
         dictation_model_release,
         dictation_start_options: Arc::new(Mutex::new(initial_dictation_options)),
         #[cfg(target_os = "macos")]
-        dictation_selection_owner: Mutex::new(None),
+        dictation_selection_owners: Default::default(),
         #[cfg(target_os = "macos")]
-        dictation_selection_policy_revision: std::sync::atomic::AtomicU64::new(0),
+        dictation_selection_policy_revision: Default::default(),
         pending_dictation_target: Arc::new(StdMutex::new(None)),
         last_external_target: Arc::new(StdMutex::new(None)),
         dictation_overlay_state: Arc::new(StdMutex::new(DictationOverlayState::default())),
@@ -4006,7 +4015,7 @@ pub async fn build_app_state_with_credential_access(
         session_cluster_voices: Arc::new(StdMutex::new(
             diarization::voiceprints::SessionClusterVoices::default(),
         )),
-        _storage_guard: storage_guard,
+        _storage_guard: Arc::new(storage_guard),
     };
     spawn_dictation_model_release(&state, initial_keep_warm);
     checkpoint("state_and_background_schedule");
@@ -5193,6 +5202,9 @@ async fn reconcile_hands_free_monitor(
     state: &AppState,
     handle: &crate::sidecar_handle::SidecarHandle,
 ) {
+    if !state.dictations.is_foreground() {
+        return;
+    }
     let (hands_free_enabled, vad_backend) = {
         let sm = state.settings_manager.lock().await;
         let settings = sm.settings();

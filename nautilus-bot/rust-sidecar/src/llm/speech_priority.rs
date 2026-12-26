@@ -16,7 +16,7 @@
 
 use super::bundled_local::CancelFlag;
 use crate::hardware_tier::{HardwareTier, SpeechUse};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
@@ -25,7 +25,7 @@ use std::time::Duration;
 pub(crate) const PREEMPT_RELEASE_WAIT: Duration = Duration::from_millis(500);
 
 pub(crate) struct Precedence {
-    dictation: AtomicBool,
+    dictation: AtomicUsize,
     user_waiting: AtomicUsize,
     meetings: AtomicUsize,
     background: Mutex<Vec<Registered>>,
@@ -43,7 +43,7 @@ struct Registered {
 impl Precedence {
     pub(crate) const fn new(tier: fn() -> HardwareTier) -> Self {
         Self {
-            dictation: AtomicBool::new(false),
+            dictation: AtomicUsize::new(0),
             user_waiting: AtomicUsize::new(0),
             meetings: AtomicUsize::new(0),
             background: Mutex::new(Vec::new()),
@@ -56,7 +56,7 @@ impl Precedence {
     fn speech(&self) -> Option<SpeechUse> {
         if self.meetings.load(Ordering::SeqCst) > 0 {
             Some(SpeechUse::Meeting)
-        } else if self.dictation.load(Ordering::SeqCst) {
+        } else if self.dictation.load(Ordering::SeqCst) > 0 {
             Some(SpeechUse::Dictation)
         } else {
             None
@@ -70,7 +70,7 @@ impl Precedence {
     /// A dictation runs while a meeting records: an aside, or an ordinary
     /// dictation beside a system-audio-only meeting.
     pub(crate) fn dictation_beside_meeting(&self) -> bool {
-        self.dictation.load(Ordering::SeqCst) && self.meetings.load(Ordering::SeqCst) > 0
+        self.dictation.load(Ordering::SeqCst) > 0 && self.meetings.load(Ordering::SeqCst) > 0
     }
 
     /// Whether background work claiming `claim_bytes` may run right now.
@@ -99,9 +99,14 @@ impl Precedence {
     }
 
     pub(crate) fn set_dictation(&self, active: bool) {
-        let was = self.dictation.swap(active, Ordering::SeqCst);
-        if active && !was {
-            self.stop_unfitting();
+        if active {
+            if self.dictation.fetch_add(1, Ordering::SeqCst) == 0 {
+                self.stop_unfitting();
+            }
+        } else {
+            let _ = self
+                .dictation
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
         }
     }
 
@@ -204,6 +209,10 @@ impl Drop for BackgroundRequest<'_> {
 }
 
 pub(crate) static PRECEDENCE: Precedence = Precedence::new(crate::hardware_tier::current);
+
+pub(crate) fn dictation_active() -> bool {
+    PRECEDENCE.dictation.load(Ordering::SeqCst) > 0
+}
 
 /// Dictation started or ended. Called on every transition of the session
 /// state, so a stuck flag cannot outlive the session.

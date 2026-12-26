@@ -2830,9 +2830,9 @@ const dictationShortcutSignalRuntime = createDictationShortcutSignalRuntime({
 const dictationEscapeFallback = createDictationEscapeFallback({
   register: (accelerator, callback) => globalShortcut.register(accelerator, callback),
   unregister: (accelerator) => globalShortcut.unregister(accelerator),
-  cancel: (sessionId) => ipcBridge
-    ? ipcBridge.invoke("discard_dictation", { sessionId })
-    : Promise.reject(new Error("IPC bridge is not ready")),
+  cancel: (sessionId) => sessionId === dictationSessionId
+    ? dictationShortcutSignalRuntime.handleSignal({ behavior: "toggle", capability: "press_only", signal: "cancelled" })
+    : Promise.resolve(),
   onError: (error) => surfaceDictationShortcutFailure("dictation cancel", error),
 });
 
@@ -3034,7 +3034,19 @@ function scheduleDictationErrorReset(): void {
 function surfaceDictationShortcutFailure(source: string, error: unknown): void {
   console.error(`[shortcuts] ${source} failed`, error);
   // A rejected shortcut command does not end a live sidecar session.
-  if (dictationSessionCanCancel(dictationPhase) || dictationPhase === "delivering") return;
+  if (dictationSessionCanCancel(dictationPhase) || dictationPhase === "delivering") {
+    if (dictationPhase === "stopping" || dictationPhase === "transcribing" || dictationPhase === "delivering") {
+      const message = dictationShortcutFailureMessage(error);
+      broadcastRendererEvent("dictation-source-notice", { message, durationMs: DICTATION_SHORTCUT_FAILURE_VISIBLE_MS });
+      if (!dictationOverlayIsVisible() && notificationSettings.dictationFailures) {
+        presentNotification({
+          kind: "dictation_failed", title: "Dictation failed", body: message,
+          focus: { view: "dictation" }, dedupeKey: `start:${dictationSessionId}`,
+        });
+      }
+    }
+    return;
+  }
   const payload = {
     phase: "error",
     message: dictationShortcutFailureMessage(error),
@@ -4999,6 +5011,10 @@ async function bootstrap() {
       "phase" in payload &&
       typeof (payload as { phase?: unknown }).phase === "string"
     ) {
+      const id = (payload as { sessionId?: unknown }).sessionId;
+      // Older stops still publish text and history. Only the newest session
+      // can change the pill, shortcut ownership, sounds and output mute.
+      if (typeof id === "number" && dictationSessionId !== null && id < dictationSessionId) return;
       const nextPhase = (payload as { phase: string }).phase;
       const sound = dictationSoundsEnabled
         ? dictationSoundForTransition(

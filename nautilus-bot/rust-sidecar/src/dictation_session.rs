@@ -621,6 +621,9 @@ pub(crate) async fn claim_dictation_start_session(
     *runtime_state = DictationSessionState::Starting;
     // From here until the session is idle again, background notes yield to it.
     crate::llm::speech_priority::set_dictation_active(true);
+    tracker.capture_running = None;
+    tracker.checkpoint_id = uuid::Uuid::new_v4();
+    tracker.clipboard_at_start = None;
     tracker.next_session_id += 1;
     tracker.active_session_id = Some(tracker.next_session_id);
     // A new session never inherits the previous session's stop claim.
@@ -760,11 +763,13 @@ async fn rollback_cancelled_dictation_start(
 
 #[cfg(target_os = "macos")]
 pub(crate) async fn release_session_selection_owner(state: &AppState, session_id: u64) {
-    let mut slot = state.dictation_selection_owner.lock().await;
-    if slot.as_ref().is_some_and(|(id, _)| *id == session_id) {
-        if let Some((_, owner)) = slot.take() {
-            owner.guard.invalidate();
-        }
+    if let Some(owner) = state
+        .dictation_selection_owners
+        .lock()
+        .await
+        .remove(&session_id)
+    {
+        owner.guard.invalidate();
     }
 }
 
@@ -815,8 +820,7 @@ pub(crate) async fn invalidate_active_selection_owner(state: &AppState) {
     state
         .dictation_selection_policy_revision
         .fetch_add(1, Ordering::AcqRel);
-    let slot = state.dictation_selection_owner.lock().await;
-    if let Some((_, owner)) = slot.as_ref() {
+    for owner in state.dictation_selection_owners.lock().await.values() {
         owner.guard.invalidate();
     }
 }
@@ -832,8 +836,7 @@ pub(crate) async fn invalidate_selection_owner_for_settings_transition(
         previous,
         candidate,
     );
-    let slot = state.dictation_selection_owner.lock().await;
-    if let Some((_, owner)) = slot.as_ref() {
+    for owner in state.dictation_selection_owners.lock().await.values() {
         if selection_consent_transition_revokes(previous, candidate, &owner.start_options) {
             owner.guard.invalidate();
         }
@@ -1241,6 +1244,9 @@ pub(crate) async fn start_dictation_for_sidecar(
     // is what every mode-dependent decision below reads, and the options are
     // stored as the session record so stop applies the same override.
     apply_dictation_session_mode_override(&mut settings_snapshot, &mut options);
+    // Bind the destination before any wait for model readiness.
+    capture_sidecar_dictation_start_context(state, &settings_snapshot, &mut options).await;
+    let clipboard_at_start = crate::text_insert::clipboard_change_count();
     // Voice Edit sends most speech to the rewrite model, so it prewarms like
     // ordinary dictation; admission still decides whether a model may load.
     schedule_ollama_dictation_prewarm_for_session(
@@ -1302,7 +1308,6 @@ pub(crate) async fn start_dictation_for_sidecar(
     options.provider_model_label = Some(dictation_provider.speech_model_name(&dictation_model_id));
     options.resolved_hosting =
         Some(hosting_environment_to_settings_value(resolved_hosting).to_string());
-    capture_sidecar_dictation_start_context(state, &settings_snapshot, &mut options).await;
     #[cfg(target_os = "macos")]
     let selection_owner = {
         let mut selection_owner = None;
@@ -1422,7 +1427,11 @@ pub(crate) async fn start_dictation_for_sidecar(
         {
             owner.guard.invalidate();
         }
-        *state.dictation_selection_owner.lock().await = Some((session_id, Arc::clone(owner)));
+        state
+            .dictation_selection_owners
+            .lock()
+            .await
+            .insert(session_id, Arc::clone(owner));
         drop(manager);
         let owner = Arc::downgrade(owner);
         let state = Arc::clone(state);
@@ -1436,11 +1445,7 @@ pub(crate) async fn start_dictation_for_sidecar(
                 if tracker.active_session_id != Some(session_id)
                     || tracker.cancellation_requested_session_id == Some(session_id)
                 {
-                    owner.guard.invalidate();
-                    let mut slot = state.dictation_selection_owner.lock().await;
-                    if slot.as_ref().is_some_and(|(id, _)| *id == session_id) {
-                        *slot = None;
-                    }
+                    release_session_selection_owner(&state, session_id).await;
                     break;
                 }
                 drop(tracker);
@@ -1449,11 +1454,7 @@ pub(crate) async fn start_dictation_for_sidecar(
                     manager.settings(),
                     &*state.dictation_start_options.lock().await,
                 ) {
-                    owner.guard.invalidate();
-                    let mut slot = state.dictation_selection_owner.lock().await;
-                    if slot.as_ref().is_some_and(|(id, _)| *id == session_id) {
-                        *slot = None;
-                    }
+                    release_session_selection_owner(&state, session_id).await;
                     break;
                 }
             }
@@ -1488,12 +1489,14 @@ pub(crate) async fn start_dictation_for_sidecar(
             "meetingAside": dictation_during_meeting,
         }),
     );
-    {
+    let overlaps = {
         let mut tracker = state.dictation_session_tracker.lock().await;
         if tracker.active_session_id == Some(session_id) {
             tracker.acknowledged_at_epoch_ms = Some(chrono::Utc::now().timestamp_millis());
+            tracker.clipboard_at_start = clipboard_at_start;
         }
-    }
+        tracker.order.overlaps()
+    };
     handle.window_command("show-dictation-overlay", &serde_json::Value::Null);
 
     state
@@ -1726,9 +1729,10 @@ pub(crate) async fn start_dictation_for_sidecar(
     // only -- the inserted text is the batch decode either way.
     let live_preview_language = options.language_override.clone();
     let live_preview_engine = resolve_dictation_live_preview_engine(DictationLivePreviewInputs {
-        live_preview_enabled: settings_snapshot
-            .transcription
-            .dictation_live_preview_enabled
+        live_preview_enabled: !overlaps
+            && settings_snapshot
+                .transcription
+                .dictation_live_preview_enabled
             && dictation_route_supports_live_preview(dictation_provider, &dictation_model_id),
         engine_setting: live_preview_engine_setting_for_route(
             &settings_snapshot
@@ -1787,7 +1791,7 @@ pub(crate) async fn start_dictation_for_sidecar(
     // rather than failing to open the device.
     let mut capture_refusal: Option<&'static str> = None;
     let capture_result = {
-        let tracker = state.dictation_session_tracker.lock().await;
+        let mut tracker = state.dictation_session_tracker.lock().await;
         if tracker.active_session_id != Some(session_id)
             || tracker.stopping_session_id == Some(session_id)
         {
@@ -1841,6 +1845,7 @@ pub(crate) async fn start_dictation_for_sidecar(
                     // every other start, so this flag is what keeps a hotkey
                     // press from picking up the ring.
                     options.hands_free_trigger,
+                    overlaps.then_some(tracker.checkpoint_id),
                 ),
             // The meeting started or stopped while the model loaded. The HUD
             // already said which kind of dictation this is, so do not switch.
@@ -1856,6 +1861,7 @@ pub(crate) async fn start_dictation_for_sidecar(
                 if let Some(advisory) = resolved_input.advisory.as_deref() {
                     handle.emit_event("audio-input-advisory", advisory.to_string());
                 }
+                tracker.capture_running = audio.capture_running_flag();
                 first_sample_flag = Some(audio.dictation_first_sample_handle());
                 input_device_name = Some(resolved_input.device_name.clone());
                 start_sound_delay_ms = audio::dictation_start_sound_delay_ms(
@@ -2292,34 +2298,8 @@ pub(crate) async fn reset_dictation_session_runtime(
     session_tracker: &Mutex<DictationSessionTracker>,
     start_options: &Mutex<models::DictationStartOptions>,
 ) {
-    {
-        let mut runtime_state = runtime_state.lock().await;
-        *runtime_state = DictationSessionState::Idle;
-        crate::llm::speech_priority::set_dictation_active(false);
-    }
-    {
-        let mut tracker = session_tracker.lock().await;
-        tracker.active_session_id = None;
-        tracker.stopping_session_id = None;
-        tracker.cancellation_requested_session_id = None;
-        tracker.delivery_started_session_id = None;
-        tracker.committed_session_id = None;
-        tracker.finishing_audio = None;
-        tracker.undo_audio = None;
-        tracker.started_at = None;
-        tracker.started_at_epoch_ms = None;
-        tracker.startup_latency_ms = None;
-        tracker.acknowledged_at_epoch_ms = None;
-        tracker.capture_ready_at_epoch_ms = None;
-        tracker.first_stable_partial_at_epoch_ms = None;
-        tracker.stop_requested_at = None;
-        tracker.final_transcript_at_epoch_ms = None;
-        tracker.insertion_completed_at_epoch_ms = None;
-    }
-    {
-        let mut active_options = start_options.lock().await;
-        *active_options = models::DictationStartOptions::default();
-    }
+    let mut tracker = session_tracker.lock().await;
+    reset_claimed_dictation(runtime_state, &mut tracker, start_options).await;
 }
 
 pub(crate) async fn reset_dictation_session_runtime_if_current(
@@ -2367,8 +2347,19 @@ async fn reset_dictation_session_runtime_if_owned(
     {
         return false;
     }
+    reset_claimed_dictation(runtime_state, &mut tracker, start_options).await;
+    true
+}
+
+async fn reset_claimed_dictation(
+    runtime_state: &Mutex<DictationSessionState>,
+    tracker: &mut DictationSessionTracker,
+    start_options: &Mutex<models::DictationStartOptions>,
+) {
     let mut runtime_state = runtime_state.lock().await;
     let mut start_options = start_options.lock().await;
+    tracker.order.finish();
+    tracker.capture_running = None;
     *runtime_state = DictationSessionState::Idle;
     crate::llm::speech_priority::set_dictation_active(false);
     tracker.active_session_id = None;
@@ -2388,7 +2379,6 @@ async fn reset_dictation_session_runtime_if_owned(
     tracker.final_transcript_at_epoch_ms = None;
     tracker.insertion_completed_at_epoch_ms = None;
     *start_options = models::DictationStartOptions::default();
-    true
 }
 
 /// Session metadata every terminal dictation-stop error event carries.
@@ -3128,11 +3118,13 @@ fn emit_dictation_polishing_stage(
     let expected_polish_ms = crate::dictation_progress::expected_polish_ms(remote);
     let mut expected_transcribe_ms = None;
     if let Ok(mut overlay) = state.dictation_overlay_state.lock() {
-        overlay.message = Some(POLISHING_MESSAGE.to_string());
-        overlay.clear_warnings();
-        overlay.processing_stage = Some("polishing".to_string());
-        overlay.expected_polish_ms = Some(expected_polish_ms);
-        expected_transcribe_ms = overlay.expected_transcribe_ms;
+        if overlay.session_id == Some(session_id) {
+            overlay.message = Some(POLISHING_MESSAGE.to_string());
+            overlay.clear_warnings();
+            overlay.processing_stage = Some("polishing".to_string());
+            overlay.expected_polish_ms = Some(expected_polish_ms);
+            expected_transcribe_ms = overlay.expected_transcribe_ms;
+        }
     }
     // Repeats the transcription estimate so a HUD that mounted mid-session
     // still places the stage boundary where the first event put it.
@@ -3219,7 +3211,7 @@ pub(crate) async fn stop_dictation_for_sidecar(
     // the lock later leaves a window where a second stop passes the same
     // checks; both would then run audio finalization and the loser would reset
     // the tracker, throwing away audio the winner had already captured.
-    let session_id = {
+    let (session_id, predecessors, clipboard_at_start) = {
         let mut tracker = state.dictation_session_tracker.lock().await;
         let active = tracker
             .active_session_id
@@ -3242,8 +3234,13 @@ pub(crate) async fn stop_dictation_for_sidecar(
         }
 
         tracker.stopping_session_id = Some(active);
+        tracker.order.release_claimed();
         tracker.stop_requested_at = Some(stop_signal_instant);
-        active
+        (
+            active,
+            tracker.order.predecessors(),
+            tracker.clipboard_at_start,
+        )
     };
     let mut dictation_options = snapshot_dictation_stop_options(
         &state.dictation_session_tracker,
@@ -3285,14 +3282,12 @@ pub(crate) async fn stop_dictation_for_sidecar(
     let app_bundle_id = dictation_options.context_app_bundle_id.clone();
     let focused_field_fingerprint = dictation_options.focused_field_fingerprint.clone();
     #[cfg(target_os = "macos")]
-    let mut selection_owner = {
-        let slot = state.dictation_selection_owner.lock().await;
-        if slot.as_ref().is_some_and(|(id, _)| *id == session_id) {
-            slot.as_ref().map(|(_, owner)| Arc::clone(owner))
-        } else {
-            None
-        }
-    };
+    let mut selection_owner = state
+        .dictation_selection_owners
+        .lock()
+        .await
+        .get(&session_id)
+        .cloned();
     #[cfg(target_os = "macos")]
     let mut selection_used = false;
 
@@ -3320,20 +3315,15 @@ pub(crate) async fn stop_dictation_for_sidecar(
     };
     let mut warnings: Vec<String> = Vec::new();
 
-    if let Some(model_id) = actual_model_id.as_ref() {
-        state
-            .asr_manager
-            .set_provider_model_id(provider_type, model_id.clone())
-            .await;
-    }
-
     // Emit stopping phase so the UI shows feedback immediately.
     if let Ok(mut overlay) = state.dictation_overlay_state.lock() {
-        overlay.phase = "stopping".to_string();
-        overlay.clear_warnings();
-        overlay.processing_stage = None;
-        overlay.expected_transcribe_ms = None;
-        overlay.expected_polish_ms = None;
+        if overlay.session_id == Some(session_id) {
+            overlay.phase = "stopping".to_string();
+            overlay.clear_warnings();
+            overlay.processing_stage = None;
+            overlay.expected_transcribe_ms = None;
+            overlay.expected_polish_ms = None;
+        }
     }
     handle.emit_event(
         "dictation-state-changed",
@@ -3566,7 +3556,9 @@ pub(crate) async fn stop_dictation_for_sidecar(
         if !dictation_processing_owned_by(&tracker, session_id) {
             return Ok(String::new());
         }
-        staged.and_then(crate::dictation_checkpoint::publish_dictation_checkpoint)
+        staged.and_then(|file| {
+            crate::dictation_checkpoint::publish_dictation_checkpoint(file, tracker.checkpoint_id)
+        })
     };
     if checkpoint.is_some() {
         state
@@ -3574,6 +3566,26 @@ pub(crate) async fn stop_dictation_for_sidecar(
             .lock()
             .await
             .discard_capture_checkpoint(session_id);
+    }
+
+    // Release capture and publish the checkpoint before waiting. A cancelled
+    // predecessor closes its channel just like a successful one.
+    if !predecessors.is_empty() {
+        for mut earlier in predecessors {
+            let _ = earlier.changed().await;
+        }
+        if !dictation_processing_owned_by(
+            &*state.dictation_session_tracker.lock().await,
+            session_id,
+        ) {
+            return Ok(String::new());
+        }
+    }
+    if let Some(model_id) = actual_model_id.as_ref() {
+        state
+            .asr_manager
+            .set_provider_model_id(provider_type, model_id.clone())
+            .await;
     }
 
     let preview_was_pending = preview_handoff == DictationLivePreviewStop::Pending;
@@ -3761,12 +3773,14 @@ pub(crate) async fn stop_dictation_for_sidecar(
         ("Transcribing…", expected_transcribe_ms)
     };
     if let Ok(mut overlay) = state.dictation_overlay_state.lock() {
-        overlay.phase = "transcribing".to_string();
-        overlay.message = Some(transcribing_message.to_string());
-        overlay.clear_warnings();
-        overlay.processing_stage = Some("transcribing".to_string());
-        overlay.expected_transcribe_ms = Some(expected_transcribe_ms);
-        overlay.expected_polish_ms = expected_polish_ms;
+        if overlay.session_id == Some(session_id) {
+            overlay.phase = "transcribing".to_string();
+            overlay.message = Some(transcribing_message.to_string());
+            overlay.clear_warnings();
+            overlay.processing_stage = Some("transcribing".to_string());
+            overlay.expected_transcribe_ms = Some(expected_transcribe_ms);
+            overlay.expected_polish_ms = expected_polish_ms;
+        }
     }
     let transcribe_started_at = std::time::Instant::now();
     handle.emit_event(
@@ -5017,7 +5031,9 @@ pub(crate) async fn stop_dictation_for_sidecar(
                 DictationRecoveryState::Completed,
             );
             if let Ok(mut overlay) = state.dictation_overlay_state.lock() {
-                overlay.preview = Some(final_text.clone());
+                if overlay.session_id == Some(session_id) {
+                    overlay.preview = Some(final_text.clone());
+                }
             }
             return Err(fail_dictation_stop(
                 state,
@@ -5203,7 +5219,7 @@ pub(crate) async fn stop_dictation_for_sidecar(
                 session_id,
                 refusal,
                 &final_text,
-                crate::text_insert::clipboard_change_count(),
+                clipboard_at_start.or_else(crate::text_insert::clipboard_change_count),
             )
             .await
         };
@@ -5395,7 +5411,8 @@ pub(crate) async fn stop_dictation_for_sidecar(
             state.recent_dictation_delivery.lock().await.take();
             let insert_started_at = std::time::Instant::now();
             insertion_dispatched_ms = Some(elapsed_since_stop());
-            let clipboard_count_before_delivery = crate::text_insert::clipboard_change_count();
+            let clipboard_count_before_delivery =
+                clipboard_at_start.or_else(crate::text_insert::clipboard_change_count);
             let paste_outcome =
                 match DictationInsertionMode::from_settings_value(&requested_insertion_mode) {
                     DictationInsertionMode::ClipboardOnly => {
@@ -6048,18 +6065,20 @@ pub(crate) async fn stop_dictation_for_sidecar(
 
     // Emit done phase so the popup shows the result, then idle to dismiss it.
     if let Ok(mut overlay) = state.dictation_overlay_state.lock() {
-        overlay.phase = "done".to_string();
-        overlay.message = Some(done_message.clone());
-        overlay.warnings = warnings.clone();
-        overlay.preview = Some(final_text.clone());
-        overlay.stop_reason = Some(stop_reason.to_string());
-        overlay.outcome = Some(outcome.clone());
-        overlay.actions = done_actions
-            .iter()
-            .map(|action| action.to_string())
-            .collect();
-        overlay.history_saved = Some(persist_to_history);
-        overlay.hold_ms = Some(done_hold_ms);
+        if overlay.session_id == Some(session_id) {
+            overlay.phase = "done".to_string();
+            overlay.message = Some(done_message.clone());
+            overlay.warnings = warnings.clone();
+            overlay.preview = Some(final_text.clone());
+            overlay.stop_reason = Some(stop_reason.to_string());
+            overlay.outcome = Some(outcome.clone());
+            overlay.actions = done_actions
+                .iter()
+                .map(|action| action.to_string())
+                .collect();
+            overlay.history_saved = Some(persist_to_history);
+            overlay.hold_ms = Some(done_hold_ms);
+        }
     }
     let payload = build_dictation_text_ready_payload(
         session_id,

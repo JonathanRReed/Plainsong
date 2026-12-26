@@ -971,6 +971,7 @@ pub(crate) fn spawn_dictation_model_release(state: &AppState, keep_warm: bool) {
                     return true;
                 }
                 if *runtime_guard != DictationSessionState::Idle
+                    || llm::speech_priority::dictation_active()
                     || coordinator.warmups.load(Ordering::SeqCst) != 0
                 {
                     return false;
@@ -1066,7 +1067,7 @@ pub(crate) async fn release_meeting_route_for_memory_wait(
     if !meeting_may_release_route(
         &state.dictation_model_release,
         &[requested, resolved.clone()],
-        *runtime_guard == DictationSessionState::Idle,
+        *runtime_guard == DictationSessionState::Idle && !llm::speech_priority::dictation_active(),
         keep_warm,
     ) {
         tracing::info!(

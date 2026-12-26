@@ -998,7 +998,7 @@ impl DictationCaptureSink {
             if let Some(checkpoint) = checkpoint.as_mut() {
                 if let Err(error) = checkpoint.append(&mono_scratch[..admission.accepted as usize])
                 {
-                    tracing::error!("Could not checkpoint aside capture: {error}");
+                    tracing::error!("Could not checkpoint dictation capture: {error}");
                     self.stream_failed.store(true, Ordering::SeqCst);
                     self.capture_stop.store(false, Ordering::SeqCst);
                 }
@@ -2048,6 +2048,7 @@ impl AudioCapture {
         auto_stop: DictationAutoStopConfig,
         event_handle: Option<SidecarHandle>,
         seed_from_pre_roll: bool,
+        checkpoint_capture: Option<uuid::Uuid>,
     ) -> Result<ResolvedAudioInputDevice> {
         if self.is_dictating.load(Ordering::SeqCst) {
             return Err(anyhow::anyhow!("Dictation already in progress"));
@@ -2093,8 +2094,10 @@ impl AudioCapture {
             event_handle,
         );
 
-        if self.dictation_aside_tap.is_some() {
-            if let Err(error) = self.begin_aside_capture_checkpoint(session_id, sample_rate) {
+        if checkpoint_capture.is_some() || self.dictation_aside_tap.is_some() {
+            if let Err(error) =
+                self.begin_capture_checkpoint(session_id, sample_rate, checkpoint_capture)
+            {
                 self.abort_dictation();
                 return Err(anyhow::anyhow!(error));
             }
@@ -2442,7 +2445,7 @@ impl AudioCapture {
             .map_err(|e| anyhow::anyhow!("Could not save aside: {e:?}"))?;
             self.dictation_aside_tap = Some(Arc::clone(&tap));
             let result =
-                self.start_dictation(preference, session_id, auto_stop, event_handle, false);
+                self.start_dictation(preference, session_id, auto_stop, event_handle, false, None);
             if result.is_err() {
                 self.detach_dictation_aside(Some(session_id));
             }
@@ -2466,7 +2469,7 @@ impl AudioCapture {
             false,
             event_handle,
         );
-        if let Err(error) = self.begin_aside_capture_checkpoint(session_id, sample_rate) {
+        if let Err(error) = self.begin_capture_checkpoint(session_id, sample_rate, None) {
             self.abort_dictation();
             return Err(anyhow::anyhow!(error));
         }
@@ -2503,17 +2506,31 @@ impl AudioCapture {
         })
     }
 
-    fn begin_aside_capture_checkpoint(&mut self, session_id: u64, rate: u32) -> Result<(), String> {
+    fn begin_capture_checkpoint(
+        &mut self,
+        session_id: u64,
+        rate: u32,
+        checkpoint_id: Option<uuid::Uuid>,
+    ) -> Result<(), String> {
         #[cfg(not(test))]
         let directory = crate::dictation_checkpoint::dictation_checkpoint_directory()?;
         #[cfg(test)]
-        let directory = self
-            .dictation_checkpoint_root
-            .get_or_insert_with(|| crate::test_fs::TempDir::new("aside-checkpoint"))
-            .path()
-            .to_owned();
-        let checkpoint =
-            crate::dictation_checkpoint::CaptureCheckpoint::begin(&directory, session_id, rate)?;
+        let directory = if crate::dictation_stop_harness::installed() {
+            crate::dictation_checkpoint::dictation_checkpoint_directory()?
+        } else {
+            self.dictation_checkpoint_root
+                .get_or_insert_with(|| crate::test_fs::TempDir::new("aside-checkpoint"))
+                .path()
+                .to_owned()
+        };
+        let checkpoint = match checkpoint_id {
+            Some(id) => crate::dictation_checkpoint::CaptureCheckpoint::begin_with_id(
+                &directory, session_id, rate, id,
+            )?,
+            None => {
+                crate::dictation_checkpoint::CaptureCheckpoint::begin(&directory, session_id, rate)?
+            }
+        };
         *self
             .dictation_capture_checkpoint
             .lock()
@@ -2654,6 +2671,12 @@ impl AudioCapture {
         if let Some(flag) = self.dictation_capture_stop.take() {
             flag.store(false, Ordering::SeqCst);
         }
+    }
+
+    /// The next press can close this release tail even while the audio mutex
+    /// is busy. The original stop still joins the worker and drains its audio.
+    pub(crate) fn capture_running_flag(&self) -> Option<Arc<AtomicBool>> {
+        self.dictation_capture_stop.clone()
     }
 
     /// What a starting session should be seeded with.
@@ -2941,7 +2964,19 @@ impl AudioCapture {
         session_id: u64,
         samples: &[f32],
         rate: u32,
+        overlap: Option<uuid::Uuid>,
     ) {
+        if overlap.is_some() {
+            self.begin_capture_checkpoint(session_id, rate, overlap)
+                .unwrap();
+            self.dictation_capture_checkpoint
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .append(samples)
+                .unwrap();
+        }
         self.dictation_capture_session_id = Some(session_id);
         self.dictation_sample_rate = rate;
         self.dictation_channels = 1;
@@ -6777,7 +6812,7 @@ mod meeting_aside_capture_tests {
                 false,
                 None,
             );
-            capture.begin_aside_capture_checkpoint(1, 24_000).unwrap();
+            capture.begin_capture_checkpoint(1, 24_000, None).unwrap();
             Some(sink)
         } else {
             capture
