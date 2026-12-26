@@ -111,14 +111,16 @@ fn wait_at_stage(insertion: bool) {
         return;
     }
     let (released, signal) = &CHECKPOINT_STAGING_RELEASED;
-    let mut released = released
+    let released = released
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    while !*released {
-        released = signal
-            .wait(released)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-    }
+    let (_released, timeout) = signal
+        .wait_timeout_while(released, Duration::from_secs(30), |released| !*released)
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(
+        !timeout.timed_out(),
+        "the test never released the held stage"
+    );
 }
 
 pub(crate) async fn fake_transcription() -> Option<anyhow::Result<asr::TranscriptionResult>> {
@@ -285,13 +287,13 @@ impl Harness {
     }
 
     pub(crate) async fn stop(&self, session_id: u64) -> Result<String, String> {
-        stop_dictation_for_sidecar(
+        Box::pin(stop_dictation_for_sidecar(
             self.state.foreground(),
             &self.handle,
             "manual",
             Some(session_id),
             None,
-        )
+        ))
         .await
     }
 
@@ -300,7 +302,15 @@ impl Harness {
         method: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
-        crate::dispatch_command(&self.state, &self.handle, method, params).await
+        // Overlap tests hold several operations across awaits. Keep the
+        // dispatcher's large future off the test thread's stack.
+        Box::pin(crate::dispatch_command(
+            &self.state,
+            &self.handle,
+            method,
+            params,
+        ))
+        .await
     }
 
     /// Hold the recognizer inside its call until [`Self::release_transcription`].
@@ -1770,12 +1780,12 @@ mod tests {
         let state = h.state.clone();
         let handle = h.handle.clone();
         tokio::spawn(async move {
-            crate::dispatch_command(
+            Box::pin(crate::dispatch_command(
                 &state,
                 &handle,
                 "stop_dictation",
                 serde_json::json!({"sessionId":id}),
-            )
+            ))
             .await
             .map(|v| v["text"].as_str().unwrap().to_owned())
         })
