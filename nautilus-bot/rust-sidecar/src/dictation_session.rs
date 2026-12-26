@@ -3402,38 +3402,19 @@ pub(crate) async fn stop_dictation_for_sidecar(
                 }
                 tap.forwarded_frames().saturating_sub(start) < tail_frames
             } else {
-                // Adaptive release tail: always let Core Audio's active buffer
-                // flush (35 ms floor), then stop early once the speaker is quiet
-                // for two consecutive 15 ms checks (~50–65 ms instead of a fixed
-                // 120 ms), or extend up to 200 ms if the user let go mid-word.
-                let tail_started = tokio::time::Instant::now();
-                let max_deadline = tail_started
+                // Only shorten a tail that was already quiet at release and
+                // has received at least two more quiet blocks since then.
+                let quiet_at_release = level_meter.quiet_frames();
+                let deadline = tokio::time::Instant::now()
                     + Duration::from_millis(crate::audio::DICTATION_STOP_CAPTURE_TAIL_MAX_MS);
-                tokio::time::sleep(Duration::from_millis(
-                    crate::audio::DICTATION_STOP_CAPTURE_TAIL_MIN_MS,
-                ))
-                .await;
-                if level_meter.has_samples() {
-                    let mut quiet_checks = 0u8;
-                    while tokio::time::Instant::now() < max_deadline {
-                        if level_meter.is_tail_voice_active() {
-                            quiet_checks = 0;
-                        } else {
-                            quiet_checks += 1;
-                            if quiet_checks >= 2 {
-                                break;
-                            }
-                        }
-                        let remaining =
-                            max_deadline.saturating_duration_since(tokio::time::Instant::now());
-                        if remaining.is_zero() {
-                            break;
-                        }
-                        tokio::time::sleep(remaining.min(Duration::from_millis(
-                            crate::audio::DICTATION_STOP_CAPTURE_TAIL_POLL_MS,
-                        )))
-                        .await;
-                    }
+                if quiet_at_release >= 2 {
+                    tokio::time::sleep(Duration::from_millis(
+                        crate::audio::DICTATION_STOP_CAPTURE_TAIL_MIN_MS,
+                    ))
+                    .await;
+                }
+                if quiet_at_release < 2 || level_meter.quiet_frames() < quiet_at_release + 2 {
+                    tokio::time::sleep_until(deadline).await;
                 }
                 false
             };
